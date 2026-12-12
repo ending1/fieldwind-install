@@ -217,11 +217,14 @@ function mdBlockNodes(blocks, tight) {
     else if (b.t === 'quote') out.push(h('blockquote', { class: 'md-quote' }, ...mdBlockNodes(b.kids)));
     else if (b.t === 'code') {
       const pre = h('pre', null, h('code', null, b.text));
+      const code = b.text;
+      const acts = [];
+      if (code.trim() && typeof copyText === 'function')
+        acts.push(h('button', { class: 'btn small', onclick: () => copyText(code) }, '복사'));
       // SQL from Claude goes to the query editor, never straight to the database.
-      if (SQL_LANGS.test(b.lang) && b.text.trim() && typeof sqlFromChat === 'function') {
-        const code = b.text;
-        out.push(h('div', { class: 'code-wrap' }, pre, h('div', { class: 'code-acts' }, h('button', { class: 'btn small', onclick: () => sqlFromChat(code) }, '쿼리 편집기로'))));
-      } else out.push(pre);
+      if (SQL_LANGS.test(b.lang) && code.trim() && typeof sqlFromChat === 'function')
+        acts.push(h('button', { class: 'btn small', onclick: () => sqlFromChat(code) }, '쿼리 편집기로'));
+      out.push(acts.length ? h('div', { class: 'code-wrap' }, pre, h('div', { class: 'code-acts' }, ...acts)) : pre);
     } else if (b.t === 'list') {
       const attrs = { class: 'md-list' };
       if (b.ordered && b.start !== 1) attrs.start = String(b.start);
