@@ -1,0 +1,806 @@
+#!/usr/bin/env node
+// pocket-bridge: Session handoff. Moves a Claude Code session between Pocket Code (phone) and a
+// PC, and back: the CLI's transcript, its side files, and the source changes not yet in the
+// repository (git: commits not on any remote + uncommitted changes; SVN: changed files).
+//
+// One file, two uses:
+//  - the bridge requires it (no other bridge module is loaded, so it stays standalone);
+//  - on the PC it runs as a command:  node pocket-handoff.js <phone address> <code>
+//
+// Transport (same network): the phone opens a short-lived listener and shows its address and a
+// one-time code. The code never travels: both sides derive an AES-256-GCM key from it (scrypt),
+// a challenge proves the key, and the package goes encrypted. The listener takes one transfer,
+// closes after 10 minutes or 5 wrong tries.
+'use strict';
+
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const zlib = require('zlib');
+const http = require('http');
+const { spawn } = require('child_process');
+
+const PORT = Number(process.env.POCKET_HANDOFF_PORT) || 8766;
+const LISTEN_MS = 10 * 60 * 1000;
+const MAX_TRIES = 5;
+const MAX_PACKAGE = 400 * 1024 * 1024; // encrypted, compressed
+const MAX_FILE = 20 * 1024 * 1024; // one untracked / changed file
+const MAX_FILES_TOTAL = 150 * 1024 * 1024;
+const CODE_ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O, 1/I/L
+
+const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+const projectsDir = () => path.join(claudeDir(), 'projects');
+const stateDir = () => process.env.POCKET_HANDOFF_DIR || path.join(os.homedir(), '.pocket-handoff');
+// How the CLI names a project's folder under ~/.claude/projects.
+const encodeDir = (p) => p.replace(/[^A-Za-z0-9]/g, '-');
+const isWinPath = (p) => /^[A-Za-z]:([\\/]|$)/.test(p);
+const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+class HandoffError extends Error {}
+const fail = (msg) => { throw new HandoffError(msg); };
+
+// ---------------------------------------------------------------- processes
+
+function run(cmd, args, { cwd, input, maxBytes = 1024 * 1024 * 1024 } = {}) {
+  return new Promise((resolve) => {
+    let p;
+    try { p = spawn(cmd, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); } catch (e) { resolve({ code: -1, out: Buffer.alloc(0), err: e.message }); return; }
+    const out = []; const err = []; let n = 0;
+    p.stdout.on('data', (d) => { n += d.length; if (n <= maxBytes) out.push(d); });
+    p.stderr.on('data', (d) => err.push(d));
+    p.on('error', (e) => resolve({ code: -1, out: Buffer.alloc(0), err: e.message }));
+    p.on('close', (code) => resolve({ code, out: Buffer.concat(out), err: Buffer.concat(err).toString('utf8').trim(), big: n > maxBytes }));
+    p.stdin.on('error', () => { /* program did not read it */ });
+    p.stdin.end(input == null ? undefined : input);
+  });
+}
+// git as whoever runs it: proot shows every file as the asker's, a PC repo may be another user's.
+const git = (cwd, args, opts = {}) => run('git', ['-c', 'safe.directory=*', '-c', 'core.quotepath=false', ...args], { cwd, ...opts });
+const gitOut = async (cwd, args) => { const r = await git(cwd, args); return r.code === 0 ? r.out.toString('utf8').trim() : null; };
+const svn = (cwd, args, opts = {}) => run('svn', ['--non-interactive', ...args], { cwd, ...opts });
+
+// ---------------------------------------------------------------- state (sent / received marks)
+
+function stateFile() { return path.join(stateDir(), 'state.json'); }
+function readState() {
+  try { const s = JSON.parse(fs.readFileSync(stateFile(), 'utf8')); if (s && typeof s === 'object') return { sent: s.sent || {}, received: s.received || {} }; } catch { /* none */ }
+  return { sent: {}, received: {} };
+}
+function writeState(s) {
+  fs.mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  const tmp = stateFile() + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(s, null, 1), { mode: 0o600 });
+  fs.renameSync(tmp, stateFile());
+}
+// { to, at } when this device handed the session over and has not taken it back.
+function sentMark(id) { const m = readState().sent[id]; return m ? { to: m.to, at: m.at } : null; }
+function clearSentMark(id) { const s = readState(); if (s.sent[id]) { delete s.sent[id]; writeState(s); } }
+
+// ---------------------------------------------------------------- finding sessions
+
+async function sessionFile(id, root) {
+  if (!UUID_RE.test(id)) fail('세션 ID 형식이 아닙니다: ' + id);
+  if (root) {
+    const f = path.join(projectsDir(), encodeDir(root), id + '.jsonl');
+    if (fs.existsSync(f)) return f;
+  }
+  let dirs = [];
+  try { dirs = await fsp.readdir(projectsDir()); } catch { /* none */ }
+  for (const d of dirs) {
+    const f = path.join(projectsDir(), d, id + '.jsonl');
+    if (fs.existsSync(f)) return f;
+  }
+  return null;
+}
+
+// The folder the session ran in: the first "cwd" the CLI wrote.
+async function sessionCwd(file) {
+  const fh = await fsp.open(file, 'r');
+  try {
+    const buf = Buffer.alloc(256 * 1024);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    const m = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(buf.slice(0, bytesRead).toString('utf8'));
+    return m ? JSON.parse('"' + m[1] + '"') : null;
+  } finally { await fh.close(); }
+}
+
+async function firstPrompt(file) {
+  const fh = await fsp.open(file, 'r');
+  try {
+    const buf = Buffer.alloc(128 * 1024);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    for (const line of buf.slice(0, bytesRead).toString('utf8').split('\n')) {
+      let m; try { m = JSON.parse(line); } catch { continue; }
+      if (m.type !== 'user' || !m.message || m.isMeta) continue;
+      const c = m.message.content;
+      const t = typeof c === 'string' ? c : Array.isArray(c) ? ((c.find((x) => x.type === 'text') || {}).text || '') : '';
+      if (t && !/^\s*</.test(t)) return t.replace(/\s+/g, ' ').slice(0, 80);
+    }
+  } finally { await fh.close(); }
+  return '';
+}
+
+// Sessions of one folder, newest first.
+async function listSessions(root) {
+  const dir = path.join(projectsDir(), encodeDir(root));
+  let names = [];
+  try { names = await fsp.readdir(dir); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    if (!n.endsWith('.jsonl') || !UUID_RE.test(n.slice(0, -6))) continue;
+    const st = await fsp.stat(path.join(dir, n));
+    out.push({ id: n.slice(0, -6), mtime: st.mtimeMs, size: st.size });
+  }
+  out.sort((a, b) => b.mtime - a.mtime);
+  for (const s of out.slice(0, 15)) s.prompt = await firstPrompt(path.join(dir, s.id + '.jsonl')).catch(() => '');
+  return out;
+}
+
+async function walk(dir, base = dir, out = []) {
+  let ents = [];
+  try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of ents) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) await walk(full, base, out);
+    else if (e.isFile()) out.push(path.relative(base, full).split(path.sep).join('/'));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- path rewriting
+
+// Rewrites absolute paths under one project root to another root, also between Windows and
+// the phone: E:\w\app\src\a.js, E:/w/app/..., /e/w/app/... (Git Bash) and /mnt/e/w/app/... (WSL)
+// all become /root/app/src/a.js. Paths outside the root stay as they are.
+function makeRewriter(src, dst) {
+  const strip = (p) => p.replace(/[\\/]+$/, '');
+  src = strip(src); dst = strip(dst);
+  const dstWin = isWinPath(dst);
+  const sep = dstWin ? '\\' : '/';
+  const forms = new Set([src]);
+  let flags = 'g';
+  if (isWinPath(src)) {
+    flags = 'gi';
+    const drive = src[0].toLowerCase();
+    const rest = src.slice(2).replace(/[\\/]+/g, '/'); // /w/app
+    forms.add(src[0] + ':' + rest.replace(/\//g, '\\'));
+    forms.add(src[0] + ':' + rest);
+    forms.add('/' + drive + rest);
+    forms.add('/mnt/' + drive + rest);
+  }
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const alts = [...forms].sort((a, b) => b.length - a.length).map(esc).join('|');
+  const re = new RegExp('(?:' + alts + ')(?![A-Za-z0-9._-])((?:[\\\\/][^\\s"\'`<>|*?:;,()\\[\\]{}]*)?)', flags);
+  // A quick test before parsing a line: the root's last folder name.
+  const needle = path.basename(src.replace(/\\/g, '/')).toLowerCase();
+  const str = (s) => (s.toLowerCase().includes(needle) ? s.replace(re, (m, tail) => dst + tail.replace(/[\\/]/g, sep)) : s);
+  const relKey = (k) => (dstWin ? k.replace(/\//g, '\\') : k.replace(/\\/g, '/'));
+  function walkValue(v, parentKey) {
+    if (typeof v === 'string') return str(v);
+    if (Array.isArray(v)) return v.map((x) => walkValue(x));
+    if (v && typeof v === 'object') {
+      const o = {};
+      for (const [k, x] of Object.entries(v)) o[parentKey === 'trackedFileBackups' ? relKey(str(k)) : str(k)] = walkValue(x, k);
+      return o;
+    }
+    return v;
+  }
+  function line(l) {
+    if (!l || !l.toLowerCase().includes(needle)) return l;
+    let m; try { m = JSON.parse(l); } catch { return l; }
+    return JSON.stringify(walkValue(m));
+  }
+  return { str, line, text: (t) => t.split('\n').map(line).join('\n') };
+}
+
+// ---------------------------------------------------------------- version control: detect
+
+function normRemote(u) {
+  if (!u) return '';
+  let s = u.trim().replace(/\.git$/, '').replace(/\/+$/, '');
+  const scp = /^[^@/]+@([^:/]+):(.+)$/.exec(s); // git@host:owner/repo
+  if (scp) return (scp[1] + '/' + scp[2]).toLowerCase();
+  s = s.replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]+@/, ''); // scheme, user:pass@
+  return s.toLowerCase();
+}
+
+function xmlAttr(xml, tag, attr) { const m = new RegExp('<' + tag + '\\b[^>]*\\b' + attr + '="([^"]*)"').exec(xml); return m ? m[1] : null; }
+function xmlText(xml, tag) { const m = new RegExp('<' + tag + '>([^<]*)</' + tag + '>').exec(xml); return m ? unxml(m[1]) : null; }
+const unxml = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+
+async function detectVcs(dir) {
+  const top = await gitOut(dir, ['rev-parse', '--show-toplevel']);
+  if (top) {
+    const remotes = (await gitOut(dir, ['remote']) || '').split('\n').filter(Boolean);
+    const rname = remotes.includes('origin') ? 'origin' : remotes[0];
+    return {
+      type: 'git', top: path.resolve(top),
+      remote: rname ? await gitOut(dir, ['remote', 'get-url', rname]) : null,
+      branch: await gitOut(dir, ['symbolic-ref', '--short', '-q', 'HEAD']),
+      head: await gitOut(dir, ['rev-parse', '--verify', '-q', 'HEAD']),
+    };
+  }
+  const r = await svn(dir, ['info', '--xml']);
+  if (r.code === 0) {
+    const x = r.out.toString('utf8');
+    const top = xmlText(x, 'wcroot-abspath');
+    const ri = await svn(top || dir, ['info', '--xml']);
+    const xr = ri.code === 0 ? ri.out.toString('utf8') : x;
+    return { type: 'svn', top: path.resolve(top || dir), remote: xmlText(xr, 'url'), rev: Number(xmlAttr(xr, 'entry', 'revision')) || 0 };
+  }
+  return { type: 'none', top: path.resolve(dir) };
+}
+
+// ---------------------------------------------------------------- version control: pack
+
+async function readFiles(top, rels, skipped) {
+  const files = []; let total = 0;
+  for (const rel of rels) {
+    const full = path.join(top, rel);
+    let st; try { st = await fsp.stat(full); } catch { continue; }
+    if (!st.isFile()) continue;
+    if (st.size > MAX_FILE || total + st.size > MAX_FILES_TOTAL) { skipped.push(rel); continue; }
+    const b = await fsp.readFile(full);
+    total += b.length;
+    files.push({ p: rel.split(path.sep).join('/'), b64: b.toString('base64'), x: (st.mode & 0o111) ? 1 : 0 });
+  }
+  return files;
+}
+
+const fileFp = (files) => files.map((f) => f.p + '\0' + sha(Buffer.from(f.b64, 'base64'))).sort().join('\n');
+
+async function packGit(v) {
+  if (!v.head) fail('커밋이 하나도 없는 git 저장소입니다. 먼저 한 번 커밋해 주세요.');
+  const out = { type: 'git', remote: v.remote, branch: v.branch, head: v.head, bundle: null, diff: '', files: [], skipped: [] };
+  // Commits the other side may not have: those on no remote. Without remotes, the whole history.
+  const ahead = Number(await gitOut(v.top, ['rev-list', '--count', 'HEAD', '--not', '--remotes'])) || 0;
+  if (ahead > 0) {
+    const tmp = path.join(os.tmpdir(), 'pocket-handoff-' + process.pid + '-' + Date.now() + '.bundle');
+    const r = await git(v.top, ['bundle', 'create', tmp, 'HEAD', '--not', '--remotes']);
+    if (r.code !== 0) fail('git bundle을 만들지 못했습니다: ' + r.err);
+    try { out.bundle = (await fsp.readFile(tmp)).toString('base64'); } finally { fsp.unlink(tmp).catch(() => {}); }
+    out.ahead = ahead;
+  }
+  const d = await git(v.top, ['diff', '--binary', 'HEAD']);
+  if (d.code !== 0) fail('git diff 실패: ' + d.err);
+  out.diff = d.out.toString('base64');
+  const u = await git(v.top, ['ls-files', '--others', '--exclude-standard', '-z']);
+  const rels = u.out.toString('utf8').split('\0').filter(Boolean);
+  out.files = await readFiles(v.top, rels, out.skipped);
+  out.fp = sha(v.head + '\n' + sha(d.out) + '\n' + fileFp(out.files));
+  return out;
+}
+
+async function svnStatus(top) {
+  const r = await svn(top, ['status', '--xml']);
+  if (r.code !== 0) fail('svn status 실패: ' + r.err);
+  const items = [];
+  const re = /<entry\s+path="([^"]*)"\s*>\s*<wc-status\b([^>]*)>/g;
+  let m;
+  while ((m = re.exec(r.out.toString('utf8')))) {
+    const item = (/\bitem="([^"]*)"/.exec(m[2]) || [])[1];
+    items.push({ p: path.relative(top, path.resolve(top, unxml(m[1]))).split(path.sep).join('/'), item });
+  }
+  return items;
+}
+
+async function packSvn(v) {
+  const out = { type: 'svn', remote: v.remote, rev: v.rev, files: [], added: [], deleted: [], skipped: [] };
+  const changed = [];
+  for (const it of await svnStatus(v.top)) {
+    if (!it.p || it.p.startsWith('..')) continue;
+    if (it.item === 'deleted' || it.item === 'missing') out.deleted.push(it.p);
+    else if (it.item === 'modified' || it.item === 'added' || it.item === 'replaced' || it.item === 'unversioned') {
+      const full = path.join(v.top, it.p);
+      let st; try { st = await fsp.stat(full); } catch { continue; }
+      if (it.item === 'added') out.added.push(it.p);
+      if (st.isDirectory()) { for (const rel of await walk(full)) changed.push(it.p + '/' + rel); } else changed.push(it.p);
+    }
+  }
+  out.files = await readFiles(v.top, changed, out.skipped);
+  out.fp = sha(v.rev + '\n' + out.deleted.slice().sort().join('\n') + '\n' + fileFp(out.files));
+  return out;
+}
+
+// What the working copy holds beyond the repository, as a fingerprint (see receive: a copy that
+// still holds exactly what was sent may be set aside safely).
+async function localFp(v) {
+  if (v.type === 'git' && v.head) {
+    const d = await git(v.top, ['diff', '--binary', 'HEAD']);
+    const u = await git(v.top, ['ls-files', '--others', '--exclude-standard', '-z']);
+    const files = await readFiles(v.top, u.out.toString('utf8').split('\0').filter(Boolean), []);
+    return sha(v.head + '\n' + sha(d.out) + '\n' + fileFp(files));
+  }
+  if (v.type === 'svn') return (await packSvn(v)).fp;
+  return null;
+}
+
+// ---------------------------------------------------------------- pack a session
+
+async function pack(id, opts = {}) {
+  const file = await sessionFile(id, opts.root);
+  if (!file) fail('세션 기록을 찾지 못했습니다: ' + id);
+  const root = (await sessionCwd(file)) || opts.root;
+  if (!root) fail('세션이 실행된 폴더를 알 수 없습니다.');
+  const jsonl = await fsp.readFile(file);
+  const side = [];
+  const sideDir = file.slice(0, -6);
+  for (const rel of await walk(sideDir)) side.push({ p: rel, b64: (await fsp.readFile(path.join(sideDir, rel))).toString('base64') });
+  const fh = [];
+  const fhDir = path.join(claudeDir(), 'file-history', id);
+  for (const rel of await walk(fhDir)) fh.push({ p: rel, b64: (await fsp.readFile(path.join(fhDir, rel))).toString('base64') });
+
+  let vcs = { type: 'none' };
+  if (fs.existsSync(root)) {
+    const v = await detectVcs(root);
+    if (v.type === 'git') vcs = await packGit(v);
+    else if (v.type === 'svn') vcs = await packSvn(v);
+    vcs.rel = path.relative(v.top, path.resolve(root)).split(path.sep).join('/');
+  } else vcs.missing = true;
+
+  return {
+    kind: 'pocket-handoff', v: 1, sessionId: id, createdAt: Date.now(),
+    from: { platform: process.platform, host: opts.hostLabel || os.hostname(), root },
+    prompt: await firstPrompt(file).catch(() => ''),
+    session: { jsonl: jsonl.toString('utf8'), side, fh, sha: sha(jsonl) },
+    vcs,
+  };
+}
+
+// Records that this device gave the session away (shown on the phone, checked on receive).
+function markSent(pkg, to) {
+  const s = readState();
+  s.sent[pkg.sessionId] = { to, at: Date.now(), jsonlSha: pkg.session.sha, srcFp: pkg.vcs.fp || null, root: pkg.from.root };
+  writeState(s);
+}
+
+// ---------------------------------------------------------------- unpack (receive)
+
+const safeRel = (p) => typeof p === 'string' && p && !path.isAbsolute(p) && !/^[A-Za-z]:/.test(p) && !p.split(/[\\/]/).includes('..');
+
+async function writeFiles(top, files) {
+  for (const f of files) {
+    if (!safeRel(f.p)) continue;
+    const full = path.join(top, ...f.p.split('/'));
+    await fsp.mkdir(path.dirname(full), { recursive: true });
+    await fsp.writeFile(full, Buffer.from(f.b64, 'base64'));
+    if (f.x && process.platform !== 'win32') await fsp.chmod(full, 0o755).catch(() => {});
+  }
+}
+
+async function receiveGit(v, inc, sent, notes) {
+  if (v.type !== 'git') fail('받는 폴더가 git 저장소가 아닙니다. 보낸 쪽은 git 저장소였습니다 (' + (inc.remote || '원격 없음') + ').');
+  if (inc.remote && v.remote && normRemote(inc.remote) !== normRemote(v.remote)) fail('다른 저장소입니다.\n보낸 쪽: ' + inc.remote + '\n받는 쪽: ' + v.remote);
+  if (!inc.remote || !v.remote) notes.push('원격 저장소 주소가 없어 같은 저장소인지 확인하지 못했습니다.');
+  const mineFp = await localFp(v);
+  if (mineFp && mineFp === inc.fp) { notes.push('소스는 이미 보낸 쪽과 같아서 그대로 두었습니다.'); return; }
+  // 1. Commits: the sender's HEAD must be here (its bundle, or a fetch from the remote).
+  const have = async () => (await git(v.top, ['cat-file', '-e', inc.head + '^{commit}'])).code === 0;
+  if (!(await have()) && inc.bundle) {
+    const tmp = path.join(os.tmpdir(), 'pocket-handoff-in-' + process.pid + '-' + Date.now() + '.bundle');
+    await fsp.writeFile(tmp, Buffer.from(inc.bundle, 'base64'));
+    try {
+      let r = await git(v.top, ['fetch', '-q', '--no-tags', tmp, 'HEAD']);
+      if (r.code !== 0 && /prerequisite|missing|lacks/i.test(r.err)) { await git(v.top, ['fetch', '-q', '--all']); r = await git(v.top, ['fetch', '-q', '--no-tags', tmp, 'HEAD']); }
+      if (r.code !== 0) fail('보낸 쪽 커밋을 가져오지 못했습니다. 이 기기에서 먼저 git pull 해 주세요.\n' + r.err);
+    } finally { fsp.unlink(tmp).catch(() => {}); }
+  }
+  if (!(await have())) { await git(v.top, ['fetch', '-q', '--all']); }
+  if (!(await have())) fail('보낸 쪽의 커밋 ' + inc.head.slice(0, 8) + '이 이 저장소에 없습니다. 먼저 git pull 해 주세요.');
+
+  // 2. This copy's own changes: set aside in git stash. If they are exactly what this device
+  // sent earlier (the round trip), the other side has them, and the stash is dropped.
+  const dirty = (await gitOut(v.top, ['status', '--porcelain', '--untracked-files=normal'])) || '';
+  let stashed = false;
+  if (dirty) {
+    const same = sent && sent.srcFp && mineFp === sent.srcFp;
+    const r = await git(v.top, ['-c', 'user.name=Pocket Code', '-c', 'user.email=pocket@localhost', 'stash', 'push', '-u', '-m', 'pocket-handoff: 받기 전 ' + new Date().toISOString()]);
+    if (r.code !== 0) fail('이 기기의 바뀐 파일을 git stash에 보관하지 못했습니다: ' + r.err);
+    stashed = true;
+    if (same) { await git(v.top, ['stash', 'drop', '-q']); stashed = false; notes.push('이 기기에 남아 있던 변경은 보냈던 그대로여서 새로 받은 내용으로 바꿨습니다.'); }
+    else notes.push('이 기기에서 따로 바뀐 파일은 git stash에 보관했습니다 (git stash list로 확인).');
+  }
+  const restore = async () => { if (stashed) await git(v.top, ['stash', 'pop', '-q']); };
+  try {
+    // 3. Move to the sender's commit, fast-forward only.
+    const cur = v.branch;
+    if (inc.branch && inc.branch !== cur) {
+      const exists = (await git(v.top, ['rev-parse', '--verify', '-q', 'refs/heads/' + inc.branch])).code === 0;
+      const r = exists ? await git(v.top, ['checkout', '-q', inc.branch]) : await git(v.top, ['checkout', '-q', '-b', inc.branch, inc.head]);
+      if (r.code !== 0) fail('브랜치 ' + inc.branch + '로 바꾸지 못했습니다: ' + r.err);
+      notes.push('브랜치를 ' + inc.branch + '로 바꿨습니다.');
+    } else if (!inc.branch) {
+      const r = await git(v.top, ['checkout', '-q', '--detach', inc.head]);
+      if (r.code !== 0) fail('커밋 ' + inc.head.slice(0, 8) + '로 옮기지 못했습니다: ' + r.err);
+    }
+    const head = await gitOut(v.top, ['rev-parse', 'HEAD']);
+    if (head !== inc.head) {
+      if ((await git(v.top, ['merge-base', '--is-ancestor', head, inc.head])).code !== 0) {
+        fail('이 기기에 보낸 쪽에 없는 커밋이 있습니다 (' + head.slice(0, 8) + '). 두 기기의 커밋이 갈라져서 받지 않았습니다.');
+      }
+      const r = await git(v.top, ['merge', '-q', '--ff-only', inc.head]);
+      if (r.code !== 0) fail('커밋을 받아오지 못했습니다: ' + r.err);
+      notes.push('커밋 ' + (inc.ahead || '') + '개를 받아 ' + inc.head.slice(0, 8) + '로 맞췄습니다.');
+    }
+    // 4. Uncommitted changes and new files.
+    const diff = Buffer.from(inc.diff || '', 'base64');
+    if (diff.length) {
+      const r = await git(v.top, ['apply', '--binary', '--whitespace=nowarn'], { input: diff });
+      if (r.code !== 0) fail('바뀐 파일을 적용하지 못했습니다: ' + r.err);
+    }
+    await writeFiles(v.top, inc.files || []);
+  } catch (e) { await restore(); throw e; }
+}
+
+async function receiveSvn(v, inc, sent, notes) {
+  if (v.type !== 'svn') fail('받는 폴더가 SVN 작업 사본이 아닙니다. 보낸 쪽은 SVN이었습니다 (' + (inc.remote || '') + ').');
+  if (inc.remote && v.remote && normRemote(inc.remote) !== normRemote(v.remote)) fail('다른 SVN 경로입니다.\n보낸 쪽: ' + inc.remote + '\n받는 쪽: ' + v.remote);
+  const mine = await packSvn(v);
+  if (mine.fp === inc.fp) { notes.push('소스는 이미 보낸 쪽과 같아서 그대로 두었습니다.'); return; }
+  const dirty = mine.files.length || mine.deleted.length;
+  if (dirty) {
+    if (!(sent && sent.srcFp && mine.fp === sent.srcFp)) fail('이 작업 사본에 따로 바뀐 파일이 있어 받지 않았습니다. 먼저 커밋하거나 되돌려 주세요.');
+    // Exactly what this device sent: put the copy back to the repository state.
+    await svn(v.top, ['revert', '-R', '-q', '.']);
+    notes.push('이 기기에 남아 있던 변경은 보냈던 그대로여서 새로 받은 내용으로 바꿨습니다.');
+  }
+  if (inc.rev && v.rev && inc.rev !== v.rev) {
+    const r = await svn(v.top, ['update', '-q', '-r', String(inc.rev)]);
+    if (r.code !== 0) fail('SVN 리비전 ' + inc.rev + '로 맞추지 못했습니다: ' + r.err);
+    notes.push('SVN 리비전을 ' + inc.rev + '로 맞췄습니다.');
+  }
+  await writeFiles(v.top, inc.files || []);
+  for (const p of inc.added || []) if (safeRel(p)) await svn(v.top, ['add', '-q', '--parents', '--force', p]);
+  for (const p of inc.deleted || []) {
+    if (!safeRel(p)) continue;
+    const r = await svn(v.top, ['delete', '-q', '--force', p]);
+    if (r.code !== 0) await fsp.rm(path.join(v.top, p), { recursive: true, force: true });
+  }
+}
+
+// Puts a received package in place. root: the folder to continue in on this device.
+async function unpack(pkg, root, opts = {}) {
+  if (!pkg || pkg.kind !== 'pocket-handoff' || pkg.v !== 1) fail('Pocket Code 세션 꾸러미가 아닙니다.');
+  const id = pkg.sessionId;
+  if (!UUID_RE.test(id)) fail('잘못된 세션 ID입니다.');
+  root = path.resolve(root);
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) fail('받을 폴더가 없습니다: ' + root);
+  const state = readState();
+  const sent = state.sent[id] || null;
+  const notes = [];
+  const inc = pkg.vcs || { type: 'none' };
+  let v = await detectVcs(root);
+  // The sender ran in a subfolder of its repository: continue in the same subfolder here.
+  if (inc.rel && v.type !== 'none' && path.resolve(root) === v.top) {
+    const sub = path.join(v.top, ...inc.rel.split('/'));
+    if (fs.existsSync(sub)) root = sub;
+  }
+  if (inc.type === 'git') await receiveGit(v, inc, sent, notes);
+  else if (inc.type === 'svn') await receiveSvn(v, inc, sent, notes);
+  else notes.push(inc.missing ? '보낸 쪽에서 세션 폴더를 찾지 못해 소스는 옮기지 않았습니다.' : '버전 관리를 쓰지 않는 폴더라 소스는 옮기지 않았습니다. 대화 기록만 받았습니다.');
+  if (inc.skipped && inc.skipped.length) notes.push('너무 커서 옮기지 않은 파일: ' + inc.skipped.slice(0, 5).join(', ') + (inc.skipped.length > 5 ? ' 외 ' + (inc.skipped.length - 5) + '개' : ''));
+
+  // The transcript, with its paths moved to this device.
+  const rw = makeRewriter(pkg.from.root, root);
+  const dir = path.join(projectsDir(), encodeDir(root));
+  await fsp.mkdir(dir, { recursive: true });
+  const file = path.join(dir, id + '.jsonl');
+  const old = await sessionFile(id, root);
+  if (old) {
+    const cur = await fsp.readFile(old);
+    if (!(sent && sha(cur) === sent.jsonlSha)) {
+      // Continued here after it was sent, or never sent from here: keep this copy.
+      const bdir = path.join(stateDir(), 'backup');
+      await fsp.mkdir(bdir, { recursive: true });
+      const b = path.join(bdir, id + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.jsonl');
+      await fsp.writeFile(b, cur);
+      notes.push('이 기기의 기존 대화 기록은 덮어쓰기 전에 백업했습니다: ' + b);
+    }
+    if (old !== file) await fsp.unlink(old).catch(() => {});
+  }
+  await fsp.writeFile(file + '.tmp', rw.text(pkg.session.jsonl));
+  await fsp.rename(file + '.tmp', file);
+  const sideDir = file.slice(0, -6);
+  for (const f of pkg.session.side || []) {
+    if (!safeRel(f.p)) continue;
+    const full = path.join(sideDir, ...f.p.split('/'));
+    await fsp.mkdir(path.dirname(full), { recursive: true });
+    let b = Buffer.from(f.b64, 'base64');
+    if (/\.(jsonl|json)$/.test(f.p)) b = Buffer.from(rw.text(b.toString('utf8')));
+    await fsp.writeFile(full, b);
+  }
+  const fhDir = path.join(claudeDir(), 'file-history', id);
+  for (const f of pkg.session.fh || []) {
+    if (!safeRel(f.p)) continue;
+    const full = path.join(fhDir, ...f.p.split('/'));
+    await fsp.mkdir(path.dirname(full), { recursive: true });
+    await fsp.writeFile(full, Buffer.from(f.b64, 'base64'));
+  }
+  const s2 = readState();
+  delete s2.sent[id];
+  s2.received[id] = { from: pkg.from.host, at: Date.now() };
+  writeState(s2);
+  return { sessionId: id, root, file, prompt: pkg.prompt || '', from: pkg.from, vcs: inc.type, notes };
+}
+
+// ---------------------------------------------------------------- package bytes and crypto
+
+function newCode() {
+  const b = crypto.randomBytes(8);
+  let c = '';
+  for (let i = 0; i < 8; i++) c += CODE_ABC[b[i] % CODE_ABC.length];
+  return c.slice(0, 4) + '-' + c.slice(4);
+}
+const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+function deriveKey(code, salt) {
+  return crypto.scryptSync(normCode(code), Buffer.from(salt, 'hex'), 32, { N: 1 << 15, r: 8, p: 1, maxmem: 96 * 1024 * 1024 });
+}
+const proofOf = (key, challenge) => crypto.createHmac('sha256', key).update('pocket-handoff proof ' + challenge).digest('hex');
+function seal(key, buf) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ct = Buffer.concat([c.update(buf), c.final()]);
+  return Buffer.concat([Buffer.from('PH1'), iv, c.getAuthTag(), ct]);
+}
+function open(key, buf) {
+  if (buf.length < 31 || buf.slice(0, 3).toString() !== 'PH1') fail('꾸러미 형식이 아닙니다.');
+  const d = crypto.createDecipheriv('aes-256-gcm', key, buf.slice(3, 15));
+  d.setAuthTag(buf.slice(15, 31));
+  try { return Buffer.concat([d.update(buf.slice(31)), d.final()]); } catch { fail('코드가 맞지 않아 꾸러미를 열지 못했습니다.'); }
+}
+const toBytes = (pkg) => zlib.gzipSync(Buffer.from(JSON.stringify(pkg)), { level: 6 });
+const fromBytes = (buf) => JSON.parse(zlib.gunzipSync(buf, { maxOutputLength: 2 * 1024 * 1024 * 1024 }).toString('utf8'));
+
+// ---------------------------------------------------------------- listener (phone side)
+
+// This device's address on the local network, for the PC to reach.
+function lanAddresses() {
+  const out = [];
+  try {
+    for (const [name, list] of Object.entries(os.networkInterfaces())) {
+      for (const a of list || []) if (a.family === 'IPv4' && !a.internal && !/^169\.254\./.test(a.address)) out.push({ name, address: a.address });
+    }
+  } catch { /* Android may refuse the interface list */ }
+  out.sort((a, b) => (/^wlan/.test(b.name) ? 1 : 0) - (/^wlan/.test(a.name) ? 1 : 0));
+  return out.map((a) => a.address);
+}
+function routeAddress() {
+  return new Promise((resolve) => {
+    const s = require('dgram').createSocket('udp4');
+    const done = (v) => { try { s.close(); } catch { /* closed */ } resolve(v); };
+    s.on('error', () => done(null));
+    try { s.connect(53, '8.8.8.8', () => { try { done(s.address().address); } catch { done(null); } }); } catch { done(null); }
+    setTimeout(() => done(null), 1500);
+  });
+}
+
+// mode 'send': this device gives `pkg` to whoever proves the code.
+// mode 'receive': this device takes a package and calls onPackage(pkg) -> result.
+// status(): { state: waiting | working | done | error | closed, ... }
+async function listen({ mode, pkg, onPackage, onSent, summary, port = PORT, host = '0.0.0.0' }) {
+  const code = newCode();
+  const salt = crypto.randomBytes(16).toString('hex');
+  const key = deriveKey(code, salt);
+  const body = mode === 'send' ? seal(key, toBytes(pkg)) : null;
+  const sealedSummary = seal(key, Buffer.from(JSON.stringify(summary || {}))).toString('base64');
+  const st = { mode, state: 'waiting', code, port, error: null, result: null, tries: 0, expiresAt: Date.now() + LISTEN_MS, summary: summary || null };
+  const challenges = new Set();
+  let server;
+  const close = (state) => { if (st.state === 'waiting' || st.state === 'working') st.state = state || 'closed'; clearTimeout(timer); try { server.close(); } catch { /* closed */ } };
+  const timer = setTimeout(() => close('expired'), LISTEN_MS);
+  const proved = (req) => {
+    const c = String(req.headers['x-challenge'] || '');
+    const p = String(req.headers['x-proof'] || '');
+    if (!challenges.has(c)) return false;
+    challenges.delete(c);
+    const want = Buffer.from(proofOf(key, c));
+    const got = Buffer.from(p);
+    if (got.length === want.length && crypto.timingSafeEqual(got, want)) return true;
+    if (++st.tries >= MAX_TRIES) { st.error = '코드가 여러 번 틀려 연결을 닫았습니다.'; close('error'); }
+    return false;
+  };
+  const json = (res, code2, o) => { res.writeHead(code2, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
+  server = http.createServer(async (req, res) => {
+    try {
+      if (req.method === 'GET' && req.url === '/hello') {
+        if (challenges.size > 20) challenges.clear();
+        const ch = crypto.randomBytes(16).toString('hex');
+        challenges.add(ch);
+        // The summary (first request of the session) only for whoever has the code.
+        return json(res, 200, { app: 'pocket-handoff', v: 1, mode, salt, challenge: ch, summary: sealedSummary });
+      }
+      if (req.url !== '/package') return json(res, 404, { error: 'not found' });
+      if (st.state !== 'waiting') return json(res, 409, { error: '이미 처리 중이거나 끝났습니다.' });
+      if (!proved(req)) return json(res, 403, { error: '코드가 맞지 않습니다.' });
+      if (mode === 'send' && req.method === 'GET') {
+        st.state = 'working';
+        res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': body.length });
+        res.end(body, () => { st.state = 'done'; st.result = { sent: true, sessionId: pkg.sessionId }; try { if (onSent) onSent(); } catch { /* mark only */ } close('done'); });
+        return;
+      }
+      if (mode === 'receive' && req.method === 'POST') {
+        st.state = 'working';
+        const chunks = []; let n = 0;
+        for await (const c of req) { n += c.length; if (n > MAX_PACKAGE) { st.state = 'waiting'; return json(res, 413, { error: '꾸러미가 너무 큽니다.' }); } chunks.push(c); }
+        try {
+          const got = fromBytes(open(key, Buffer.concat(chunks)));
+          st.result = await onPackage(got);
+          st.state = 'done';
+          json(res, 200, { ok: true, result: st.result });
+        } catch (e) {
+          st.state = 'error'; st.error = e.message;
+          json(res, e instanceof HandoffError ? 422 : 500, { error: e.message });
+        }
+        close();
+        return;
+      }
+      return json(res, 405, { error: 'method not allowed' });
+    } catch (e) { try { json(res, 500, { error: e.message }); } catch { /* gone */ } }
+  });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
+  st.port = server.address().port;
+  let addrs = lanAddresses();
+  if (!addrs.length) { const a = await routeAddress(); if (a && a !== '0.0.0.0') addrs = [a]; }
+  st.addresses = addrs;
+  return { status: () => ({ ...st, code: undefined, display: code, tries: st.tries }), close: () => close('closed'), code };
+}
+
+// ---------------------------------------------------------------- client (PC side)
+
+function request(method, url, { headers = {}, body = null, timeout = 15000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, { method, headers: { ...headers, ...(body ? { 'content-length': body.length } : {}) }, timeout }, (res) => {
+      const chunks = []; let n = 0;
+      res.on('data', (d) => { n += d.length; if (n > MAX_PACKAGE) req.destroy(new Error('too large')); else chunks.push(d); });
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks), type: res.headers['content-type'] || '' }));
+    });
+    req.on('timeout', () => req.destroy(new Error('응답이 없습니다 (시간 초과)')));
+    req.on('error', reject);
+    req.end(body || undefined);
+  });
+}
+
+function baseUrl(addr) {
+  const a = String(addr).trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  return 'http://' + (/:\d+$/.test(a) ? a : a + ':' + PORT);
+}
+
+async function hello(addr) {
+  let r;
+  try { r = await request('GET', baseUrl(addr) + '/hello', { timeout: 8000 }); } catch (e) {
+    fail('휴대폰(' + baseUrl(addr).slice(7) + ')에 연결하지 못했습니다: ' + e.message + '\n· 휴대폰과 PC가 같은 Wi-Fi에 있는지, 휴대폰의 받기/보내기 화면이 열려 있는지 확인하세요.');
+  }
+  let h; try { h = JSON.parse(r.body.toString('utf8')); } catch { h = null; }
+  if (!h || h.app !== 'pocket-handoff') fail('Pocket Code 세션 주고받기 화면이 아닌 곳에 연결됐습니다.');
+  return h;
+}
+
+// ---------------------------------------------------------------- command line (PC)
+
+const USAGE = `Pocket Code 세션 주고받기 (PC 쪽)
+
+  node pocket-handoff.js <휴대폰 주소> <코드> [옵션]
+      휴대폰의 "PC에서 받기" 화면이면: 이 폴더의 최근 세션을 휴대폰으로 보냅니다.
+      휴대폰의 "PC로 보내기" 화면이면: 휴대폰의 세션을 이 폴더로 받습니다.
+  node pocket-handoff.js list [--dir 폴더]
+      이 폴더의 세션 목록
+
+옵션
+  --dir <폴더>       현재 폴더 대신 이 폴더 (프로젝트 폴더)
+  --session <ID>     보낼 세션 (기본: 이 폴더에서 가장 최근 세션)
+  --yes              묻지 않고 진행
+`;
+
+function parseArgs(argv) {
+  const o = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--dir') o.dir = argv[++i];
+    else if (a === '--session') o.session = argv[++i];
+    else if (a === '--yes' || a === '-y') o.yes = true;
+    else if (a === '-h' || a === '--help') o.help = true;
+    else o._.push(a);
+  }
+  return o;
+}
+
+function ask(q) {
+  return new Promise((resolve) => {
+    const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(q, (a) => { rl.close(); resolve(a.trim()); });
+  });
+}
+
+const ago = (ms) => { const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? s + '초 전' : s < 3600 ? Math.round(s / 60) + '분 전' : s < 86400 ? Math.round(s / 3600) + '시간 전' : Math.round(s / 86400) + '일 전'; };
+const mb = (n) => (n / 1024 / 1024).toFixed(1) + ' MB';
+
+async function cliSend(base, h, key, o, root) {
+  let id = o.session;
+  if (!id) {
+    const list = await listSessions(root);
+    if (!list.length) fail('이 폴더(' + root + ')에 Claude Code 세션이 없습니다. 프로젝트 폴더에서 실행하거나 --dir 로 지정하세요.');
+    id = list[0].id;
+  }
+  const file = await sessionFile(id, root);
+  if (!file) fail('세션을 찾지 못했습니다: ' + id);
+  const st = await fsp.stat(file);
+  console.log('보낼 세션: ' + id);
+  console.log('  첫 요청: ' + ((await firstPrompt(file)) || '(없음)'));
+  console.log('  마지막 활동: ' + ago(st.mtimeMs) + ', 기록 ' + mb(st.size));
+  const rec = readState().received[id];
+  const justReceived = rec && Math.abs(rec.at - st.mtimeMs) < 10 * 1000;
+  if (!justReceived && Date.now() - st.mtimeMs < 60 * 1000) console.log('  ! 방금까지 쓰던 세션입니다. PC의 Claude Code에서 이 세션을 닫은 뒤 보내세요.');
+  if (!o.yes && !/^y(es)?$/i.test(await ask('휴대폰으로 보낼까요? [y/N] '))) { console.log('취소했습니다.'); return; }
+  console.log('꾸러미를 만드는 중…');
+  const pkg = await pack(id, { root });
+  const v = pkg.vcs;
+  if (v.type === 'git') console.log('  git: ' + (v.branch || '(detached)') + ' ' + v.head.slice(0, 8) + (v.ahead ? ', 원격에 없는 커밋 ' + v.ahead + '개' : '') + ', 커밋 안 한 변경 ' + (Buffer.from(v.diff, 'base64').length ? '있음' : '없음') + ', 새 파일 ' + v.files.length + '개');
+  else if (v.type === 'svn') console.log('  svn: r' + v.rev + ', 바뀐 파일 ' + v.files.length + '개, 지운 파일 ' + v.deleted.length + '개');
+  else console.log('  버전 관리 없음: 대화 기록만 보냅니다.');
+  if (v.skipped && v.skipped.length) console.log('  너무 커서 빼는 파일: ' + v.skipped.join(', '));
+  const body = seal(key, toBytes(pkg));
+  console.log('보내는 중… (' + mb(body.length) + ')');
+  const h2 = await hello(base.slice(7));
+  const r = await request('POST', base + '/package', { headers: { 'x-challenge': h2.challenge, 'x-proof': proofOf(key, h2.challenge) }, body, timeout: 10 * 60 * 1000 });
+  let out; try { out = JSON.parse(r.body.toString('utf8')); } catch { out = {}; }
+  if (r.status !== 200) fail('휴대폰이 받지 못했습니다: ' + (out.error || r.status));
+  markSent(pkg, 'phone');
+  console.log('\n보냈습니다. 휴대폰에서 이어서 작업하세요.');
+  for (const n of (out.result && out.result.notes) || []) console.log('  · ' + n);
+  console.log('작업이 끝나면 휴대폰에서 "PC로 보내기"로 돌려받으세요. 그 전에 PC에서 이 세션을 이어가면 기록이 갈라집니다.');
+}
+
+async function cliReceive(base, h, key, o, root) {
+  const s = h.summaryOpen || {};
+  console.log('휴대폰이 보내는 세션: ' + (s.sessionId || '?'));
+  if (s.prompt) console.log('  첫 요청: ' + s.prompt);
+  console.log('  받을 폴더: ' + root);
+  if (!o.yes && !/^y(es)?$/i.test(await ask('이 폴더로 받을까요? [y/N] '))) { console.log('취소했습니다.'); return; }
+  const h2 = await hello(base.slice(7));
+  const r = await request('GET', base + '/package', { headers: { 'x-challenge': h2.challenge, 'x-proof': proofOf(key, h2.challenge) }, timeout: 10 * 60 * 1000 });
+  if (r.status !== 200) { let e = {}; try { e = JSON.parse(r.body.toString('utf8')); } catch { /* binary */ } fail('받지 못했습니다: ' + (e.error || r.status)); }
+  const pkg = fromBytes(open(key, r.body));
+  const res = await unpack(pkg, root);
+  console.log('\n받았습니다.');
+  for (const n of res.notes) console.log('  · ' + n);
+  console.log('\n이어서 작업하려면 이 폴더에서:\n  cd "' + res.root + '"\n  claude --resume ' + res.sessionId);
+}
+
+async function main(argv) {
+  const o = parseArgs(argv);
+  if (o.help || !o._.length) { console.log(USAGE); return; }
+  const root = path.resolve(o.dir || process.cwd());
+  if (o._[0] === 'list') {
+    const list = await listSessions(root);
+    if (!list.length) { console.log('이 폴더(' + root + ')에 세션이 없습니다.'); return; }
+    const sent = readState().sent;
+    for (const s of list.slice(0, 15)) console.log(s.id + '  ' + ago(s.mtime).padEnd(7) + '  ' + (sent[s.id] ? '[휴대폰으로 넘김] ' : '') + (s.prompt || ''));
+    return;
+  }
+  if (o._.length < 2) { console.log(USAGE); process.exitCode = 1; return; }
+  const [addr, code] = o._;
+  if (normCode(code).length !== 8) fail('코드는 휴대폰 화면의 8글자입니다 (예: K7QM-4XPA).');
+  const base = baseUrl(addr);
+  const h = await hello(addr);
+  const key = deriveKey(code, h.salt);
+  // A wrong code shows here, before anything is packed or sent.
+  try { h.summaryOpen = JSON.parse(open(key, Buffer.from(String(h.summary || ''), 'base64')).toString('utf8')); } catch { fail('코드가 맞지 않습니다. 휴대폰 화면의 코드를 다시 확인하세요.'); }
+  if (h.mode === 'receive') await cliSend(base, h, key, o, root);
+  else if (h.mode === 'send') await cliReceive(base, h, key, o, root);
+  else fail('알 수 없는 모드: ' + h.mode);
+}
+
+module.exports = {
+  PORT, HandoffError, pack, unpack, listen, markSent, sentMark, clearSentMark, readState, listSessions,
+  makeRewriter, normRemote, detectVcs, newCode, deriveKey, proofOf, seal, open, toBytes, fromBytes, hello, request, baseUrl, main, encodeDir,
+};
+
+if (require.main === module) {
+  main(process.argv.slice(2)).catch((e) => {
+    console.error('\n' + (e instanceof HandoffError ? e.message : (e.stack || e.message)));
+    process.exitCode = 1;
+  });
+}

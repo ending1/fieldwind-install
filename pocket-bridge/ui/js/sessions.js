@@ -14,7 +14,11 @@ async function newSession(cwd) {
   await connect(s.id);
 }
 
+// Sessions this phone handed to a PC (history items carry handedOff).
+const handedOff = new Set();
+
 async function resumeSession(id, quiet, cwd) {
+  if (handedOff.has(id) && !quiet && !confirm('PC로 넘긴 대화입니다. PC에서 돌려받지 않고 여기서 이어가면 두 기기의 기록이 갈라집니다.\n\n그래도 여기서 이어갈까요?')) return;
   try {
     const live = await api('GET', '/api/sessions').then((r) => r.sessions.find((s) => s.id === id)).catch(() => null);
     // Keep the model / effort / mode the session had (or the defaults for a past one).
@@ -98,6 +102,14 @@ function sessMenuSheet() {
         try { await api('POST', '/api/sessions/' + s.id + '/interrupt'); toast('중지를 요청했습니다'); } catch (e) { toast(e.message); }
       }));
     }
+    out.push(item('PC로 보내기', '세션을 종료하고 대화와 바뀐 소스를 PC로 넘깁니다', async () => {
+      const working = s.status === 'busy' || (s.pendingPermissions || []).length;
+      if (working && !confirm('Claude가 작업 중입니다. 종료하고 보내면 하던 일이 중간에 끊깁니다. 보낼까요?')) return;
+      closeSheet();
+      try { await api('DELETE', '/api/sessions/' + s.id); } catch (e) { toast(e.message); return; }
+      await waitExited(s.id);
+      openHandoff('send', s);
+    }));
     out.push(item('세션 종료', 'Claude를 끕니다. 대화 내용은 최근 대화에 남아 이어갈 수 있습니다', async () => {
       const working = s.status === 'busy' || (s.pendingPermissions || []).length;
       if (working && !confirm('Claude가 작업 중입니다. 종료하면 하던 일이 중간에 끊깁니다. 종료할까요?')) return;
@@ -106,6 +118,7 @@ function sessMenuSheet() {
     }, true));
   } else {
     out.push(item('이어가기', null, () => { closeSheet(); resumeSession(s.id); }), rename);
+    out.push(item('PC로 보내기', '대화와 바뀐 소스를 PC로 넘깁니다', () => { closeSheet(); openHandoff('send', s); }));
     out.push(item('목록에서 지우기', '대화 기록을 브리지 휴지통으로 옮깁니다 (30일 보관)', async () => {
       if (!confirm('이 대화를 목록에서 지울까요?\n\n대화 기록 파일을 브리지 휴지통으로 옮겨 30일 동안 보관한 뒤 지웁니다. 이 대화는 더 이상 이어갈 수 없습니다. 바뀐 파일은 그대로 둡니다.')) return;
       closeSheet();
@@ -151,10 +164,13 @@ async function refreshSessions() {
     const { sessions } = await api('GET', '/api/history?' + q({ cwd, limit: 40 }));
     if (seq !== refreshSeq) return;
     const past = sessions.filter((s) => !liveIds.has(s.id));
+    handedOff.clear();
+    for (const s of sessions) if (s.handedOff) handedOff.add(s.id);
     $('#hist-list').replaceChildren(...(past.length ? past.map((s) => {
       const more = h('button', { class: 'x', title: '대화 메뉴', 'aria-label': '대화 메뉴', onclick: (ev) => { ev.stopPropagation(); openSessMenu({ live: false, s }, more); } }, '⋯');
       const row = h('div', { class: 'row' + (s.id === state.sessionId ? ' current' : ''), onclick: () => resumeSession(s.id) },
         h('div', { class: 'grow' }, h('div', { class: 'main' }, s.name || s.preview || '(내용 없음)'), h('div', { class: 'sub' }, fmtAgo(s.mtime))),
+        s.handedOff ? h('span', { class: 'badge-ho', title: fmtAgo(s.handedOff.at) + ' PC로 넘김' }, 'PC로 넘김') : null,
         more);
       longPress(row, () => openSessMenu({ live: false, s }, more));
       return row;

@@ -94,6 +94,7 @@ async function applySetting(change) {
 
 let sheetKind = null; let sheetAnchor = null;
 function openSheet(kind, anchor) {
+  if (sheetKind === 'handoff' && kind !== 'handoff') closeHandoff();
   sheetKind = kind; sheetAnchor = anchor;
   // Wide screens place the sheet beside its drawer row: unfold the settings if the row is folded away.
   if (isWide() && anchor && anchor.closest && anchor.closest('#foot-more')) setFootOpen(true);
@@ -103,6 +104,7 @@ function openSheet(kind, anchor) {
   placeSheet();
 }
 function closeSheet() {
+  if (sheetKind === 'handoff') closeHandoff();
   sheetKind = null;
   $('#sheet').classList.add('hidden'); $('#sheet-scrim').classList.add('hidden');
   for (const c of document.querySelectorAll('.chip, .ring')) c.classList.remove('on');
@@ -130,6 +132,7 @@ function renderSheet() {
   else if (sheetKind === 'changes') el.replaceChildren(...changesSheet());
   else if (sheetKind === 'doctor') el.replaceChildren(...doctorSheet());
   else if (sheetKind === 'sessmenu') el.replaceChildren(...sessMenuSheet());
+  else if (sheetKind === 'handoff') el.replaceChildren(...handoffSheet());
   else if (sheetKind === 'debug') el.replaceChildren(...debugSheet());
   else if (sheetKind === 'dbgstart') el.replaceChildren(...dbgStartSheet());
   else if (sheetKind === 'dbgsnap') el.replaceChildren(...dbgSnapSheet());

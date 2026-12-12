@@ -39,8 +39,9 @@ const Sql = require('./lib/sql');
 const Ext = require('./lib/ext');
 const DocText = require('./lib/doctext');
 const Update = require('./lib/update');
+const Handoff = require('./lib/handoff');
 
-const VERSION = '0.27.4';
+const VERSION = '0.28.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -687,6 +688,15 @@ function attention() {
   };
 }
 
+// ---------------------------------------------------------------- session handoff
+
+let handoff = null; // { l: listener, mode, cwd | id }
+function handoffStatus() {
+  const st = handoff.l.status();
+  return { ...st, cwd: handoff.cwd, id: handoff.id, vcs: handoff.vcs, defaultPort: Handoff.PORT };
+}
+function closeHandoff() { if (handoff) { handoff.l.close(); handoff = null; } }
+
 // ---------------------------------------------------------------- router
 
 async function handle(req, res) {
@@ -889,6 +899,48 @@ async function handle(req, res) {
   // --- read-only transcript of any past session (view without resuming)
   if (method === 'GET' && parts[1] === 'transcript' && parts.length === 3) {
     return sendJson(res, 200, await History.readTranscript(parts[2]));
+  }
+
+  // --- session handoff with a PC (lib/handoff.js): one listener at a time, open while the sheet is
+  if (parts[1] === 'handoff' && parts.length === 2) {
+    if (method === 'GET') return sendJson(res, 200, handoff ? handoffStatus() : { state: 'none' });
+    if (method === 'DELETE') { closeHandoff(); return sendJson(res, 200, { ok: true }); }
+    if (method === 'POST') {
+      const b = await readJson(req);
+      closeHandoff();
+      try {
+        if (b.mode === 'receive') {
+          const cwd = await safePath(b.cwd || CONFIG.defaultCwd);
+          if (!(await fsp.stat(cwd)).isDirectory()) throw new HttpError(400, 'cwd is not a directory');
+          const l = await Handoff.listen({
+            mode: 'receive', summary: { cwd },
+            onPackage: async (pkg) => {
+              const live = sessions.get(pkg.sessionId);
+              if (live && live.status !== 'exited') throw new Handoff.HandoffError('이 휴대폰에서 같은 세션이 실행 중입니다. 먼저 세션을 종료하세요.');
+              const r = await Handoff.unpack(pkg, cwd);
+              log('handoff received', pkg.sessionId, 'into', r.root);
+              return r;
+            },
+          });
+          handoff = { l, mode: 'receive', cwd };
+        } else if (b.mode === 'send') {
+          if (!Changes.UUID_RE.test(b.id || '')) throw new HttpError(400, 'bad id');
+          const live = sessions.get(b.id);
+          if (live && live.status !== 'exited') throw new HttpError(409, '실행 중인 세션입니다. 먼저 세션을 종료하세요.', { live: true });
+          const pkg = await Handoff.pack(b.id, { hostLabel: 'Pocket Code' });
+          const l = await Handoff.listen({
+            mode: 'send', pkg, summary: { sessionId: b.id, prompt: pkg.prompt },
+            onSent: () => { Handoff.markSent(pkg, 'pc'); log('handoff sent', b.id); },
+          });
+          handoff = { l, mode: 'send', id: b.id, vcs: { type: pkg.vcs.type, files: (pkg.vcs.files || []).length, ahead: pkg.vcs.ahead || 0, skipped: pkg.vcs.skipped || [] } };
+        } else throw new HttpError(400, 'mode must be receive or send');
+      } catch (e) {
+        if (e instanceof Handoff.HandoffError) throw new HttpError(400, e.message);
+        if (e && e.code === 'EADDRINUSE') throw new HttpError(409, '포트 ' + Handoff.PORT + '를 다른 프로그램이 쓰고 있습니다.');
+        throw e;
+      }
+      return sendJson(res, 200, handoffStatus());
+    }
   }
 
   // --- history

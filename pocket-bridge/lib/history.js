@@ -10,6 +10,7 @@ const {
   HttpError, convNames
 } = require('./core');
 const Changes = require('./changes');
+const Handoff = require('./handoff');
 const Server = require('../server');
 
 // ---------------------------------------------------------------- history (past sessions on disk)
@@ -27,7 +28,9 @@ async function listHistory(cwd, limit) {
   }
   items.sort((a, b) => b.mtime - a.mtime);
   const out = items.slice(0, limit);
+  const sent = Handoff.readState().sent;
   for (const it of out) {
+    if (sent[it.id]) it.handedOff = { to: sent[it.id].to, at: sent[it.id].at };
     it.preview = await firstUserText(it.full);
     it.name = convNames.get(it.id) || null;
     it.live = Server.sessions.has(it.id) && Server.sessions.get(it.id).status !== 'exited';
