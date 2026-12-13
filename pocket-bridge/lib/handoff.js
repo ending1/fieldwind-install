@@ -329,7 +329,7 @@ async function sessionPart(id, file) {
   const fh = [];
   const fhDir = path.join(claudeDir(), 'file-history', id);
   for (const rel of await walk(fhDir)) fh.push({ p: rel, b64: (await fsp.readFile(path.join(fhDir, rel))).toString('base64') });
-  return { jsonl: jsonl.toString('utf8'), side, fh, sha: sha(jsonl) };
+  return { jsonl: jsonl.toString('utf8'), side, fh, sha: sha(jsonl), mtime: (await fsp.stat(file)).mtimeMs };
 }
 
 // ids[0] is the session to continue; the others (same folder) travel along in `more`,
@@ -506,7 +506,9 @@ async function unpack(pkg, root, opts = {}) {
   let extra = 0;
   for (const m of pkg.more || []) {
     if (!m || !UUID_RE.test(m.sessionId) || !m.session) continue;
-    await writeSession(m.sessionId, m.session, m.root || pkg.from.root, root, state, notes);
+    const f = await writeSession(m.sessionId, m.session, m.root || pkg.from.root, root, state, notes);
+    // Keep the sender's last-activity time, so the session to continue stays newest in the lists.
+    if (m.session.mtime) { const t = new Date(Math.min(m.session.mtime, Date.now() - 1000)); await fsp.utimes(f, t, t).catch(() => {}); }
     extra++;
   }
   if (extra) notes.unshift('세션 ' + (extra + 1) + '개를 받았습니다. 이어가기는 가장 최근 세션을 엽니다. 나머지는 최근 대화 목록에 있습니다.');

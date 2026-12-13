@@ -138,8 +138,9 @@ function wifiView() {
   return out;
 }
 
+// Open until the user closes it; remembered, because the Wi-Fi view redraws every second.
 function getToolHelp() {
-  return h('details', { class: 'ho-more' }, h('summary', null, 'PC에 pocket-handoff.js가 없다면'),
+  return h('details', { class: 'ho-more', open: ho.toolOpen !== false, ontoggle: (e) => { if (ho) ho.toolOpen = e.target.open; } }, h('summary', null, 'PC에 pocket-handoff.js가 없다면 (처음 한 번)'),
     hoP('Node.js가 설치된 PC에서 한 번만 받아 두면 됩니다 (PowerShell):', 'muted'), cmdRow(HANDOFF_GET));
 }
 
@@ -182,14 +183,16 @@ function githubView() {
 
 function githubSetup() {
   const gh = ho.gh || {};
-  const repo = h('input', { type: 'text', class: 'ho-in', placeholder: '저장소 이름 (예: pocket-sessions)', value: gh.repo || '', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
-  const token = h('input', { type: 'password', class: 'ho-in', placeholder: gh.configured ? '토큰 (바꿀 때만)' : 'GitHub 토큰', autocomplete: 'off' });
-  const code = h('input', { type: 'text', class: 'ho-in', placeholder: 'PC에서 만든 설정 코드 (있으면)', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
+  const d = ho.draft || {}; // what was typed, kept when saving fails (the form is drawn again)
+  const repo = h('input', { type: 'text', class: 'ho-in', placeholder: '저장소 이름 (예: pocket-sessions)', value: d.repo != null ? d.repo : gh.repo || '', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
+  const token = h('input', { type: 'password', class: 'ho-in', placeholder: gh.configured ? '토큰 (바꿀 때만)' : 'GitHub 토큰', value: d.token || '', autocomplete: 'off' });
+  const code = h('input', { type: 'text', class: 'ho-in', placeholder: 'PC에서 만든 설정 코드 (있으면)', value: d.code || '', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
   const save = async () => {
+    ho.draft = { repo: repo.value, token: token.value, code: code.value };
     ho.busy = true; renderSheet();
     try {
       ho.gh = await api('POST', '/api/handoff/github', { repo: repo.value.trim(), token: token.value.trim(), code: code.value.trim() });
-      ho.editing = false; ho.error = null;
+      ho.editing = false; ho.error = null; ho.draft = null;
       if (ho.mode === 'receive') ho.items = (await api('GET', '/api/handoff/github/list')).items;
     } catch (e) { ho.error = e.message; }
     ho.busy = false; renderSheet();
