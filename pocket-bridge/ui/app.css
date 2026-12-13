@@ -66,6 +66,12 @@ body.drawer-open #drawer { transform: none; }
 .ho-cmd code { flex: 1; min-width: 0; font-size: 12px; background: var(--code); padding: 7px 8px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; }
 .ho-more { margin: 4px 2px; font-size: 12.5px; color: var(--muted); }
 .ho-more summary { cursor: pointer; }
+.ho-seg { padding: 0 0 6px; }
+.ho-seg button { flex: 1; }
+.ho-repo { display: flex; align-items: center; gap: 8px; margin: 6px 2px; font-size: 13.5px; }
+.ho-label { display: block; font-size: 12px; color: var(--muted); margin: 8px 2px 3px; }
+.ho-in { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--code); color: inherit; font: 13px var(--mono); }
+.row.ho-item { padding: 8px 4px; border-bottom: 1px solid var(--line); border-radius: 0; }
 .empty-note { font-size: 12.5px; color: var(--muted); padding: 6px 10px; }
 .drawer-foot { border-top: 1px solid var(--line); padding: 6px 8px calc(8px + env(safe-area-inset-bottom)); }
 .foot-row { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px; border: 0; background: none;

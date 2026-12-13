@@ -678,19 +678,198 @@ async function hello(addr) {
   return h;
 }
 
+// ---------------------------------------------------------------- GitHub private repository (relay)
+//
+// For when the two devices are not on one network. Packages go to pocket-handoff/ in a private
+// repository the user owns, encrypted with a key both devices share (the setup code
+// ph1:owner/repo:KEY); the receiver deletes them after taking them. The token stays on the
+// device that entered it (state dir, mode 0600) and is never shown again.
+
+const GH_API = () => process.env.POCKET_HANDOFF_GH_API || 'https://api.github.com';
+const GH_DIR = 'pocket-handoff';
+const GH_MAX = 90 * 1024 * 1024; // the contents API takes files up to 100 MB
+const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+
+const ghFile = () => path.join(stateDir(), 'github.json');
+function ghConfig() {
+  try { const c = JSON.parse(fs.readFileSync(ghFile(), 'utf8')); if (c && REPO_RE.test(c.repo) && c.token && c.key) return c; } catch { /* none */ }
+  return null;
+}
+function ghSave(c) {
+  fs.mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  const tmp = ghFile() + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(c), { mode: 0o600 });
+  fs.renameSync(tmp, ghFile());
+}
+function ghForget() { try { fs.unlinkSync(ghFile()); } catch { /* none */ } }
+const setupCode = (c) => 'ph1:' + c.repo + ':' + Buffer.from(c.key, 'base64').toString('base64url');
+function parseSetupCode(s) {
+  const m = /^ph1:([^:\s]+):([A-Za-z0-9_-]{43})$/.exec(String(s || '').trim());
+  if (!m || !REPO_RE.test(m[1])) return null;
+  const key = Buffer.from(m[2], 'base64url');
+  return key.length === 32 ? { repo: m[1], key: key.toString('base64') } : null;
+}
+// What the UI may see: never the token.
+const ghPublic = (c) => (c ? { configured: true, repo: c.repo, setupCode: setupCode(c) } : { configured: false });
+
+function ghRequest(c, method, p, { body, raw } = {}) {
+  const url = new URL(GH_API() + p);
+  const mod = url.protocol === 'http:' ? http : require('https');
+  const data = body ? Buffer.from(JSON.stringify(body)) : null;
+  return new Promise((resolve, reject) => {
+    const req = mod.request(url, {
+      method, timeout: 5 * 60 * 1000,
+      headers: {
+        'user-agent': 'pocket-handoff', 'x-github-api-version': '2022-11-28', authorization: 'Bearer ' + c.token,
+        accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json',
+        ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}),
+      },
+    }, (res) => {
+      const chunks = []; let n = 0;
+      res.on('data', (d) => { n += d.length; if (n > MAX_PACKAGE) req.destroy(new Error('응답이 너무 큽니다')); else chunks.push(d); });
+      res.on('end', () => {
+        const b = Buffer.concat(chunks);
+        let j = null;
+        if (!raw || res.statusCode >= 300) { try { j = JSON.parse(b.toString('utf8')); } catch { /* not JSON */ } }
+        resolve({ status: res.statusCode, body: b, json: j });
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('응답이 없습니다 (시간 초과)')));
+    req.on('error', reject);
+    req.end(data || undefined);
+  });
+}
+async function gh(c, method, p, opts) {
+  try { return await ghRequest(c, method, p, opts); } catch (e) { fail('GitHub에 연결하지 못했습니다: ' + e.message); }
+}
+function ghFail(r, what) {
+  const m = r.json && r.json.message ? ': ' + r.json.message : '';
+  if (r.status === 401) fail('GitHub 토큰이 맞지 않거나 만료됐습니다. 토큰을 다시 넣어 주세요.');
+  if (r.status === 403 || r.status === 404) fail(what + ' 실패 (GitHub ' + r.status + m + ')\n· 저장소 이름이 맞는지, 토큰에 이 저장소의 Contents 읽기·쓰기 권한이 있는지 확인하세요.');
+  fail(what + ' 실패 (GitHub ' + r.status + m + ')');
+}
+
+async function ghCheck(c) {
+  const r = await gh(c, 'GET', '/repos/' + c.repo);
+  if (r.status !== 200 || !r.json) ghFail(r, '저장소 확인');
+  if (!r.json.private) fail('공개 저장소입니다. 대화 기록과 소스가 올라가므로 비공개(private) 저장소만 쓸 수 있습니다.');
+  return r.json;
+}
+
+async function ghSetup({ repo, token, code }) {
+  const old = ghConfig();
+  let key = null;
+  if (code) {
+    const pc = parseSetupCode(code);
+    if (!pc) fail('설정 코드 형식이 아닙니다 (ph1:owner/repo:… 형식).');
+    if (repo && String(repo).trim() && String(repo).trim() !== pc.repo) fail('설정 코드의 저장소(' + pc.repo + ')와 입력한 저장소가 다릅니다.');
+    repo = pc.repo; key = pc.key;
+  }
+  repo = String(repo || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/+$/, '');
+  if (repo.includes('@')) fail('저장소 앞부분은 이메일이 아니라 GitHub 계정 이름입니다 (github.com/<계정 이름>/<저장소>). 저장소 이름만 적으면 토큰의 계정으로 채웁니다.');
+  token = String(token || '').trim() || (old && (old.repo === repo || !repo.includes('/')) ? old.token : '');
+  if (!token) fail('GitHub 토큰을 넣어 주세요.');
+  if (/^[A-Za-z0-9._-]{1,100}$/.test(repo)) {
+    // Only the repository name: the owner is whoever the token belongs to.
+    const u = await gh({ token }, 'GET', '/user');
+    if (u.status !== 200 || !u.json || !u.json.login) ghFail(u, '토큰의 계정 확인');
+    repo = u.json.login + '/' + repo;
+  }
+  if (!REPO_RE.test(repo)) fail('저장소는 <계정 이름>/<저장소> 또는 저장소 이름만 적어 주세요 (예: pocket-sessions).');
+  if (!key) key = old && old.repo === repo ? old.key : crypto.randomBytes(32).toString('base64');
+  const c = { repo, token, key };
+  await ghCheck(c);
+  ghSave(c);
+  return c;
+}
+
+const ghPath = (c, name) => '/repos/' + c.repo + '/contents/' + GH_DIR + '/' + name;
+async function ghSha(c, name) {
+  const r = await gh(c, 'GET', ghPath(c, name));
+  if (r.status === 404) return null;
+  if (r.status !== 200 || !r.json) ghFail(r, '파일 확인');
+  return r.json.sha;
+}
+async function ghPut(c, name, buf, message) {
+  const sha = await ghSha(c, name);
+  const r = await gh(c, 'PUT', ghPath(c, name), { body: { message, content: buf.toString('base64'), ...(sha ? { sha } : {}) } });
+  if (r.status !== 200 && r.status !== 201) ghFail(r, '올리기');
+}
+async function ghDelete(c, name, message) {
+  const sha = await ghSha(c, name);
+  if (!sha) return;
+  const r = await gh(c, 'DELETE', ghPath(c, name), { body: { message, sha } });
+  if (r.status !== 200 && r.status !== 404) ghFail(r, '지우기');
+}
+const ghKey = (c) => Buffer.from(c.key, 'base64');
+
+// Uploads a package; the meta file lets the other side list it without downloading it.
+async function ghPush(c, pkg) {
+  const data = seal(ghKey(c), toBytes(pkg));
+  if (data.length > GH_MAX) fail('꾸러미가 ' + mb(data.length) + '로 너무 큽니다 (GitHub 방식은 90 MB까지). 같은 Wi-Fi 방식을 쓰세요.');
+  const meta = { sessionId: pkg.sessionId, prompt: pkg.prompt, from: { host: pkg.from.host, platform: pkg.from.platform, folder: path.basename(String(pkg.from.root).replace(/\\/g, '/')) }, at: Date.now(), size: data.length, vcs: { type: pkg.vcs.type, remote: pkg.vcs.remote || null } };
+  const msg = 'pocket-handoff ' + pkg.sessionId.slice(0, 8);
+  await ghPut(c, pkg.sessionId + '.pkg', data, msg);
+  await ghPut(c, pkg.sessionId + '.meta', seal(ghKey(c), Buffer.from(JSON.stringify(meta))), msg);
+  return { size: data.length };
+}
+
+// Packages waiting in the repository, newest first.
+async function ghList(c) {
+  const r = await gh(c, 'GET', '/repos/' + c.repo + '/contents/' + GH_DIR);
+  if (r.status === 404) return [];
+  if (r.status !== 200 || !Array.isArray(r.json)) ghFail(r, '목록 읽기');
+  const out = [];
+  for (const e of r.json) {
+    const m = /^([0-9a-f-]{36})\.meta$/.exec(e.name || '');
+    if (!m || !UUID_RE.test(m[1])) continue;
+    const g = await gh(c, 'GET', ghPath(c, e.name), { raw: true });
+    if (g.status !== 200) continue;
+    try { out.push({ ...JSON.parse(open(ghKey(c), g.body).toString('utf8')), sessionId: m[1] }); } catch { out.push({ sessionId: m[1], unreadable: true }); }
+  }
+  out.sort((a, b) => (b.at || 0) - (a.at || 0));
+  return out;
+}
+
+async function ghFetch(c, id) {
+  if (!UUID_RE.test(id)) fail('잘못된 세션 ID입니다.');
+  const r = await gh(c, 'GET', ghPath(c, id + '.pkg'), { raw: true });
+  if (r.status === 404) fail('저장소에 이 세션이 없습니다 (이미 받았을 수 있습니다).');
+  if (r.status !== 200) ghFail(r, '내려받기');
+  let buf;
+  try { buf = open(ghKey(c), r.body); } catch { fail('이 기기의 설정 코드로 열 수 없는 꾸러미입니다. 두 기기의 설정 코드가 같은지 확인하세요.'); }
+  return fromBytes(buf);
+}
+
+async function ghRemove(c, id) {
+  const msg = 'pocket-handoff ' + id.slice(0, 8) + ' 받음';
+  await ghDelete(c, id + '.pkg', msg);
+  await ghDelete(c, id + '.meta', msg);
+}
+
 // ---------------------------------------------------------------- command line (PC)
 
 const USAGE = `Pocket Code 세션 주고받기 (PC 쪽)
 
-  node pocket-handoff.js <휴대폰 주소> <코드> [옵션]
+같은 Wi-Fi
+  node pocket-handoff.js <휴대폰 주소> <코드>
       휴대폰의 "PC에서 받기" 화면이면: 이 폴더의 최근 세션을 휴대폰으로 보냅니다.
       휴대폰의 "PC로 보내기" 화면이면: 휴대폰의 세션을 이 폴더로 받습니다.
-  node pocket-handoff.js list [--dir 폴더]
-      이 폴더의 세션 목록
+
+GitHub 비공개 저장소 (어디서든)
+  node pocket-handoff.js setup <설정 코드>       휴대폰에 나온 설정 코드로 연결 (토큰을 물어봅니다)
+  node pocket-handoff.js setup new <저장소>       새 설정 코드 만들기 (휴대폰에 붙여 넣기)
+                                                 저장소: pocket-sessions 처럼 이름만, 또는 계정/이름
+  node pocket-handoff.js setup                   지금 설정 보기
+  node pocket-handoff.js push                    이 폴더의 최근 세션을 올리기
+  node pocket-handoff.js pull [ID]               올라온 세션을 이 폴더로 받기
+
+  node pocket-handoff.js list                    이 폴더의 세션 목록
 
 옵션
   --dir <폴더>       현재 폴더 대신 이 폴더 (프로젝트 폴더)
   --session <ID>     보낼 세션 (기본: 이 폴더에서 가장 최근 세션)
+  --token <토큰>     GitHub 토큰 (없으면 GH_TOKEN, GITHUB_TOKEN, gh auth token 순서로 찾고 없으면 물어봄)
   --yes              묻지 않고 진행
 `;
 
@@ -700,6 +879,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--dir') o.dir = argv[++i];
     else if (a === '--session') o.session = argv[++i];
+    else if (a === '--token') o.token = argv[++i];
     else if (a === '--yes' || a === '-y') o.yes = true;
     else if (a === '-h' || a === '--help') o.help = true;
     else o._.push(a);
@@ -717,7 +897,8 @@ function ask(q) {
 const ago = (ms) => { const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? s + '초 전' : s < 3600 ? Math.round(s / 60) + '분 전' : s < 86400 ? Math.round(s / 3600) + '시간 전' : Math.round(s / 86400) + '일 전'; };
 const mb = (n) => (n / 1024 / 1024).toFixed(1) + ' MB';
 
-async function cliSend(base, h, key, o, root) {
+// Picks the session to send (newest in the folder unless --session), shows it, asks, packs.
+async function cliPack(o, root, where) {
   let id = o.session;
   if (!id) {
     const list = await listSessions(root);
@@ -733,7 +914,7 @@ async function cliSend(base, h, key, o, root) {
   const rec = readState().received[id];
   const justReceived = rec && Math.abs(rec.at - st.mtimeMs) < 10 * 1000;
   if (!justReceived && Date.now() - st.mtimeMs < 60 * 1000) console.log('  ! 방금까지 쓰던 세션입니다. PC의 Claude Code에서 이 세션을 닫은 뒤 보내세요.');
-  if (!o.yes && !/^y(es)?$/i.test(await ask('휴대폰으로 보낼까요? [y/N] '))) { console.log('취소했습니다.'); return; }
+  if (!o.yes && !/^y(es)?$/i.test(await ask(where + ' 보낼까요? [y/N] '))) { console.log('취소했습니다.'); return null; }
   console.log('꾸러미를 만드는 중…');
   const pkg = await pack(id, { root });
   const v = pkg.vcs;
@@ -741,6 +922,18 @@ async function cliSend(base, h, key, o, root) {
   else if (v.type === 'svn') console.log('  svn: r' + v.rev + ', 바뀐 파일 ' + v.files.length + '개, 지운 파일 ' + v.deleted.length + '개');
   else console.log('  버전 관리 없음: 대화 기록만 보냅니다.');
   if (v.skipped && v.skipped.length) console.log('  너무 커서 빼는 파일: ' + v.skipped.join(', '));
+  return pkg;
+}
+
+function printReceived(res) {
+  console.log('\n받았습니다.');
+  for (const n of res.notes) console.log('  · ' + n);
+  console.log('\n이어서 작업하려면 이 폴더에서:\n  cd "' + res.root + '"\n  claude --resume ' + res.sessionId);
+}
+
+async function cliSend(base, h, key, o, root) {
+  const pkg = await cliPack(o, root, '휴대폰으로');
+  if (!pkg) return;
   const body = seal(key, toBytes(pkg));
   console.log('보내는 중… (' + mb(body.length) + ')');
   const h2 = await hello(base.slice(7));
@@ -762,24 +955,92 @@ async function cliReceive(base, h, key, o, root) {
   const h2 = await hello(base.slice(7));
   const r = await request('GET', base + '/package', { headers: { 'x-challenge': h2.challenge, 'x-proof': proofOf(key, h2.challenge) }, timeout: 10 * 60 * 1000 });
   if (r.status !== 200) { let e = {}; try { e = JSON.parse(r.body.toString('utf8')); } catch { /* binary */ } fail('받지 못했습니다: ' + (e.error || r.status)); }
-  const pkg = fromBytes(open(key, r.body));
+  printReceived(await unpack(fromBytes(open(key, r.body)), root));
+}
+
+async function findToken(o) {
+  if (o.token) return o.token;
+  if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) return process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  const r = await run('gh', ['auth', 'token']);
+  if (r.code === 0 && r.out.toString().trim()) { console.log('(GitHub CLI의 로그인 토큰을 씁니다)'); return r.out.toString().trim(); }
+  return ask('GitHub 토큰 (이 저장소의 Contents 읽기·쓰기 권한): ');
+}
+
+async function cliSetup(o) {
+  const a = o._[1];
+  if (!a) {
+    const c = ghConfig();
+    if (!c) { console.log('GitHub 설정이 없습니다.\n  휴대폰에서 만든 설정 코드가 있으면: node pocket-handoff.js setup <설정 코드>\n  PC에서 먼저 만들려면:             node pocket-handoff.js setup new <owner/repo>'); return; }
+    console.log('저장소: ' + c.repo + '\n설정 코드 (휴대폰에 붙여 넣기):\n  ' + setupCode(c));
+    return;
+  }
+  if (a === 'forget') { ghForget(); console.log('GitHub 설정을 지웠습니다.'); return; }
+  const isNew = a === 'new';
+  const repo = isNew ? o._[2] : null;
+  if (isNew && !repo) fail('저장소를 적어 주세요: setup new <저장소 이름>');
+  if (!isNew && !parseSetupCode(a)) fail('설정 코드 형식이 아닙니다. 휴대폰의 GitHub 설정에 나온 ph1:… 코드를 그대로 붙여 넣으세요.');
+  const token = await findToken(o);
+  const c = await ghSetup({ repo, token, code: isNew ? null : a });
+  console.log('\n연결했습니다: ' + c.repo + ' (비공개 저장소 확인)');
+  if (isNew) console.log('휴대폰의 GitHub 설정에 이 설정 코드를 붙여 넣으세요:\n  ' + setupCode(c));
+}
+
+function needGh() {
+  const c = ghConfig();
+  if (!c) fail('GitHub 설정이 없습니다. 먼저 node pocket-handoff.js setup <설정 코드> 를 실행하세요.');
+  return c;
+}
+
+async function cliPush(o, root) {
+  const c = needGh();
+  const pkg = await cliPack(o, root, 'GitHub(' + c.repo + ')로');
+  if (!pkg) return;
+  console.log('올리는 중…');
+  const r = await ghPush(c, pkg);
+  markSent(pkg, 'phone');
+  console.log('\n올렸습니다 (' + mb(r.size) + '). 휴대폰에서 "PC에서 받기" > GitHub로 받으세요.');
+  console.log('그 전에 PC에서 이 세션을 이어가면 기록이 갈라집니다.');
+}
+
+async function cliPull(o, root) {
+  const c = needGh();
+  const list = (await ghList(c)).filter((x) => !x.unreadable);
+  if (!list.length) { console.log('받을 세션이 없습니다 (' + c.repo + ').'); return; }
+  let it;
+  const want = o._[1];
+  if (want) {
+    it = list.find((x) => x.sessionId.startsWith(want));
+    if (!it) fail('그 ID로 올라온 세션이 없습니다: ' + want);
+  } else if (list.length === 1 || o.yes) it = list[0];
+  else {
+    list.forEach((x, i) => console.log((i + 1) + ') ' + ago(x.at).padEnd(7) + ' ' + (x.from && x.from.host || '?') + ' · ' + (x.from && x.from.folder || '') + ' · ' + (x.prompt || '')));
+    const n = Number(await ask('받을 번호: '));
+    it = list[n - 1];
+    if (!it) { console.log('취소했습니다.'); return; }
+  }
+  console.log('받을 세션: ' + it.sessionId + '\n  첫 요청: ' + (it.prompt || '') + '\n  보낸 곳: ' + ((it.from && it.from.host) || '?') + ', ' + ago(it.at) + '\n  받을 폴더: ' + root);
+  if (!o.yes && !/^y(es)?$/i.test(await ask('이 폴더로 받을까요? [y/N] '))) { console.log('취소했습니다.'); return; }
+  const pkg = await ghFetch(c, it.sessionId);
   const res = await unpack(pkg, root);
-  console.log('\n받았습니다.');
-  for (const n of res.notes) console.log('  · ' + n);
-  console.log('\n이어서 작업하려면 이 폴더에서:\n  cd "' + res.root + '"\n  claude --resume ' + res.sessionId);
+  await ghRemove(c, it.sessionId);
+  printReceived(res);
 }
 
 async function main(argv) {
   const o = parseArgs(argv);
   if (o.help || !o._.length) { console.log(USAGE); return; }
   const root = path.resolve(o.dir || process.cwd());
-  if (o._[0] === 'list') {
+  const cmd = o._[0];
+  if (cmd === 'list') {
     const list = await listSessions(root);
     if (!list.length) { console.log('이 폴더(' + root + ')에 세션이 없습니다.'); return; }
     const sent = readState().sent;
     for (const s of list.slice(0, 15)) console.log(s.id + '  ' + ago(s.mtime).padEnd(7) + '  ' + (sent[s.id] ? '[휴대폰으로 넘김] ' : '') + (s.prompt || ''));
     return;
   }
+  if (cmd === 'setup') return cliSetup(o);
+  if (cmd === 'push') return cliPush(o, root);
+  if (cmd === 'pull') return cliPull(o, root);
   if (o._.length < 2) { console.log(USAGE); process.exitCode = 1; return; }
   const [addr, code] = o._;
   if (normCode(code).length !== 8) fail('코드는 휴대폰 화면의 8글자입니다 (예: K7QM-4XPA).');
@@ -796,6 +1057,7 @@ async function main(argv) {
 module.exports = {
   PORT, HandoffError, pack, unpack, listen, markSent, sentMark, clearSentMark, readState, listSessions,
   makeRewriter, normRemote, detectVcs, newCode, deriveKey, proofOf, seal, open, toBytes, fromBytes, hello, request, baseUrl, main, encodeDir,
+  ghConfig, ghPublic, ghSetup, ghForget, ghPush, ghList, ghFetch, ghRemove, parseSetupCode, setupCode,
 };
 
 if (require.main === module) {

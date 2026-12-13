@@ -1,27 +1,51 @@
-// Pocket Code web UI: Session handoff with a PC (bridge lib/handoff.js). The phone opens a
-// listener and shows its address and a one-time code; on the PC, pocket-handoff.js connects.
+// Pocket Code web UI: Session handoff with a PC (bridge lib/handoff.js), two ways:
+//  - 같은 Wi-Fi: the phone opens a listener and shows its address and a one-time code;
+//    on the PC, pocket-handoff.js connects.
+//  - GitHub: packages go through a private repository the user owns (setup once on both sides).
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
 
 const HANDOFF_GET = 'irm https://raw.githubusercontent.com/ending1/pocket-code-install/main/pocket-bridge/lib/handoff.js -OutFile $HOME/pocket-handoff.js';
-let ho = null; // { mode, st, timer, error }
+const HANDOFF_CMD = 'node $HOME/pocket-handoff.js';
+let ho = null; // { mode, via, s, st (Wi-Fi listener), gh (GitHub config), items, result, error, busy }
 
 async function openHandoff(mode, s) {
-  ho = { mode, st: null, error: null, busy: true, s: s || null };
+  ho = { mode, via: prefs.handoffVia === 'github' ? 'github' : 'wifi', s: s || null };
   openSheet('handoff');
-  try {
-    ho.st = await api('POST', '/api/handoff', mode === 'send' ? { mode, id: s.id } : { mode, cwd: currentCwd() });
-  } catch (e) { ho.error = e.message; }
-  ho.busy = false;
+  await startHandoff();
+}
+
+async function startHandoff() {
+  const cur = ho;
+  Object.assign(cur, { st: null, error: null, busy: true, result: null, items: null, editing: false });
   renderSheet();
-  pollHandoff();
+  try {
+    if (cur.via === 'wifi') {
+      cur.st = await api('POST', '/api/handoff', cur.mode === 'send' ? { mode: 'send', id: cur.s.id } : { mode: 'receive', cwd: currentCwd() });
+    } else {
+      cur.gh = await api('GET', '/api/handoff/github');
+      if (cur.gh.configured && cur.mode === 'receive') cur.items = (await api('GET', '/api/handoff/github/list')).items;
+    }
+  } catch (e) { cur.error = e.message; }
+  if (ho !== cur) return;
+  cur.busy = false;
+  renderSheet();
+  if (cur.via === 'wifi') pollHandoff();
+}
+
+async function switchVia(via) {
+  if (!ho || ho.via === via || ho.busy) return;
+  if (ho.st && ho.st.state === 'waiting') api('DELETE', '/api/handoff').catch(() => {});
+  clearTimeout(ho.timer);
+  ho.via = via; prefs.handoffVia = via; savePrefs();
+  await startHandoff();
 }
 
 function pollHandoff() {
   if (!ho) return;
   clearTimeout(ho.timer);
   ho.timer = setTimeout(async () => {
-    if (!ho || sheetKind !== 'handoff') return;
+    if (!ho || sheetKind !== 'handoff' || ho.via !== 'wifi') return;
     try { ho.st = await api('GET', '/api/handoff'); } catch { /* keep the last */ }
     if (sheetKind === 'handoff') renderSheet();
     const done = ho.st && ho.st.state === 'done';
@@ -36,69 +60,178 @@ function closeHandoff() {
   clearTimeout(ho.timer);
   const st = ho.st;
   ho = null;
-  if (st && (st.state === 'waiting')) api('DELETE', '/api/handoff').catch(() => {});
+  if (st && st.state === 'waiting') api('DELETE', '/api/handoff').catch(() => {});
 }
+
+const hoP = (text, cls) => h('div', { class: 'ho-p' + (cls ? ' ' + cls : '') }, text);
+const hoBtns = (...b) => h('div', { class: 'sheet-btns' }, ...b);
+const hoBtn = (label, fn, primary) => h('button', { class: 'btn' + (primary ? ' primary' : ''), onclick: fn }, label);
 
 function handoffSheet() {
   if (!ho) return [];
   const send = ho.mode === 'send';
   const out = [h('div', { class: 'sheet-title' }, send ? 'PC로 보내기' : 'PC에서 받기')];
-  const p = (text, cls) => h('div', { class: 'ho-p' + (cls ? ' ' + cls : '') }, text);
-  if (ho.busy) { out.push(p(send ? '대화 기록과 바뀐 소스를 묶는 중…' : '준비하는 중…', 'muted')); return out; }
+  const seg = (v, label) => h('button', { class: ho.via === v ? 'sel' : '', onclick: () => switchVia(v) }, label);
+  out.push(h('div', { class: 'seg ho-seg' }, seg('wifi', '같은 Wi-Fi'), seg('github', 'GitHub')));
+  if (ho.busy) { out.push(hoP(send && ho.via === 'wifi' ? '대화 기록과 바뀐 소스를 묶는 중…' : ho.via === 'github' && ho.pushing ? 'GitHub에 올리는 중…' : '준비하는 중…', 'muted')); return out; }
+  if (ho.result) return out.concat(resultView(ho.result));
+  out.push(...(ho.via === 'wifi' ? wifiView() : githubView()));
+  return out;
+}
+
+// After a transfer, whichever way it went.
+function resultView(r) {
+  const out = [];
+  if (ho.mode === 'send') {
+    out.push(hoP(ho.via === 'github' ? 'GitHub(' + (r.repo || '') + ')에 올렸습니다.' : '보냈습니다. PC에서 이어서 작업하세요.'));
+    if (ho.via === 'github') { out.push(hoP('PC의 프로젝트 폴더에서 받으세요:', 'muted')); out.push(cmdRow(HANDOFF_CMD + ' pull')); }
+    out.push(hoP('PC에서 이 대화를 이어가려면 프로젝트 폴더에서:', 'muted'));
+    out.push(cmdRow('claude --resume ' + r.sessionId));
+    out.push(hoP('작업이 끝나면 여기서 "PC에서 받기"로 돌려받으세요. 그 전에 이 휴대폰에서 이어가면 두 기기의 기록이 갈라집니다.', 'muted'));
+    out.push(hoBtns(hoBtn('확인', () => closeSheet(), true)));
+  } else {
+    out.push(hoP('받았습니다' + (r.prompt ? ': ' + r.prompt : '')));
+    for (const n of r.notes || []) out.push(hoP('· ' + n, 'muted'));
+    out.push(hoBtns(hoBtn('닫기', () => closeSheet()),
+      hoBtn('이어가기', () => { closeSheet(); handedOff.delete(r.sessionId); resumeSession(r.sessionId, false, r.root); }, true)));
+  }
+  return out;
+}
+
+function wifiView() {
+  const send = ho.mode === 'send';
   const st = ho.st;
+  const out = [];
   if (ho.error || !st) {
-    out.push(p(ho.error || '열지 못했습니다', 'err'));
-    out.push(h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, '닫기')));
+    out.push(hoP(ho.error || '열지 못했습니다', 'err'));
+    out.push(hoBtns(hoBtn('닫기', () => closeSheet())));
     return out;
   }
-  if (st.state === 'done') {
-    const r = st.result || {};
-    if (send) {
-      out.push(p('보냈습니다. PC에서 이어서 작업하세요.'));
-      out.push(p('PC에서 이 대화를 이어가려면 프로젝트 폴더에서:', 'muted'));
-      out.push(cmdRow('claude --resume ' + (r.sessionId || st.id)));
-      out.push(p('작업이 끝나면 여기서 "PC에서 받기"로 돌려받으세요. 그 전에 이 휴대폰에서 이어가면 두 기기의 기록이 갈라집니다.', 'muted'));
-      out.push(h('div', { class: 'sheet-btns' }, h('button', { class: 'btn primary', onclick: () => closeSheet() }, '확인')));
-    } else {
-      out.push(p('받았습니다' + (r.prompt ? ': ' + r.prompt : '')));
-      for (const n of r.notes || []) out.push(p('· ' + n, 'muted'));
-      out.push(h('div', { class: 'sheet-btns' },
-        h('button', { class: 'btn', onclick: () => closeSheet() }, '닫기'),
-        h('button', { class: 'btn primary', onclick: () => { closeSheet(); handedOff.delete(r.sessionId); resumeSession(r.sessionId, false, r.root); } }, '이어가기')));
-    }
-    return out;
-  }
+  if (st.state === 'done') return resultView(send ? { sessionId: (st.result && st.result.sessionId) || st.id } : (st.result || {}));
   if (st.state === 'error' || st.state === 'expired' || st.state === 'closed') {
-    out.push(p(st.state === 'expired' ? '10분이 지나 연결을 닫았습니다.' : (st.error || '연결을 닫았습니다.'), 'err'));
-    out.push(h('div', { class: 'sheet-btns' },
-      h('button', { class: 'btn', onclick: () => closeSheet() }, '닫기'),
-      h('button', { class: 'btn primary', onclick: () => openHandoff(ho.mode, ho.s) }, '다시 열기')));
+    out.push(hoP(st.state === 'expired' ? '10분이 지나 연결을 닫았습니다.' : (st.error || '연결을 닫았습니다.'), 'err'));
+    out.push(hoBtns(hoBtn('닫기', () => closeSheet()), hoBtn('다시 열기', () => startHandoff(), true)));
     return out;
   }
-  // waiting / working
   if (send) {
     const v = st.vcs || {};
-    out.push(p(v.type === 'git' ? 'git 변경을 함께 보냅니다' + (v.ahead ? ' (원격에 없는 커밋 ' + v.ahead + '개 포함)' : '') + '.'
+    out.push(hoP(v.type === 'git' ? 'git 변경을 함께 보냅니다' + (v.ahead ? ' (원격에 없는 커밋 ' + v.ahead + '개 포함)' : '') + '.'
       : v.type === 'svn' ? 'SVN 변경 파일 ' + v.files + '개를 함께 보냅니다.' : '버전 관리를 쓰지 않는 폴더라 대화 기록만 보냅니다.', 'muted'));
-    if (v.skipped && v.skipped.length) out.push(p('너무 커서 빼는 파일: ' + v.skipped.slice(0, 3).join(', ') + (v.skipped.length > 3 ? ' 외' : ''), 'muted'));
+    if (v.skipped && v.skipped.length) out.push(hoP('너무 커서 빼는 파일: ' + v.skipped.slice(0, 3).join(', ') + (v.skipped.length > 3 ? ' 외' : ''), 'muted'));
   } else {
-    out.push(p('받을 폴더: ' + st.cwd, 'mono'));
-    out.push(p('PC의 같은 프로젝트(같은 git/SVN 저장소)에서 보내야 합니다. 다른 폴더로 받으려면 그 폴더를 먼저 여세요.', 'muted'));
+    out.push(hoP('받을 폴더: ' + st.cwd, 'mono'));
+    out.push(hoP('PC의 같은 프로젝트(같은 git/SVN 저장소)에서 보내야 합니다. 다른 폴더로 받으려면 그 폴더를 먼저 여세요.', 'muted'));
   }
   const addrs = st.addresses || [];
-  if (!addrs.length) out.push(p('이 휴대폰의 주소를 찾지 못했습니다. Wi-Fi에 연결돼 있는지 확인하세요.', 'err'));
+  if (!addrs.length) out.push(hoP('이 휴대폰의 주소를 찾지 못했습니다. Wi-Fi에 연결돼 있는지 확인하세요.', 'err'));
   const port = st.port && st.port !== st.defaultPort ? ':' + st.port : '';
   out.push(h('div', { class: 'ho-code' },
     h('div', null, h('span', { class: 'muted' }, '주소 '), h('b', null, (addrs[0] || '?') + port)),
     h('div', null, h('span', { class: 'muted' }, '코드 '), h('b', null, st.display))));
-  out.push(p('PC의 프로젝트 폴더에서 실행하세요 (PowerShell):', 'muted'));
-  out.push(cmdRow('node $HOME/pocket-handoff.js ' + (addrs[0] || '<주소>') + port + ' ' + st.display));
-  if (addrs.length > 1) out.push(p('연결이 안 되면 다른 주소: ' + addrs.slice(1).join(', '), 'muted'));
-  out.push(h('details', { class: 'ho-more' }, h('summary', null, 'PC에 pocket-handoff.js가 없다면'),
-    p('Node.js가 설치된 PC에서 한 번만 받아 두면 됩니다:', 'muted'), cmdRow(HANDOFF_GET)));
-  out.push(p(st.state === 'working' ? '주고받는 중…' : 'PC를 기다리는 중… ' + leftTime(st.expiresAt), 'muted'));
-  out.push(h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, '취소')));
+  out.push(hoP('PC의 프로젝트 폴더에서 실행하세요 (PowerShell):', 'muted'));
+  out.push(cmdRow(HANDOFF_CMD + ' ' + (addrs[0] || '<주소>') + port + ' ' + st.display));
+  if (addrs.length > 1) out.push(hoP('연결이 안 되면 다른 주소: ' + addrs.slice(1).join(', '), 'muted'));
+  out.push(getToolHelp());
+  out.push(hoP(st.state === 'working' ? '주고받는 중…' : 'PC를 기다리는 중… ' + leftTime(st.expiresAt), 'muted'));
+  out.push(hoP('회사 Wi-Fi처럼 기기끼리 연결을 막는 곳에서는 위의 GitHub 방식을 쓰세요.', 'muted'));
+  out.push(hoBtns(hoBtn('취소', () => closeSheet())));
   return out;
+}
+
+function getToolHelp() {
+  return h('details', { class: 'ho-more' }, h('summary', null, 'PC에 pocket-handoff.js가 없다면'),
+    hoP('Node.js가 설치된 PC에서 한 번만 받아 두면 됩니다 (PowerShell):', 'muted'), cmdRow(HANDOFF_GET));
+}
+
+function githubView() {
+  const out = [];
+  if (ho.error) out.push(hoP(ho.error, 'err'));
+  const gh = ho.gh;
+  if (!gh) { out.push(hoBtns(hoBtn('닫기', () => closeSheet()), hoBtn('다시 시도', () => startHandoff(), true))); return out; }
+  if (!gh.configured || ho.editing) return out.concat(githubSetup());
+  out.push(h('div', { class: 'ho-repo' }, h('span', { class: 'grow' }, h('span', { class: 'muted' }, '저장소 '), h('b', null, gh.repo)),
+    h('button', { class: 'btn small', onclick: () => { ho.editing = true; ho.error = null; renderSheet(); } }, '설정')));
+  let btns;
+  if (ho.mode === 'send') {
+    out.push(hoP('대화 기록과 바뀐 소스를 암호화해서 이 저장소에 올립니다. PC가 꺼져 있어도 되고, 나중에 PC에서 받으면 저장소에서 지웁니다.', 'muted'));
+    btns = hoBtns(hoBtn('취소', () => closeSheet()), hoBtn('GitHub로 올리기', () => ghPushNow(), true));
+  } else {
+    out.push(hoP('받을 폴더: ' + currentCwd(), 'mono'));
+    const items = ho.items || [];
+    if (!items.length) {
+      out.push(hoP('올라온 세션이 없습니다. PC의 프로젝트 폴더에서 올리세요:', 'muted'));
+      out.push(cmdRow(HANDOFF_CMD + ' push'));
+    }
+    for (const it of items) {
+      if (it.unreadable) { out.push(hoP('열 수 없는 꾸러미 하나 (다른 설정 코드로 올린 것)', 'muted')); continue; }
+      out.push(h('div', { class: 'row ho-item' },
+        h('div', { class: 'grow' }, h('div', { class: 'main' }, it.prompt || '(내용 없음)'),
+          h('div', { class: 'sub' }, [(it.from && it.from.host) || '?', it.from && it.from.folder, fmtAgo(it.at), it.size ? (it.size / 1048576).toFixed(1) + ' MB' : ''].filter(Boolean).join(' · '))),
+        h('button', { class: 'btn small primary', onclick: () => ghPullNow(it.sessionId) }, '받기')));
+    }
+    btns = hoBtns(hoBtn('닫기', () => closeSheet()), hoBtn('새로 고침', () => startHandoff()));
+  }
+  out.push(h('details', { class: 'ho-more' }, h('summary', null, 'PC 연결 (처음 한 번)'),
+    hoP('PC에서 이 설정 코드로 연결하세요. 토큰은 PC에서 따로 묻습니다 (GitHub CLI에 로그인돼 있으면 그 토큰을 씁니다):', 'muted'),
+    cmdRow(HANDOFF_CMD + ' setup ' + gh.setupCode),
+    hoP('설정 코드에는 암호 키가 들어 있습니다. 다른 사람에게 보내지 마세요.', 'muted'),
+    getToolHelp()));
+  out.push(btns);
+  return out;
+}
+
+function githubSetup() {
+  const gh = ho.gh || {};
+  const repo = h('input', { type: 'text', class: 'ho-in', placeholder: '저장소 이름 (예: pocket-sessions)', value: gh.repo || '', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
+  const token = h('input', { type: 'password', class: 'ho-in', placeholder: gh.configured ? '토큰 (바꿀 때만)' : 'GitHub 토큰', autocomplete: 'off' });
+  const code = h('input', { type: 'text', class: 'ho-in', placeholder: 'PC에서 만든 설정 코드 (있으면)', autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
+  const save = async () => {
+    ho.busy = true; renderSheet();
+    try {
+      ho.gh = await api('POST', '/api/handoff/github', { repo: repo.value.trim(), token: token.value.trim(), code: code.value.trim() });
+      ho.editing = false; ho.error = null;
+      if (ho.mode === 'receive') ho.items = (await api('GET', '/api/handoff/github/list')).items;
+    } catch (e) { ho.error = e.message; }
+    ho.busy = false; renderSheet();
+  };
+  const out = [
+    hoP('비공개 GitHub 저장소를 거쳐 주고받습니다. 두 기기가 같은 곳에 없어도 되고, PC가 꺼져 있어도 됩니다. 내용은 두 기기만 아는 키로 암호화해서 올립니다.', 'muted'),
+    h('label', { class: 'ho-label' }, '저장소'), repo,
+    h('label', { class: 'ho-label' }, '토큰'), token,
+    h('label', { class: 'ho-label' }, '설정 코드 (선택)'), code,
+    h('details', { class: 'ho-more' }, h('summary', null, '저장소와 토큰 만들기'),
+      hoP('1. GitHub에서 비공개(Private) 저장소를 하나 만듭니다 (예: pocket-sessions). 공개 저장소는 거부합니다.', 'muted'),
+      hoP('2. GitHub > Settings > Developer settings > Fine-grained tokens > Generate new token. Repository access는 그 저장소만, Permissions > Contents를 Read and write로 고릅니다.', 'muted'),
+      hoP('3. PC에서 먼저 설정했다면 PC에 나온 설정 코드(ph1:…)를 붙여 넣으세요. 비워 두면 새 설정 코드를 만들어 PC에 알려 줍니다.', 'muted')),
+  ];
+  out.push(hoBtns(gh.configured ? hoBtn('연결 끊기', async () => {
+    if (!confirm('이 휴대폰의 GitHub 설정(토큰과 키)을 지울까요? 저장소 내용은 그대로 둡니다.')) return;
+    try { ho.gh = await api('DELETE', '/api/handoff/github'); ho.editing = false; } catch (e) { ho.error = e.message; }
+    renderSheet();
+  }) : null, gh.configured ? hoBtn('취소', () => { ho.editing = false; ho.error = null; renderSheet(); }) : hoBtn('닫기', () => closeSheet()), hoBtn('저장', save, true)));
+  return out;
+}
+
+async function ghPushNow() {
+  const cur = ho;
+  cur.busy = true; cur.pushing = true; cur.error = null; renderSheet();
+  try {
+    cur.result = await api('POST', '/api/handoff/github/push', { id: cur.s.id });
+    refreshSessions();
+  } catch (e) { cur.error = e.message; }
+  cur.busy = false; cur.pushing = false;
+  if (ho === cur) renderSheet();
+}
+
+async function ghPullNow(id) {
+  const cur = ho;
+  cur.busy = true; cur.error = null; renderSheet();
+  try {
+    cur.result = await api('POST', '/api/handoff/github/pull', { id, cwd: currentCwd() });
+    refreshSessions();
+  } catch (e) { cur.error = e.message; }
+  cur.busy = false;
+  if (ho === cur) renderSheet();
 }
 
 function cmdRow(text) {

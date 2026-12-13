@@ -41,7 +41,7 @@ const DocText = require('./lib/doctext');
 const Update = require('./lib/update');
 const Handoff = require('./lib/handoff');
 
-const VERSION = '0.28.0';
+const VERSION = '0.29.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -899,6 +899,44 @@ async function handle(req, res) {
   // --- read-only transcript of any past session (view without resuming)
   if (method === 'GET' && parts[1] === 'transcript' && parts.length === 3) {
     return sendJson(res, 200, await History.readTranscript(parts[2]));
+  }
+
+  // --- session handoff through a private GitHub repository (lib/handoff.js)
+  if (parts[1] === 'handoff' && parts[2] === 'github') {
+    try {
+      if (parts.length === 3 && method === 'GET') return sendJson(res, 200, Handoff.ghPublic(Handoff.ghConfig()));
+      if (parts.length === 3 && method === 'POST') { const b = await readJson(req); return sendJson(res, 200, Handoff.ghPublic(await Handoff.ghSetup({ repo: b.repo, token: b.token, code: b.code }))); }
+      if (parts.length === 3 && method === 'DELETE') { Handoff.ghForget(); return sendJson(res, 200, { configured: false }); }
+      const c = Handoff.ghConfig();
+      if (!c) throw new HttpError(400, 'GitHub 설정이 없습니다.');
+      if (parts[3] === 'list' && method === 'GET') return sendJson(res, 200, { items: await Handoff.ghList(c) });
+      if (parts[3] === 'push' && method === 'POST') {
+        const b = await readJson(req);
+        if (!Changes.UUID_RE.test(b.id || '')) throw new HttpError(400, 'bad id');
+        const live = sessions.get(b.id);
+        if (live && live.status !== 'exited') throw new HttpError(409, '실행 중인 세션입니다. 먼저 세션을 종료하세요.', { live: true });
+        const pkg = await Handoff.pack(b.id, { hostLabel: 'Pocket Code' });
+        const r = await Handoff.ghPush(c, pkg);
+        Handoff.markSent(pkg, 'pc');
+        log('handoff pushed to GitHub', b.id);
+        return sendJson(res, 200, { ok: true, sessionId: b.id, size: r.size, repo: c.repo, vcs: pkg.vcs.type });
+      }
+      if (parts[3] === 'pull' && method === 'POST') {
+        const b = await readJson(req);
+        if (!Changes.UUID_RE.test(b.id || '')) throw new HttpError(400, 'bad id');
+        const cwd = await safePath(b.cwd || CONFIG.defaultCwd);
+        const live = sessions.get(b.id);
+        if (live && live.status !== 'exited') throw new HttpError(409, '이 휴대폰에서 같은 세션이 실행 중입니다. 먼저 세션을 종료하세요.');
+        const r = await Handoff.unpack(await Handoff.ghFetch(c, b.id), cwd);
+        await Handoff.ghRemove(c, b.id);
+        log('handoff pulled from GitHub', b.id, 'into', r.root);
+        return sendJson(res, 200, r);
+      }
+      throw new HttpError(404, 'not found');
+    } catch (e) {
+      if (e instanceof Handoff.HandoffError) throw new HttpError(400, e.message);
+      throw e;
+    }
   }
 
   // --- session handoff with a PC (lib/handoff.js): one listener at a time, open while the sheet is
