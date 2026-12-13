@@ -1,10 +1,10 @@
 {
   "format": 2,
-  "bridge": "0.29.1",
+  "bridge": "0.29.2",
   "dir": "pocket-bridge",
   "app": { "versionCode": 19, "versionName": "0.8.2", "file": "PocketCode.apk", "sha256": "cf20ced6d76a11baf4560c55c3b009202b3daad8272109930b26c0c4cc564ff2" },
   "files": {
-    "server.js": "f2031c34750a5d60adea64eb11f1257f986c9cb55644ce7b3b5dd6ea9abf457a",
+    "server.js": "1bb476b7ea5a530e43a5a81d53d4d26ec6f380305ce669a21dd7f3bb71b8d4d0",
     "ctl.js": "4a113939eb7eaf2efc270a33b609335f7bf8a098e3f5d2e2fcf0d73663e5dc0d",
     "pocket-bridge.sh": "f6d742f551ded9ef58dd225f4b970b27aa1f8226a14f2a761f9b9861af93164f",
     "lib/account.js": "0bc7ecf8903b752f0dcb0d8944f384011260d333e8f9b19974d4ac7482378427",
@@ -16,7 +16,7 @@
     "lib/doctor.js": "0968100c429a58ed0e7532b496bcc622e15881466ddb96f05f86e863525bdf70",
     "lib/ext.js": "efb95f8d70884a2d414332ecba130a4256fbdd08d7f2819b7ffac200aeb7ae37",
     "lib/files.js": "9b37fd6cc819277a652ffc5f7948e9cca4ee537d85bc67efda09b64677fd5183",
-    "lib/handoff.js": "cf1b346cf7f86cb35830b9eb08901740eeec8bbffecf9b58aeeb6dee9823c8a9",
+    "lib/handoff.js": "c5210f8ebbe62437f29c9f938e6d4db3af2930e67ddd32f068178cbcfad91bc5",
     "lib/history.js": "1bdad5de940540e56f3102de992aa1e6ec512ad21616c2ccc2b8224b654042f9",
     "lib/lsp.js": "05ae45ef8c16268ce60c55935b6b88cb0660a66d4ade665527ccc67493550984",
     "lib/models.js": "3df36768ecaf7799d1f4e1f30a88eb59058e1ae7138011768f1097a76647380e",

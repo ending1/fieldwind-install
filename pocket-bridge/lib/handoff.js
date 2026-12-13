@@ -814,11 +814,23 @@ async function ghSetup({ repo, token, code }) {
 }
 
 const ghPath = (c, name) => '/repos/' + c.repo + '/contents/' + GH_DIR + '/' + name;
+// The folder listing gives each file's blob sha. Files are read by that sha (git/blobs), never by
+// path: after a file is deleted and put again under the same name (a session handed back and forth),
+// GitHub's contents-by-path read can return the old bytes for a while.
+async function ghEntries(c) {
+  const r = await gh(c, 'GET', '/repos/' + c.repo + '/contents/' + GH_DIR);
+  if (r.status === 404) return [];
+  if (r.status !== 200 || !Array.isArray(r.json)) ghFail(r, '목록 읽기');
+  return r.json;
+}
 async function ghSha(c, name) {
-  const r = await gh(c, 'GET', ghPath(c, name));
-  if (r.status === 404) return null;
-  if (r.status !== 200 || !r.json) ghFail(r, '파일 확인');
-  return r.json.sha;
+  const e = (await ghEntries(c)).find((x) => x.name === name);
+  return e ? e.sha : null;
+}
+async function ghBlob(c, sha, what) {
+  const r = await gh(c, 'GET', '/repos/' + c.repo + '/git/blobs/' + sha, { raw: true });
+  if (r.status !== 200) ghFail(r, what);
+  return r.body;
 }
 async function ghPut(c, name, buf, message) {
   const sha = await ghSha(c, name);
@@ -846,16 +858,13 @@ async function ghPush(c, pkg) {
 
 // Packages waiting in the repository, newest first.
 async function ghList(c) {
-  const r = await gh(c, 'GET', '/repos/' + c.repo + '/contents/' + GH_DIR);
-  if (r.status === 404) return [];
-  if (r.status !== 200 || !Array.isArray(r.json)) ghFail(r, '목록 읽기');
   const out = [];
-  for (const e of r.json) {
+  for (const e of await ghEntries(c)) {
     const m = /^([0-9a-f-]{36})\.meta$/.exec(e.name || '');
-    if (!m || !UUID_RE.test(m[1])) continue;
-    const g = await gh(c, 'GET', ghPath(c, e.name), { raw: true });
-    if (g.status !== 200) continue;
-    try { out.push({ ...JSON.parse(open(ghKey(c), g.body).toString('utf8')), sessionId: m[1] }); } catch { out.push({ sessionId: m[1], unreadable: true }); }
+    if (!m || !UUID_RE.test(m[1]) || !e.sha) continue;
+    let body;
+    try { body = await ghBlob(c, e.sha, '목록 읽기'); } catch { continue; }
+    try { out.push({ ...JSON.parse(open(ghKey(c), body).toString('utf8')), sessionId: m[1] }); } catch { out.push({ sessionId: m[1], unreadable: true }); }
   }
   out.sort((a, b) => (b.at || 0) - (a.at || 0));
   return out;
@@ -863,11 +872,11 @@ async function ghList(c) {
 
 async function ghFetch(c, id) {
   if (!UUID_RE.test(id)) fail('잘못된 세션 ID입니다.');
-  const r = await gh(c, 'GET', ghPath(c, id + '.pkg'), { raw: true });
-  if (r.status === 404) fail('저장소에 이 세션이 없습니다 (이미 받았을 수 있습니다).');
-  if (r.status !== 200) ghFail(r, '내려받기');
+  const sha = await ghSha(c, id + '.pkg');
+  if (!sha) fail('저장소에 이 세션이 없습니다 (이미 받았을 수 있습니다).');
+  const body = await ghBlob(c, sha, '내려받기');
   let buf;
-  try { buf = open(ghKey(c), r.body); } catch { fail('이 기기의 설정 코드로 열 수 없는 꾸러미입니다. 두 기기의 설정 코드가 같은지 확인하세요.'); }
+  try { buf = open(ghKey(c), body); } catch { fail('이 기기의 설정 코드로 열 수 없는 꾸러미입니다. 두 기기의 설정 코드가 같은지 확인하세요.'); }
   return fromBytes(buf);
 }
 
