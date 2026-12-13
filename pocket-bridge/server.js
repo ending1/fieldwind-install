@@ -41,7 +41,7 @@ const DocText = require('./lib/doctext');
 const Update = require('./lib/update');
 const Handoff = require('./lib/handoff');
 
-const VERSION = '0.29.0';
+const VERSION = '0.29.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 

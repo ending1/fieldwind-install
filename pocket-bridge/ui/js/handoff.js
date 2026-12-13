@@ -166,7 +166,7 @@ function githubView() {
       if (it.unreadable) { out.push(hoP('열 수 없는 꾸러미 하나 (다른 설정 코드로 올린 것)', 'muted')); continue; }
       out.push(h('div', { class: 'row ho-item' },
         h('div', { class: 'grow' }, h('div', { class: 'main' }, it.prompt || '(내용 없음)'),
-          h('div', { class: 'sub' }, [(it.from && it.from.host) || '?', it.from && it.from.folder, fmtAgo(it.at), it.size ? (it.size / 1048576).toFixed(1) + ' MB' : ''].filter(Boolean).join(' · '))),
+          h('div', { class: 'sub' }, [(it.from && it.from.host) || '?', it.from && it.from.folder, it.count > 1 ? '세션 ' + it.count + '개' : '', fmtAgo(it.at), it.size ? (it.size / 1048576).toFixed(1) + ' MB' : ''].filter(Boolean).join(' · '))),
         h('button', { class: 'btn small primary', onclick: () => ghPullNow(it.sessionId) }, '받기')));
     }
     btns = hoBtns(hoBtn('닫기', () => closeSheet()), hoBtn('새로 고침', () => startHandoff()));

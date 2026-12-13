@@ -320,11 +320,8 @@ async function localFp(v) {
 
 // ---------------------------------------------------------------- pack a session
 
-async function pack(id, opts = {}) {
-  const file = await sessionFile(id, opts.root);
-  if (!file) fail('세션 기록을 찾지 못했습니다: ' + id);
-  const root = (await sessionCwd(file)) || opts.root;
-  if (!root) fail('세션이 실행된 폴더를 알 수 없습니다.');
+// One session's own files: the transcript, the CLI's folder beside it, the file-history backups.
+async function sessionPart(id, file) {
   const jsonl = await fsp.readFile(file);
   const side = [];
   const sideDir = file.slice(0, -6);
@@ -332,6 +329,18 @@ async function pack(id, opts = {}) {
   const fh = [];
   const fhDir = path.join(claudeDir(), 'file-history', id);
   for (const rel of await walk(fhDir)) fh.push({ p: rel, b64: (await fsp.readFile(path.join(fhDir, rel))).toString('base64') });
+  return { jsonl: jsonl.toString('utf8'), side, fh, sha: sha(jsonl) };
+}
+
+// ids[0] is the session to continue; the others (same folder) travel along in `more`,
+// sharing the one copy of the source changes.
+async function pack(ids, opts = {}) {
+  ids = Array.isArray(ids) ? ids : [ids];
+  const id = ids[0];
+  const file = await sessionFile(id, opts.root);
+  if (!file) fail('세션 기록을 찾지 못했습니다: ' + id);
+  const root = (await sessionCwd(file)) || opts.root;
+  if (!root) fail('세션이 실행된 폴더를 알 수 없습니다.');
 
   let vcs = { type: 'none' };
   if (fs.existsSync(root)) {
@@ -341,19 +350,28 @@ async function pack(id, opts = {}) {
     vcs.rel = path.relative(v.top, path.resolve(root)).split(path.sep).join('/');
   } else vcs.missing = true;
 
+  const more = [];
+  for (const other of ids.slice(1)) {
+    const f = await sessionFile(other, root);
+    if (!f) continue;
+    more.push({ sessionId: other, root: (await sessionCwd(f)) || root, prompt: await firstPrompt(f).catch(() => ''), session: await sessionPart(other, f) });
+  }
   return {
     kind: 'pocket-handoff', v: 1, sessionId: id, createdAt: Date.now(),
     from: { platform: process.platform, host: opts.hostLabel || os.hostname(), root },
     prompt: await firstPrompt(file).catch(() => ''),
-    session: { jsonl: jsonl.toString('utf8'), side, fh, sha: sha(jsonl) },
+    session: await sessionPart(id, file),
+    more,
     vcs,
   };
 }
+const pkgCount = (pkg) => 1 + ((pkg.more && pkg.more.length) || 0);
 
-// Records that this device gave the session away (shown on the phone, checked on receive).
+// Records that this device gave the sessions away (shown on the phone, checked on receive).
 function markSent(pkg, to) {
   const s = readState();
-  s.sent[pkg.sessionId] = { to, at: Date.now(), jsonlSha: pkg.session.sha, srcFp: pkg.vcs.fp || null, root: pkg.from.root };
+  const at = Date.now();
+  for (const x of [pkg, ...(pkg.more || [])]) s.sent[x.sessionId] = { to, at, jsonlSha: x.session.sha, srcFp: pkg.vcs.fp || null, root: x.root || pkg.from.root };
   writeState(s);
 }
 
@@ -483,15 +501,31 @@ async function unpack(pkg, root, opts = {}) {
   else notes.push(inc.missing ? '보낸 쪽에서 세션 폴더를 찾지 못해 소스는 옮기지 않았습니다.' : '버전 관리를 쓰지 않는 폴더라 소스는 옮기지 않았습니다. 대화 기록만 받았습니다.');
   if (inc.skipped && inc.skipped.length) notes.push('너무 커서 옮기지 않은 파일: ' + inc.skipped.slice(0, 5).join(', ') + (inc.skipped.length > 5 ? ' 외 ' + (inc.skipped.length - 5) + '개' : ''));
 
-  // The transcript, with its paths moved to this device.
-  const rw = makeRewriter(pkg.from.root, root);
+  // The transcripts, with their paths moved to this device.
+  const file = await writeSession(id, pkg.session, pkg.from.root, root, state, notes);
+  let extra = 0;
+  for (const m of pkg.more || []) {
+    if (!m || !UUID_RE.test(m.sessionId) || !m.session) continue;
+    await writeSession(m.sessionId, m.session, m.root || pkg.from.root, root, state, notes);
+    extra++;
+  }
+  if (extra) notes.unshift('세션 ' + (extra + 1) + '개를 받았습니다. 이어가기는 가장 최근 세션을 엽니다. 나머지는 최근 대화 목록에 있습니다.');
+  const s2 = readState();
+  for (const x of [pkg, ...(pkg.more || [])]) { delete s2.sent[x.sessionId]; s2.received[x.sessionId] = { from: pkg.from.host, at: Date.now() }; }
+  writeState(s2);
+  return { sessionId: id, root, file, prompt: pkg.prompt || '', from: pkg.from, vcs: inc.type, notes, count: extra + 1 };
+}
+
+async function writeSession(id, part, fromRoot, root, state, notes) {
+  const sent = state.sent[id] || null;
+  const rw = makeRewriter(fromRoot, root);
   const dir = path.join(projectsDir(), encodeDir(root));
   await fsp.mkdir(dir, { recursive: true });
   const file = path.join(dir, id + '.jsonl');
   const old = await sessionFile(id, root);
   if (old) {
     const cur = await fsp.readFile(old);
-    if (!(sent && sha(cur) === sent.jsonlSha)) {
+    if (!(sent && sha(cur) === sent.jsonlSha) && sha(cur) !== part.sha) {
       // Continued here after it was sent, or never sent from here: keep this copy.
       const bdir = path.join(stateDir(), 'backup');
       await fsp.mkdir(bdir, { recursive: true });
@@ -501,10 +535,10 @@ async function unpack(pkg, root, opts = {}) {
     }
     if (old !== file) await fsp.unlink(old).catch(() => {});
   }
-  await fsp.writeFile(file + '.tmp', rw.text(pkg.session.jsonl));
+  await fsp.writeFile(file + '.tmp', rw.text(part.jsonl));
   await fsp.rename(file + '.tmp', file);
   const sideDir = file.slice(0, -6);
-  for (const f of pkg.session.side || []) {
+  for (const f of part.side || []) {
     if (!safeRel(f.p)) continue;
     const full = path.join(sideDir, ...f.p.split('/'));
     await fsp.mkdir(path.dirname(full), { recursive: true });
@@ -513,17 +547,13 @@ async function unpack(pkg, root, opts = {}) {
     await fsp.writeFile(full, b);
   }
   const fhDir = path.join(claudeDir(), 'file-history', id);
-  for (const f of pkg.session.fh || []) {
+  for (const f of part.fh || []) {
     if (!safeRel(f.p)) continue;
     const full = path.join(fhDir, ...f.p.split('/'));
     await fsp.mkdir(path.dirname(full), { recursive: true });
     await fsp.writeFile(full, Buffer.from(f.b64, 'base64'));
   }
-  const s2 = readState();
-  delete s2.sent[id];
-  s2.received[id] = { from: pkg.from.host, at: Date.now() };
-  writeState(s2);
-  return { sessionId: id, root, file, prompt: pkg.prompt || '', from: pkg.from, vcs: inc.type, notes };
+  return file;
 }
 
 // ---------------------------------------------------------------- package bytes and crypto
@@ -807,7 +837,7 @@ const ghKey = (c) => Buffer.from(c.key, 'base64');
 async function ghPush(c, pkg) {
   const data = seal(ghKey(c), toBytes(pkg));
   if (data.length > GH_MAX) fail('꾸러미가 ' + mb(data.length) + '로 너무 큽니다 (GitHub 방식은 90 MB까지). 같은 Wi-Fi 방식을 쓰세요.');
-  const meta = { sessionId: pkg.sessionId, prompt: pkg.prompt, from: { host: pkg.from.host, platform: pkg.from.platform, folder: path.basename(String(pkg.from.root).replace(/\\/g, '/')) }, at: Date.now(), size: data.length, vcs: { type: pkg.vcs.type, remote: pkg.vcs.remote || null } };
+  const meta = { sessionId: pkg.sessionId, prompt: pkg.prompt, count: pkgCount(pkg), from: { host: pkg.from.host, platform: pkg.from.platform, folder: path.basename(String(pkg.from.root).replace(/\\/g, '/')) }, at: Date.now(), size: data.length, vcs: { type: pkg.vcs.type, remote: pkg.vcs.remote || null } };
   const msg = 'pocket-handoff ' + pkg.sessionId.slice(0, 8);
   await ghPut(c, pkg.sessionId + '.pkg', data, msg);
   await ghPut(c, pkg.sessionId + '.meta', seal(ghKey(c), Buffer.from(JSON.stringify(meta))), msg);
@@ -853,7 +883,7 @@ const USAGE = `Pocket Code 세션 주고받기 (PC 쪽)
 
 같은 Wi-Fi
   node pocket-handoff.js <휴대폰 주소> <코드>
-      휴대폰의 "PC에서 받기" 화면이면: 이 폴더의 최근 세션을 휴대폰으로 보냅니다.
+      휴대폰의 "PC에서 받기" 화면이면: 이 폴더의 세션을 골라 휴대폰으로 보냅니다.
       휴대폰의 "PC로 보내기" 화면이면: 휴대폰의 세션을 이 폴더로 받습니다.
 
 GitHub 비공개 저장소 (어디서든)
@@ -861,14 +891,15 @@ GitHub 비공개 저장소 (어디서든)
   node pocket-handoff.js setup new <저장소>       새 설정 코드 만들기 (휴대폰에 붙여 넣기)
                                                  저장소: pocket-sessions 처럼 이름만, 또는 계정/이름
   node pocket-handoff.js setup                   지금 설정 보기
-  node pocket-handoff.js push                    이 폴더의 최근 세션을 올리기
+  node pocket-handoff.js push                    이 폴더의 세션을 골라 올리기
   node pocket-handoff.js pull [ID]               올라온 세션을 이 폴더로 받기
 
   node pocket-handoff.js list                    이 폴더의 세션 목록
 
 옵션
   --dir <폴더>       현재 폴더 대신 이 폴더 (프로젝트 폴더)
-  --session <ID>     보낼 세션 (기본: 이 폴더에서 가장 최근 세션)
+  --session <ID>     보낼 세션 (없으면 이 폴더의 세션 목록에서 번호로 고름)
+  --all              이 폴더의 세션 전체
   --token <토큰>     GitHub 토큰 (없으면 GH_TOKEN, GITHUB_TOKEN, gh auth token 순서로 찾고 없으면 물어봄)
   --yes              묻지 않고 진행
 `;
@@ -881,6 +912,7 @@ function parseArgs(argv) {
     else if (a === '--session') o.session = argv[++i];
     else if (a === '--token') o.token = argv[++i];
     else if (a === '--yes' || a === '-y') o.yes = true;
+    else if (a === '--all') o.all = true;
     else if (a === '-h' || a === '--help') o.help = true;
     else o._.push(a);
   }
@@ -897,26 +929,49 @@ function ask(q) {
 const ago = (ms) => { const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? s + '초 전' : s < 3600 ? Math.round(s / 60) + '분 전' : s < 86400 ? Math.round(s / 3600) + '시간 전' : Math.round(s / 86400) + '일 전'; };
 const mb = (n) => (n / 1024 / 1024).toFixed(1) + ' MB';
 
-// Picks the session to send (newest in the folder unless --session), shows it, asks, packs.
+// Which sessions to send: --session, --all, or a numbered list of this folder's sessions
+// (newest first) whose last entry is all of them. null: cancelled.
+async function cliPick(o, root) {
+  if (o.session) return { ids: [o.session], ask: true };
+  const list = await listSessions(root);
+  if (!list.length) fail('이 폴더(' + root + ')에 Claude Code 세션이 없습니다. 프로젝트 폴더에서 실행하거나 --dir 로 지정하세요.');
+  if (o.all) return { ids: list.map((x) => x.id), ask: !o.yes };
+  if (o.yes || list.length === 1) return { ids: [list[0].id], ask: !o.yes };
+  const shown = list.slice(0, 15);
+  const sent = readState().sent;
+  console.log('이 폴더의 세션 (' + root + '):');
+  shown.forEach((x, i) => console.log(String(i + 1).padStart(2) + ') ' + ago(x.mtime).padEnd(7) + mb(x.size).padStart(9) + '  ' + (sent[x.id] ? '[넘김] ' : '') + (x.prompt || '(내용 없음)')));
+  if (list.length > shown.length) console.log('    … 그 밖에 ' + (list.length - shown.length) + '개 (전체에 포함)');
+  const allN = shown.length + 1;
+  console.log(String(allN).padStart(2) + ') 세션 전체 (' + list.length + '개, ' + mb(list.reduce((a, x) => a + x.size, 0)) + ')');
+  const a = await ask('보낼 번호 [1]: ');
+  const n = a === '' ? 1 : Number(a);
+  if (n === allN) return { ids: list.map((x) => x.id), ask: false };
+  if (!(Number.isInteger(n) && n >= 1 && n <= shown.length)) return null;
+  return { ids: [shown[n - 1].id], ask: false };
+}
+
+// Shows what goes, asks unless the pick was the answer, packs.
 async function cliPack(o, root, where) {
-  let id = o.session;
-  if (!id) {
-    const list = await listSessions(root);
-    if (!list.length) fail('이 폴더(' + root + ')에 Claude Code 세션이 없습니다. 프로젝트 폴더에서 실행하거나 --dir 로 지정하세요.');
-    id = list[0].id;
-  }
+  const pick = await cliPick(o, root);
+  if (!pick) { console.log('취소했습니다.'); return null; }
+  const id = pick.ids[0];
   const file = await sessionFile(id, root);
   if (!file) fail('세션을 찾지 못했습니다: ' + id);
   const st = await fsp.stat(file);
-  console.log('보낼 세션: ' + id);
-  console.log('  첫 요청: ' + ((await firstPrompt(file)) || '(없음)'));
-  console.log('  마지막 활동: ' + ago(st.mtimeMs) + ', 기록 ' + mb(st.size));
+  if (pick.ids.length > 1) {
+    console.log('보낼 세션: ' + pick.ids.length + '개 (이어가기는 가장 최근 세션: ' + ((await firstPrompt(file)) || id) + ')');
+  } else {
+    console.log('보낼 세션: ' + id);
+    console.log('  첫 요청: ' + ((await firstPrompt(file)) || '(없음)'));
+    console.log('  마지막 활동: ' + ago(st.mtimeMs) + ', 기록 ' + mb(st.size));
+  }
   const rec = readState().received[id];
   const justReceived = rec && Math.abs(rec.at - st.mtimeMs) < 10 * 1000;
   if (!justReceived && Date.now() - st.mtimeMs < 60 * 1000) console.log('  ! 방금까지 쓰던 세션입니다. PC의 Claude Code에서 이 세션을 닫은 뒤 보내세요.');
-  if (!o.yes && !/^y(es)?$/i.test(await ask(where + ' 보낼까요? [y/N] '))) { console.log('취소했습니다.'); return null; }
+  if (pick.ask && !/^y(es)?$/i.test(await ask(where + ' 보낼까요? [y/N] '))) { console.log('취소했습니다.'); return null; }
   console.log('꾸러미를 만드는 중…');
-  const pkg = await pack(id, { root });
+  const pkg = await pack(pick.ids, { root });
   const v = pkg.vcs;
   if (v.type === 'git') console.log('  git: ' + (v.branch || '(detached)') + ' ' + v.head.slice(0, 8) + (v.ahead ? ', 원격에 없는 커밋 ' + v.ahead + '개' : '') + ', 커밋 안 한 변경 ' + (Buffer.from(v.diff, 'base64').length ? '있음' : '없음') + ', 새 파일 ' + v.files.length + '개');
   else if (v.type === 'svn') console.log('  svn: r' + v.rev + ', 바뀐 파일 ' + v.files.length + '개, 지운 파일 ' + v.deleted.length + '개');
@@ -941,7 +996,7 @@ async function cliSend(base, h, key, o, root) {
   let out; try { out = JSON.parse(r.body.toString('utf8')); } catch { out = {}; }
   if (r.status !== 200) fail('휴대폰이 받지 못했습니다: ' + (out.error || r.status));
   markSent(pkg, 'phone');
-  console.log('\n보냈습니다. 휴대폰에서 이어서 작업하세요.');
+  console.log('\n보냈습니다' + (pkgCount(pkg) > 1 ? ' (세션 ' + pkgCount(pkg) + '개)' : '') + '. 휴대폰에서 이어서 작업하세요.');
   for (const n of (out.result && out.result.notes) || []) console.log('  · ' + n);
   console.log('작업이 끝나면 휴대폰에서 "PC로 보내기"로 돌려받으세요. 그 전에 PC에서 이 세션을 이어가면 기록이 갈라집니다.');
 }
@@ -998,7 +1053,7 @@ async function cliPush(o, root) {
   console.log('올리는 중…');
   const r = await ghPush(c, pkg);
   markSent(pkg, 'phone');
-  console.log('\n올렸습니다 (' + mb(r.size) + '). 휴대폰에서 "PC에서 받기" > GitHub로 받으세요.');
+  console.log('\n올렸습니다 (' + (pkgCount(pkg) > 1 ? '세션 ' + pkgCount(pkg) + '개, ' : '') + mb(r.size) + '). 휴대폰에서 "PC에서 받기" > GitHub로 받으세요.');
   console.log('그 전에 PC에서 이 세션을 이어가면 기록이 갈라집니다.');
 }
 
@@ -1013,7 +1068,7 @@ async function cliPull(o, root) {
     if (!it) fail('그 ID로 올라온 세션이 없습니다: ' + want);
   } else if (list.length === 1 || o.yes) it = list[0];
   else {
-    list.forEach((x, i) => console.log((i + 1) + ') ' + ago(x.at).padEnd(7) + ' ' + (x.from && x.from.host || '?') + ' · ' + (x.from && x.from.folder || '') + ' · ' + (x.prompt || '')));
+    list.forEach((x, i) => console.log((i + 1) + ') ' + ago(x.at).padEnd(7) + ' ' + (x.from && x.from.host || '?') + ' · ' + (x.from && x.from.folder || '') + ' · ' + (x.count > 1 ? '세션 ' + x.count + '개 · ' : '') + (x.prompt || '')));
     const n = Number(await ask('받을 번호: '));
     it = list[n - 1];
     if (!it) { console.log('취소했습니다.'); return; }
