@@ -13,8 +13,8 @@ Anthropic과 관계없는 비공식 개인 프로젝트입니다.
 
 ## 문서 (PDF)
 
-- [FieldWind 소개: 구성, 차별점, 활용 사례](docs/PocketCode-intro.pdf) (12쪽): 휴대폰 안에서 어떻게 돌아가는지, 공식 Claude 앱과 다른 점, 실제 업무에서 쓰는 예, 휴대폰 성능으로 개발이 되는 이유
-- [FieldWind 사용자 가이드](docs/PocketCode-user-guide.pdf) (34쪽): 설치부터 화면별 사용법, 문제 해결까지 화면 캡처와 함께
+- [FieldWind 소개: 구성, 차별점, 활용 사례](docs/FieldWind-intro.pdf) (12쪽): 휴대폰 안에서 어떻게 돌아가는지, 공식 Claude 앱과 다른 점, 실제 업무에서 쓰는 예, 휴대폰 성능으로 개발이 되는 이유
+- [FieldWind 사용자 가이드](docs/FieldWind-user-guide.pdf) (35쪽): 설치(기본·가벼운 모드 선택)부터 화면별 사용법, PC와 대화 주고받기, 문제 해결까지 화면 캡처와 함께
 
 ## 가장 쉬운 방법: 앱부터 설치
 
