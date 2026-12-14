@@ -39,7 +39,8 @@ body.drawer-open #drawer { transform: none; }
 #scrim { position: fixed; inset: 0; z-index: 25; background: #0009; }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 12px 6px 18px; }
 .brand { font-size: 20px; font-weight: 600; letter-spacing: -.2px; display: flex; align-items: center; gap: 8px; }
-.logo { color: var(--accent); font-family: var(--mono); font-weight: 700; font-size: 18px; letter-spacing: -1px; }
+.logo { width: 22px; height: 18px; vertical-align: -3px; }
+.logo path, .empty-logo path { fill: none; stroke-linecap: round; }
 .new-btn { margin: 8px 12px 6px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line);
   background: var(--panel2); text-align: left; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .new-btn .plus { color: var(--accent); font-size: 18px; line-height: 1; }
@@ -110,7 +111,8 @@ body.drawer-open #drawer { transform: none; }
 #empty { position: absolute; left: 0; right: 0; top: 30%; display: flex; flex-direction: column; align-items: center; gap: 10px;
   padding: 0 20px; pointer-events: none; }
 #empty > * { pointer-events: auto; }
-.empty-logo { color: var(--accent); font-family: var(--mono); font-weight: 700; font-size: 40px; line-height: 1; letter-spacing: -2px; }
+.empty-logo { line-height: 1; }
+.empty-logo svg { width: 56px; height: 45px; }
 .empty-title { font-size: 22px; font-family: Georgia, "Noto Serif KR", serif; }
 .cwd-pick { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 6px 14px; font-size: 13px;
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
