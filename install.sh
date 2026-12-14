@@ -8,7 +8,7 @@
 #   native  (가벼운 모드) straight in Termux, no proot: Termux packages, and Anthropic's
 #           linux-arm64 Claude Code run through Termux's glibc and a small launcher
 #           (bridge/native, from claude-code-android, MIT). File-heavy work (search, git) is
-#           10-30 times faster; Java 17/21/25 only (no JDK 8).
+#           10-30 times faster. JDKs: Termux's 17/21/25, and Temurin JDK 8 (linux, glibc).
 # Then the FieldWind bridge, the app APK and the Claude login.
 # Safe to run again: finished steps are skipped or redone harmlessly.
 #
@@ -19,7 +19,9 @@
 #                   ("none" for none; javals = Java code completion in the editor, needs
 #                   Java 21 or newer and adds java21 when no such JDK is chosen).
 #                   Also accepted, for older apps and legacy projects (not in the menu):
-#                   java8, and java6 = JDK 8 compiling for Java 6 (see java_setup).
+#                   java8, and java6 = JDK 8 compiling for Java 6 (see java_setup); the menu's
+#                   "5" is java8,java6. Native mode: JDK 8 is Temurin's linux build run through
+#                   Termux's glibc (jdk8_native).
 #   POCKET_JDK_DEFAULT  JDK to make the default, e.g. 21. Without it a rerun keeps the
 #                   current default, and a first install takes the newest JDK chosen.
 #   POCKET_LSP=0    skip the Python/JavaScript language servers (editor code completion)
@@ -197,13 +199,81 @@ mkdir -p "$HOME/.claude"
   echo '- You run directly in Termux on Android (FieldWind native mode), not in a normal Linux distribution. Install packages with `pkg install <name>` (no apt-get, no sudo). There is no /usr, /bin or /tmp: programs live in $PREFIX (/data/data/com.termux/files/usr), temporary files go in $TMPDIR. Scripts with `#!/usr/bin/env` or `#!/bin/sh` still work.'
   echo '- Programs built for ordinary Linux (glibc), e.g. prebuilt binaries inside npm or pip packages or downloaded tool archives, usually do not run here. Prefer the Termux package (`pkg search <name>`); for npm/pip, packages that build from source or are pure JavaScript/Python work.'
   if [ -n "$jdks" ]; then
-    echo "- Installed JDKs: $jdks; default now: ${cur:-none}. \`jdk\` lists them, \`jdk <version>\` switches java/javac, which mvn follows. There is no JDK 8 here."
-    echo '- Java 8 projects: build them with this JDK for Java 8: Maven `<maven.compiler.release>8</maven.compiler.release>` (or `-Dmaven.compiler.release=8`), javac `--release 8`, Ant `release="8"` on <javac>. That gives Java 8 class files checked against the Java 8 API. Code that needs APIs removed after Java 8 (javax.xml.bind/JAXB, javax.activation, JAX-WS, CORBA, Nashorn) needs those as Maven dependencies to run on this JDK; old libraries reading JDK internals may need `--add-opens`. Tell the user that the final release build should still be checked on their real Java 8 build machine.'
+    echo "- Installed JDKs: $jdks; default now: ${cur:-none}. \`jdk\` lists them, \`jdk <version>\` switches java/javac, which mvn follows."
+    if [ -x "$J/java-8-openjdk/bin/javac" ]; then
+      echo '- JDK 8 here is Temurin 8 for Linux, run through Termux'"'"'s glibc: `jdk 8`, then java/javac/mvn work as usual and Java 8 programs and tests run on a real Java 8. Programs it starts get no Termux exec helper, so a child process that runs a `#!/usr/bin/env` script or /bin/sh by path may fail; plain commands on PATH (git, sh) work.'
+    fi
+    if [ -f "$PREFIX/share/jdk6-api/bootclasspath" ]; then
+      echo '- Java 6 targets: `javac6` = JDK 8 javac with `-source 1.6 -target 1.6 -bootclasspath $(cat $PREFIX/share/jdk6-api/bootclasspath)` (the Java 6 class library). In Ant, set source="1.6" target="1.6" and that bootclasspath on <javac>; in Maven, set source/target 1.6 and pass -bootclasspath through maven-compiler-plugin <compilerArgs>. Use JDK 8 (`jdk 8`) for the build. Check a class with `javap -v X.class | grep major` (50 = Java 6, 52 = Java 8). Tell the user that the final release build should still be done on the real JDK 6 build machine.'
+    fi
+    echo '- Java 8 projects on a newer JDK: build them for Java 8: Maven `<maven.compiler.release>8</maven.compiler.release>` (or `-Dmaven.compiler.release=8`), javac `--release 8`, Ant `release="8"` on <javac>. That gives Java 8 class files checked against the Java 8 API. Code that needs APIs removed after Java 8 (javax.xml.bind/JAXB, javax.activation, JAX-WS, CORBA, Nashorn) needs those as Maven dependencies to run on this JDK; old libraries reading JDK internals may need `--add-opens`. Tell the user that the final release build should still be checked on their real Java 8 build machine.'
     command -v mvn >/dev/null && echo '- Maven is installed (`mvn`).'
   fi
   echo '<!-- pocket-tools:end -->'
 } >"$HOME/.claude/pocket-tools.md"
 JAVA_SETUP
+}
+
+# Temurin JDK 8 (linux aarch64, glibc) for native mode, as $PREFIX/lib/jvm/java-8-openjdk:
+# ELF interpreters set to Termux's glibc, each program behind a small script that starts it
+# without the bionic preload, registered with update-alternatives like Termux's own JDKs (`jdk 8`).
+# Checked on a phone 2026-12-14: javac for Java 6, java, Maven tests, child processes.
+# $1 = 1: also the Java 6 class library and `javac6`.
+JDK8_URL=https://github.com/adoptium/temurin8-binaries/releases/download/jdk8u514-b01/OpenJDK8U-jdk_aarch64_linux_hotspot_8u514b01.tar.gz
+JDK8_SHA=41e3284f630ba8d3543e7f7395ae433406bedff926c23ce70a97373aa8930f92
+JDK8_REL=8u514-b01-2  # -2: start scripts that follow links (a rerun redoes an older setup)
+jdk8_native() {
+  set -e
+  local want6=$1 j=$PREFIX/lib/jvm/java-8-openjdk tgz=$TMPDIR/pocket-jdk8.tgz new f d b t s
+  if [ "$(cat "$j/pocket-release" 2>/dev/null)" != "$JDK8_REL" ]; then
+    echo "$JDK8_SHA  $tgz" | sha256sum -c - >/dev/null 2>&1 || curl -fL --retry 3 -o "$tgz" "$JDK8_URL"
+    echo "$JDK8_SHA  $tgz" | sha256sum -c -
+    new=$j.new; rm -rf "$new"; mkdir -p "$new"
+    tar xzf "$tgz" -C "$new" --strip-components=1 --no-same-owner
+    for d in "$new/bin" "$new/jre/bin"; do
+      for f in "$d"/*; do
+        [ -f "$f" ] && head -c4 "$f" | grep -q ELF || continue
+        LD_PRELOAD= TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE=disable "$PREFIX/glibc/bin/patchelf" --set-interpreter "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" "$f"
+        b=$(basename "$f"); mv "$f" "$d/.$b"
+        # The script drops the bionic preload; env (then without it) execs the glibc program
+        # plainly, also where termux-exec would go through Android's linker (adb run-as).
+        # readlink -f: $PREFIX/bin/java etc. are links (update-alternatives) to these scripts.
+        printf '#!%s/bin/sh\n# JDK 8 (glibc) in Termux: start without the bionic preload, which glibc cannot load.\nunset LD_PRELOAD\nexec %s/bin/env "$(dirname "$(readlink -f "$0")")/.%s" "$@"\n' "$PREFIX" "$PREFIX" "$b" >"$f"
+        chmod 755 "$f"
+      done
+    done
+    mkdir -p "$new/etc/profile.d"; echo "export JAVA_HOME=$j/" >"$new/etc/profile.d/java.sh"
+    echo "$JDK8_REL" >"$new/pocket-release"
+    "$new/bin/java" -version 2>&1 | grep -q '"1.8.0' || { echo "JDK 8 does not start here"; rm -rf "$new"; return 1; }
+    rm -rf "$j" && mv "$new" "$j" && rm -f "$tgz"
+  fi
+  # Same group as Termux's JDKs (master java, slaves follow), lower priority: installing it
+  # does not change the default (install.sh sets that).
+  s=""
+  for t in jar jarsigner javac javadoc javap jcmd jconsole jdb jdeps jinfo jmap jps; do
+    [ -x "$j/bin/$t" ] && s="$s --slave $PREFIX/bin/$t $t $j/bin/$t"
+  done
+  # shellcheck disable=SC2086
+  update-alternatives --install "$PREFIX/bin/java" java "$j/bin/java" 30 $s \
+    --slave "$PREFIX/etc/profile.d/java.sh" java-profile "$j/etc/profile.d/java.sh" >/dev/null
+  # Java 6 class library for javac6 (rt.jar etc. from Azul Zulu 6, as in the Ubuntu mode).
+  if [ "$want6" = 1 ] && [ ! -f "$PREFIX/share/jdk6-api/bootclasspath" ]; then
+    local z=$TMPDIR/zulu6.tgz a=$PREFIX/share/jdk6-api
+    curl -fsSL --retry 3 -o "$z" https://cdn.azul.com/zulu/bin/zulu6.22.0.3-jdk6.0.119-linux_x64.tar.gz
+    echo "dd4765b45d9f1fc319a6e5be0bbc79371582daa8fd77872d51072f16deca2625  $z" | sha256sum -c -
+    mkdir -p "$a"
+    tar -xzf "$z" -C "$a" --strip-components=3 --wildcards '*/jre/lib/rt.jar' '*/jre/lib/jce.jar' '*/jre/lib/jsse.jar' '*/jre/lib/charsets.jar'
+    rm -f "$z"
+    echo "$a/rt.jar:$a/jce.jar:$a/jsse.jar:$a/charsets.jar" >"$a/bootclasspath"
+  fi
+  if [ -f "$PREFIX/share/jdk6-api/bootclasspath" ]; then
+    cat >"$PREFIX/bin/javac6" <<EOF
+#!$PREFIX/bin/sh
+# javac for Java 6: JDK 8 compiler, Java 6 class files, checked against the Java 6 API.
+exec $j/bin/javac -source 1.6 -target 1.6 -bootclasspath "\$(cat $PREFIX/share/jdk6-api/bootclasspath)" "\$@"
+EOF
+    chmod 755 "$PREFIX/bin/javac6"
+  fi
 }
 
 # The Claude Code release: Anthropic's linux-arm64 binary, checked against the release
@@ -278,6 +348,10 @@ install_native() {
     run "Claude Code $CLAUDE_VERSION 내려받기·확인 (약 400MB)" claude_native "$CLAUDE_VERSION"
   fi
 
+  case ",$TOOLS," in *,java8,*)
+    run "JDK 8 (Temurin, 약 100MB)$(case ",$TOOLS," in *,java6,*) printf ' + Java 6 API 약 65MB';; esac)" \
+      jdk8_native "$(case ",$TOOLS," in *,java6,*) echo 1;; esac)" ;;
+  esac
   local prev_jdk new_default
   prev_jdk=$(readlink -f "$(command -v javac 2>/dev/null)" 2>/dev/null | sed -n 's|.*/java-\([0-9]*\)-openjdk.*|\1|p')
   new_default=${POCKET_JDK_DEFAULT:-${prev_jdk:-$NEW_JDK}}
@@ -404,6 +478,7 @@ if [ -z "$TOOLS" ] && have_tty && [ "${POCKET_YES:-}" != 1 ]; then
   2) Java 25 (JDK, LTS) + Maven
   3) Python 3 (pip, venv)
   4) Java 코드 자동완성 (편집기용 언어 서버 약 50MB, Java가 없으면 1번 포함)
+  5) Java 8 + Java 6용 컴파일 (예전 프로젝트용, 약 170MB)
   0) 추가 없음
 (JavaScript·TypeScript는 Node.js로 기본 설치되고, Python·JS·TS 코드 자동완성도 기본으로 들어갑니다)
 EOF
@@ -412,14 +487,10 @@ EOF
   TOOLS=
   for n in $(echo "${pick:-0}" | tr ', ' '  '); do
     case "$n" in 1) TOOLS="$TOOLS,java21" ;; 2) TOOLS="$TOOLS,java25" ;;
-      3) TOOLS="$TOOLS,python" ;; 4) TOOLS="$TOOLS,javals" ;; esac
+      3) TOOLS="$TOOLS,python" ;; 4) TOOLS="$TOOLS,javals" ;; 5) TOOLS="$TOOLS,java8,java6" ;; esac
   done
 fi
 case ",$TOOLS," in *,java6,*) TOOLS="$TOOLS,java8" ;; esac
-if [ "$MODE" = native ]; then case ",$TOOLS," in *,java8,*)
-  echo "  가벼운 모드에는 JDK 8이 없어 Java 21로 대신합니다 (Java 8용 빌드는 --release 8)."
-  TOOLS=$(echo ",$TOOLS," | sed 's/,java[68],/,/g; s/,java[68],/,/g'); TOOLS="${TOOLS%,},java21" ;; esac
-fi
 # The Java language server runs on Java 21 or newer: add 21 unless one is chosen or installed.
 # (A full JDK, not the Java 21 JRE that maven pulls in: the debugger needs javac.)
 has_new_jdk() {

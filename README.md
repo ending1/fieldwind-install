@@ -63,12 +63,13 @@ curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/inst
 | 어떻게 도나 | Termux 안에 Ubuntu를 깔고 그 안에서 실행 | Ubuntu 없이 Termux에서 바로 실행 |
 | 속도 | 보통 | 검색·파일 목록·git이 10~30배 빠름 (같은 휴대폰에서 잰 값) |
 | 필요한 공간 | 약 1.5GB (+ Java 약 0.5GB) | 그보다 적음 (Claude Code 약 400MB + 도구) |
-| Java | 8, 21, 25 (+ Java 6용 컴파일) | 17, 21, 25. Java 8 프로젝트는 21로 Java 8용 빌드(`--release 8`) |
+| Java | 8, 21, 25 (+ Java 6용 컴파일) | 21, 25 + JDK 8(Temurin, 리눅스용을 glibc로 실행) + Java 6용 컴파일(`javac6`) |
 | 패키지 설치 | `apt install` | `pkg install` |
 | 상태 | 안정 | **시험 단계** (브리지 0.31.0부터) |
 
 - 가벼운 모드는 Anthropic의 리눅스용 Claude Code를 Termux의 glibc와 작은 실행기로 띄웁니다. 실행기는 [claude-code-android](https://github.com/ferrumclaudepilgrim/claude-code-android)(MIT)의 것을 소스에서 빌드해 [`native/`](native/)에 소스·라이선스와 함께 두었습니다. 공식 지원 방식이 아니어서 Claude Code 새 버전에서 깨질 수 있고, 그래서 설치 명령이 버전을 고정해 받고 시작 시험을 거칩니다.
 - 리눅스용으로 미리 빌드된 프로그램(일부 npm·pip 패키지 안의 바이너리 등)은 가벼운 모드에서 돌지 않을 수 있습니다.
+- 가벼운 모드의 JDK 8은 Temurin 8(리눅스 arm64)을 Claude Code와 같은 방식으로 실행합니다. Java 8 프로그램과 테스트가 진짜 Java 8에서 돌고, `jdk 8`로 바꾸면 Maven도 그대로 씁니다. 설치 메뉴의 **5) Java 8 + Java 6용 컴파일**을 고르세요. JDK 8에서 실행한 프로그램이 다시 띄우는 하위 프로그램 중 `#!/usr/bin/env` 스크립트는 실행되지 않을 수 있습니다.
 - **방식 바꾸기**: 설치 명령 앞에 `POCKET_MODE=native` 또는 `POCKET_MODE=ubuntu`를 붙여 실행합니다. 대화 기록, 로그인, 프로젝트 폴더는 옮기지 않습니다(기존 쪽은 지우지 않고 남겨 둡니다). 앱에서 다시 로그인하세요.
   ```
   curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/install.sh | POCKET_MODE=native bash
