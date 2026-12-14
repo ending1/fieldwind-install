@@ -41,7 +41,7 @@ const DocText = require('./lib/doctext');
 const Update = require('./lib/update');
 const Handoff = require('./lib/handoff');
 
-const VERSION = '0.29.3';
+const VERSION = '0.30.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -971,7 +971,16 @@ async function handle(req, res) {
             onSent: () => { Handoff.markSent(pkg, 'pc'); log('handoff sent', b.id); },
           });
           handoff = { l, mode: 'send', id: b.id, vcs: { type: pkg.vcs.type, files: (pkg.vcs.files || []).length, ahead: pkg.vcs.ahead || 0, skipped: pkg.vcs.skipped || [] } };
-        } else throw new HttpError(400, 'mode must be receive or send');
+        } else if (b.mode === 'github') {
+          // GitHub setup over the same link, whichever side has it (the PC script decides).
+          const c = Handoff.ghConfig();
+          const l = await Handoff.listen({
+            mode: 'github', pkg: c ? Handoff.ghShare(c) : null, summary: Handoff.ghSummary(c),
+            onPackage: async (got) => { const c2 = await Handoff.ghAdopt(got); log('handoff GitHub setup received', c2.repo); return { github: 'in', repo: c2.repo }; },
+            onSent: () => log('handoff GitHub setup sent', c.repo),
+          });
+          handoff = { l, mode: 'github' };
+        } else throw new HttpError(400, 'mode must be receive, send or github');
       } catch (e) {
         if (e instanceof Handoff.HandoffError) throw new HttpError(400, e.message);
         if (e && e.code === 'EADDRINUSE') throw new HttpError(409, '포트 ' + Handoff.PORT + '를 다른 프로그램이 쓰고 있습니다.');

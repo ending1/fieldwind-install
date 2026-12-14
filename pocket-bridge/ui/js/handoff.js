@@ -17,7 +17,7 @@ async function openHandoff(mode, s) {
 
 async function startHandoff() {
   const cur = ho;
-  Object.assign(cur, { st: null, error: null, busy: true, result: null, items: null, editing: false });
+  Object.assign(cur, { st: null, error: null, busy: true, result: null, items: null, editing: false, pair: false });
   renderSheet();
   try {
     if (cur.via === 'wifi') {
@@ -45,7 +45,7 @@ function pollHandoff() {
   if (!ho) return;
   clearTimeout(ho.timer);
   ho.timer = setTimeout(async () => {
-    if (!ho || sheetKind !== 'handoff' || ho.via !== 'wifi') return;
+    if (!ho || sheetKind !== 'handoff' || (ho.via !== 'wifi' && !ho.pair)) return;
     try { ho.st = await api('GET', '/api/handoff'); } catch { /* keep the last */ }
     if (sheetKind === 'handoff') renderSheet();
     const done = ho.st && ho.st.state === 'done';
@@ -122,19 +122,68 @@ function wifiView() {
     out.push(hoP('받을 폴더: ' + st.cwd, 'mono'));
     out.push(hoP('PC의 같은 프로젝트(같은 git/SVN 저장소)에서 보내야 합니다. 다른 폴더로 받으려면 그 폴더를 먼저 여세요.', 'muted'));
   }
+  out.push(...codeBox(st, 'PC의 프로젝트 폴더에서 실행하세요 (PowerShell):'));
+  out.push(hoP('회사 Wi-Fi처럼 기기끼리 연결을 막는 곳에서는 위의 GitHub 방식을 쓰세요.', 'muted'));
+  out.push(hoBtns(hoBtn('취소', () => closeSheet())));
+  return out;
+}
+
+// Address, one-time code and the PC command for an open listener.
+function codeBox(st, lead) {
+  const out = [];
   const addrs = st.addresses || [];
   if (!addrs.length) out.push(hoP('이 휴대폰의 주소를 찾지 못했습니다. Wi-Fi에 연결돼 있는지 확인하세요.', 'err'));
   const port = st.port && st.port !== st.defaultPort ? ':' + st.port : '';
   out.push(h('div', { class: 'ho-code' },
     h('div', null, h('span', { class: 'muted' }, '주소 '), h('b', null, (addrs[0] || '?') + port)),
     h('div', null, h('span', { class: 'muted' }, '코드 '), h('b', null, st.display))));
-  out.push(hoP('PC의 프로젝트 폴더에서 실행하세요 (PowerShell):', 'muted'));
+  out.push(hoP(lead, 'muted'));
   out.push(cmdRow(HANDOFF_CMD + ' ' + (addrs[0] || '<주소>') + port + ' ' + st.display));
   if (addrs.length > 1) out.push(hoP('연결이 안 되면 다른 주소: ' + addrs.slice(1).join(', '), 'muted'));
   out.push(getToolHelp());
   out.push(hoP(st.state === 'working' ? '주고받는 중…' : 'PC를 기다리는 중… ' + leftTime(st.expiresAt), 'muted'));
-  out.push(hoP('회사 Wi-Fi처럼 기기끼리 연결을 막는 곳에서는 위의 GitHub 방식을 쓰세요.', 'muted'));
-  out.push(hoBtns(hoBtn('취소', () => closeSheet())));
+  return out;
+}
+
+// GitHub setup copied over the same Wi-Fi, to whichever device lacks it.
+async function startPair() {
+  const cur = ho;
+  Object.assign(cur, { pair: true, busy: true, error: null, st: null });
+  renderSheet();
+  try { cur.st = await api('POST', '/api/handoff', { mode: 'github' }); } catch (e) { cur.error = e.message; }
+  if (ho !== cur) return;
+  cur.busy = false;
+  renderSheet();
+  if (cur.st) pollHandoff();
+}
+function endPair() {
+  if (!ho) return;
+  clearTimeout(ho.timer);
+  if (ho.st && ho.st.state === 'waiting') api('DELETE', '/api/handoff').catch(() => {});
+  startHandoff();
+}
+function pairView() {
+  const st = ho.st;
+  const out = [h('div', { class: 'ho-p' }, h('b', null, 'PC와 GitHub 설정 맞추기'))];
+  if (ho.error || !st) { out.push(hoP(ho.error || '열지 못했습니다', 'err'), hoBtns(hoBtn('돌아가기', endPair))); return out; }
+  if (st.state === 'done') {
+    const r = st.result || {};
+    out.push(hoP(r.github === 'in' ? 'PC의 GitHub 설정을 받았습니다 (' + r.repo + ').' : 'PC에 GitHub 설정을 보냈습니다 (' + r.repo + ').'));
+    out.push(hoP('이제 두 기기가 같은 저장소와 암호 키를 씁니다. 다른 곳에 있어도 GitHub 방식으로 주고받을 수 있습니다.', 'muted'));
+    out.push(hoBtns(hoBtn('확인', endPair, true)));
+    return out;
+  }
+  if (st.state === 'error' || st.state === 'expired' || st.state === 'closed') {
+    out.push(hoP(st.state === 'expired' ? '10분이 지나 연결을 닫았습니다.' : (st.error || '연결을 닫았습니다.'), 'err'));
+    out.push(hoBtns(hoBtn('돌아가기', endPair), hoBtn('다시 열기', () => startPair(), true)));
+    return out;
+  }
+  out.push(hoP(ho.gh && ho.gh.configured
+    ? '이 휴대폰의 설정(' + ho.gh.repo + ', 토큰과 암호 키)을 PC에 넘깁니다. PC에 이미 다른 설정이 있으면 PC에서 어느 쪽을 쓸지 고릅니다.'
+    : 'PC에 저장된 GitHub 설정(저장소, 토큰, 암호 키)을 이 휴대폰으로 가져옵니다. 토큰을 따로 만들 필요가 없습니다.', 'muted'));
+  out.push(...codeBox(st, 'PC에서 실행하세요 (PowerShell, 어느 폴더든):'));
+  out.push(hoP('같은 Wi-Fi에 있어야 합니다. 내용은 화면의 코드로 암호화해서 보냅니다.', 'muted'));
+  out.push(hoBtns(hoBtn('취소', endPair)));
   return out;
 }
 
@@ -145,6 +194,7 @@ function getToolHelp() {
 }
 
 function githubView() {
+  if (ho.pair) return pairView();
   const out = [];
   if (ho.error) out.push(hoP(ho.error, 'err'));
   const gh = ho.gh;
@@ -176,6 +226,8 @@ function githubView() {
     hoP('PC에서 이 설정 코드로 연결하세요. 토큰은 PC에서 따로 묻습니다 (GitHub CLI에 로그인돼 있으면 그 토큰을 씁니다):', 'muted'),
     cmdRow(HANDOFF_CMD + ' setup ' + gh.setupCode),
     hoP('설정 코드에는 암호 키가 들어 있습니다. 다른 사람에게 보내지 마세요.', 'muted'),
+    hoP('PC와 같은 Wi-Fi에 있으면 토큰까지 한 번에 넘길 수 있습니다:', 'muted'),
+    hoBtns(hoBtn('같은 Wi-Fi로 PC에 설정 넘기기', () => startPair())),
     getToolHelp()));
   out.push(btns);
   return out;
@@ -199,6 +251,11 @@ function githubSetup() {
   };
   const out = [
     hoP('비공개 GitHub 저장소를 거쳐 주고받습니다. 두 기기가 같은 곳에 없어도 되고, PC가 꺼져 있어도 됩니다. 내용은 두 기기만 아는 키로 암호화해서 올립니다.', 'muted'),
+    ...(gh.configured ? [] : [
+      hoP('PC에 이미 설정이 있고 같은 Wi-Fi에 있으면, 토큰을 새로 만들지 않고 가져올 수 있습니다:', 'muted'),
+      hoBtns(hoBtn('PC에서 설정 가져오기 (같은 Wi-Fi)', () => startPair(), true)),
+      hoP('또는 직접 입력:', 'muted'),
+    ]),
     h('label', { class: 'ho-label' }, '저장소'), repo,
     h('label', { class: 'ho-label' }, '토큰'), token,
     h('label', { class: 'ho-label' }, '설정 코드 (선택)'), code,

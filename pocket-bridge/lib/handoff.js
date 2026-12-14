@@ -611,12 +611,15 @@ function routeAddress() {
 
 // mode 'send': this device gives `pkg` to whoever proves the code.
 // mode 'receive': this device takes a package and calls onPackage(pkg) -> result.
+// mode 'github': the GitHub setup, either way: gives `pkg` (this device's, or null) or takes one.
 // status(): { state: waiting | working | done | error | closed, ... }
 async function listen({ mode, pkg, onPackage, onSent, summary, port = PORT, host = '0.0.0.0' }) {
   const code = newCode();
   const salt = crypto.randomBytes(16).toString('hex');
   const key = deriveKey(code, salt);
-  const body = mode === 'send' ? seal(key, toBytes(pkg)) : null;
+  const gives = mode === 'send' || (mode === 'github' && !!pkg);
+  const takes = mode === 'receive' || mode === 'github';
+  const body = gives ? seal(key, toBytes(pkg)) : null;
   const sealedSummary = seal(key, Buffer.from(JSON.stringify(summary || {}))).toString('base64');
   const st = { mode, state: 'waiting', code, port, error: null, result: null, tries: 0, expiresAt: Date.now() + LISTEN_MS, summary: summary || null };
   const challenges = new Set();
@@ -647,13 +650,19 @@ async function listen({ mode, pkg, onPackage, onSent, summary, port = PORT, host
       if (req.url !== '/package') return json(res, 404, { error: 'not found' });
       if (st.state !== 'waiting') return json(res, 409, { error: '이미 처리 중이거나 끝났습니다.' });
       if (!proved(req)) return json(res, 403, { error: '코드가 맞지 않습니다.' });
-      if (mode === 'send' && req.method === 'GET') {
+      if (req.method === 'GET' && mode === 'github' && !gives) return json(res, 404, { error: '이 기기에는 GitHub 설정이 없습니다.' });
+      if (gives && req.method === 'GET') {
         st.state = 'working';
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': body.length });
-        res.end(body, () => { st.state = 'done'; st.result = { sent: true, sessionId: pkg.sessionId }; try { if (onSent) onSent(); } catch { /* mark only */ } close('done'); });
+        res.end(body, () => {
+          st.state = 'done';
+          st.result = mode === 'github' ? { github: 'out', repo: pkg.repo } : { sent: true, sessionId: pkg.sessionId };
+          try { if (onSent) onSent(); } catch { /* mark only */ }
+          close('done');
+        });
         return;
       }
-      if (mode === 'receive' && req.method === 'POST') {
+      if (takes && req.method === 'POST') {
         st.state = 'working';
         const chunks = []; let n = 0;
         for await (const c of req) { n += c.length; if (n > MAX_PACKAGE) { st.state = 'waiting'; return json(res, 413, { error: '꾸러미가 너무 큽니다.' }); } chunks.push(c); }
@@ -740,6 +749,20 @@ function parseSetupCode(s) {
   if (!m || !REPO_RE.test(m[1])) return null;
   const key = Buffer.from(m[2], 'base64url');
   return key.length === 32 ? { repo: m[1], key: key.toString('base64') } : null;
+}
+// The whole setup, token included, for the other device over the code-sealed Wi-Fi link.
+const ghShare = (c) => ({ kind: 'github', repo: c.repo, token: c.token, key: c.key });
+const ghFp = (c) => sha(Buffer.from(c.key, 'base64')).slice(0, 12);
+// Before the code is proved: only which repository, and whether the keys match.
+const ghSummary = (c) => ({ kind: 'github', github: c ? { repo: c.repo, fp: ghFp(c) } : null });
+// A setup from the other device: checked against GitHub (private, token works), then saved.
+async function ghAdopt(x) {
+  if (!x || x.kind !== 'github' || !REPO_RE.test(x.repo || '') || typeof x.token !== 'string' || !x.token
+    || typeof x.key !== 'string' || Buffer.from(x.key, 'base64').length !== 32) fail('GitHub 설정 형식이 아닙니다.');
+  const c = { repo: x.repo, token: x.token, key: x.key };
+  await ghCheck(c);
+  ghSave(c);
+  return c;
 }
 // What the UI may see: never the token.
 const ghPublic = (c) => (c ? { configured: true, repo: c.repo, setupCode: setupCode(c) } : { configured: false });
@@ -896,6 +919,7 @@ const USAGE = `Pocket Code 세션 주고받기 (PC 쪽)
   node pocket-handoff.js <휴대폰 주소> <코드>
       휴대폰의 "PC에서 받기" 화면이면: 이 폴더의 세션을 골라 휴대폰으로 보냅니다.
       휴대폰의 "PC로 보내기" 화면이면: 휴대폰의 세션을 이 폴더로 받습니다.
+      휴대폰의 "PC와 설정 맞추기" 화면이면: GitHub 설정을 설정이 없는 쪽으로 복사합니다.
 
 GitHub 비공개 저장소 (어디서든)
   node pocket-handoff.js setup <설정 코드>       휴대폰에 나온 설정 코드로 연결 (토큰을 물어봅니다)
@@ -989,6 +1013,36 @@ async function cliPack(o, root, where) {
   else console.log('  버전 관리 없음: 대화 기록만 보냅니다.');
   if (v.skipped && v.skipped.length) console.log('  너무 커서 빼는 파일: ' + v.skipped.join(', '));
   return pkg;
+}
+
+// The phone's "PC와 설정 맞추기": copy the GitHub setup to whichever side lacks it.
+async function cliGithub(base, h, key, o) {
+  const theirs = (h.summaryOpen || {}).github || null;
+  const mine = ghConfig();
+  if (mine && theirs && theirs.repo === mine.repo && theirs.fp === ghFp(mine)) { console.log('이미 같은 GitHub 설정입니다: ' + mine.repo); return; }
+  if (!mine && !theirs) fail('두 기기 모두 GitHub 설정이 없습니다. 휴대폰에서 저장소와 토큰을 저장하거나, PC에서 먼저 만드세요:\n  node pocket-handoff.js setup new <저장소 이름>');
+  let dir = mine ? 'out' : 'in';
+  if (mine && theirs) {
+    console.log('두 기기의 GitHub 설정이 다릅니다.\n  PC:     ' + mine.repo + '\n  휴대폰: ' + theirs.repo + (theirs.repo === mine.repo ? ' (암호 키가 다름)' : ''));
+    const a = o.yes ? '1' : await ask('1) PC 설정을 휴대폰으로  2) 휴대폰 설정을 PC로  (그 밖: 취소) [1]: ');
+    if (a === '' || a === '1') dir = 'out'; else if (a === '2') dir = 'in'; else { console.log('취소했습니다.'); return; }
+  } else if (!o.yes) {
+    const q = dir === 'out' ? '이 PC의 GitHub 설정(' + mine.repo + ', 토큰 포함)을 휴대폰에 보낼까요? [y/N] ' : '휴대폰의 GitHub 설정(' + theirs.repo + ', 토큰 포함)을 이 PC에 저장할까요? [y/N] ';
+    if (!/^y(es)?$/i.test(await ask(q))) { console.log('취소했습니다.'); return; }
+  }
+  const h2 = await hello(base.slice(7));
+  const auth = { 'x-challenge': h2.challenge, 'x-proof': proofOf(key, h2.challenge) };
+  if (dir === 'out') {
+    const r = await request('POST', base + '/package', { headers: auth, body: seal(key, toBytes(ghShare(mine))), timeout: 60 * 1000 });
+    let out; try { out = JSON.parse(r.body.toString('utf8')); } catch { out = {}; }
+    if (r.status !== 200) fail('휴대폰이 설정을 저장하지 못했습니다: ' + (out.error || r.status));
+    console.log('\n휴대폰에 GitHub 설정을 보냈습니다 (' + mine.repo + '). 이제 어디서든 GitHub 방식으로 주고받을 수 있습니다.');
+  } else {
+    const r = await request('GET', base + '/package', { headers: auth, timeout: 60 * 1000 });
+    if (r.status !== 200) { let e = {}; try { e = JSON.parse(r.body.toString('utf8')); } catch { /* binary */ } fail('받지 못했습니다: ' + (e.error || r.status)); }
+    const c = await ghAdopt(fromBytes(open(key, r.body)));
+    console.log('\n휴대폰의 GitHub 설정을 저장했습니다 (' + c.repo + ', 비공개 저장소 확인). 이제 push / pull 을 쓸 수 있습니다.');
+  }
 }
 
 function printReceived(res) {
@@ -1117,13 +1171,14 @@ async function main(argv) {
   try { h.summaryOpen = JSON.parse(open(key, Buffer.from(String(h.summary || ''), 'base64')).toString('utf8')); } catch { fail('코드가 맞지 않습니다. 휴대폰 화면의 코드를 다시 확인하세요.'); }
   if (h.mode === 'receive') await cliSend(base, h, key, o, root);
   else if (h.mode === 'send') await cliReceive(base, h, key, o, root);
-  else fail('알 수 없는 모드: ' + h.mode);
+  else if (h.mode === 'github') await cliGithub(base, h, key, o);
+  else fail('알 수 없는 모드: ' + h.mode + ' (휴대폰의 Pocket Code가 더 새 버전입니다. pocket-handoff.js를 다시 받으세요.)');
 }
 
 module.exports = {
   PORT, HandoffError, pack, unpack, listen, markSent, sentMark, clearSentMark, readState, listSessions,
   makeRewriter, normRemote, detectVcs, newCode, deriveKey, proofOf, seal, open, toBytes, fromBytes, hello, request, baseUrl, main, encodeDir,
-  ghConfig, ghPublic, ghSetup, ghForget, ghPush, ghList, ghFetch, ghRemove, parseSetupCode, setupCode,
+  ghConfig, ghPublic, ghSetup, ghForget, ghShare, ghSummary, ghAdopt, ghPush, ghList, ghFetch, ghRemove, parseSetupCode, setupCode,
 };
 
 if (require.main === module) {
