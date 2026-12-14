@@ -7,6 +7,7 @@
 
 const HANDOFF_GET = 'irm https://raw.githubusercontent.com/ending1/pocket-code-install/main/pocket-bridge/lib/handoff.js -OutFile $HOME/pocket-handoff.js';
 const HANDOFF_CMD = 'node $HOME/pocket-handoff.js';
+const BROAD_NOTE = '이 토큰은 저장소 하나가 아니라 GitHub 계정 전체에 접근할 수 있습니다 (GitHub CLI 로그인 토큰이나 classic 토큰). 이 저장소만 쓰는 Fine-grained 토큰을 만들어 설정 > 토큰 칸에 넣으면 더 안전합니다.';
 let ho = null; // { mode, via, s, st (Wi-Fi listener), gh (GitHub config), items, result, error, busy }
 
 async function openHandoff(mode, s) {
@@ -169,6 +170,7 @@ function pairView() {
   if (st.state === 'done') {
     const r = st.result || {};
     out.push(hoP(r.github === 'in' ? 'PC의 GitHub 설정을 받았습니다 (' + r.repo + ').' : 'PC에 GitHub 설정을 보냈습니다 (' + r.repo + ').'));
+    if (r.broadToken) out.push(hoP('! ' + BROAD_NOTE, 'warn'));
     out.push(hoP('이제 두 기기가 같은 저장소와 암호 키를 씁니다. 다른 곳에 있어도 GitHub 방식으로 주고받을 수 있습니다.', 'muted'));
     out.push(hoBtns(hoBtn('확인', endPair, true)));
     return out;
@@ -179,7 +181,7 @@ function pairView() {
     return out;
   }
   out.push(hoP(ho.gh && ho.gh.configured
-    ? '이 휴대폰의 설정(' + ho.gh.repo + ', 토큰과 암호 키)을 PC에 넘깁니다. PC에 이미 다른 설정이 있으면 PC에서 어느 쪽을 쓸지 고릅니다.'
+    ? '이 휴대폰의 설정(' + ho.gh.repo + ', 토큰과 암호 키)을 PC에 넘깁니다. PC에 이미 다른 설정이 있으면 PC에서 어느 쪽을 쓸지 고릅니다.' + (ho.gh.broadToken ? ' 이 토큰은 계정 전체 권한이라, 넘기기 전에 Fine-grained 토큰으로 바꾸는 편이 안전합니다.' : '')
     : 'PC에 저장된 GitHub 설정(저장소, 토큰, 암호 키)을 이 휴대폰으로 가져옵니다. 토큰을 따로 만들 필요가 없습니다.', 'muted'));
   out.push(...codeBox(st, 'PC에서 실행하세요 (PowerShell, 어느 폴더든):'));
   out.push(hoP('같은 Wi-Fi에 있어야 합니다. 내용은 화면의 코드로 암호화해서 보냅니다.', 'muted'));
@@ -202,6 +204,7 @@ function githubView() {
   if (!gh.configured || ho.editing) return out.concat(githubSetup());
   out.push(h('div', { class: 'ho-repo' }, h('span', { class: 'grow' }, h('span', { class: 'muted' }, '저장소 '), h('b', null, gh.repo)),
     h('button', { class: 'btn small', onclick: () => { ho.editing = true; ho.error = null; renderSheet(); } }, '설정')));
+  if (gh.broadToken) out.push(hoP('! ' + BROAD_NOTE, 'warn'));
   let btns;
   if (ho.mode === 'send') {
     out.push(hoP('대화 기록과 바뀐 소스를 암호화해서 이 저장소에 올립니다. PC가 꺼져 있어도 되고, 나중에 PC에서 받으면 저장소에서 지웁니다.', 'muted'));

@@ -41,7 +41,7 @@ const DocText = require('./lib/doctext');
 const Update = require('./lib/update');
 const Handoff = require('./lib/handoff');
 
-const VERSION = '0.30.0';
+const VERSION = '0.30.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -976,7 +976,7 @@ async function handle(req, res) {
           const c = Handoff.ghConfig();
           const l = await Handoff.listen({
             mode: 'github', pkg: c ? Handoff.ghShare(c) : null, summary: Handoff.ghSummary(c),
-            onPackage: async (got) => { const c2 = await Handoff.ghAdopt(got); log('handoff GitHub setup received', c2.repo); return { github: 'in', repo: c2.repo }; },
+            onPackage: async (got) => { const c2 = await Handoff.ghAdopt(got); log('handoff GitHub setup received', c2.repo); return { github: 'in', repo: c2.repo, broadToken: Handoff.ghPublic(c2).broadToken }; },
             onSent: () => log('handoff GitHub setup sent', c.repo),
           });
           handoff = { l, mode: 'github' };

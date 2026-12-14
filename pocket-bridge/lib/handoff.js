@@ -656,7 +656,7 @@ async function listen({ mode, pkg, onPackage, onSent, summary, port = PORT, host
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': body.length });
         res.end(body, () => {
           st.state = 'done';
-          st.result = mode === 'github' ? { github: 'out', repo: pkg.repo } : { sent: true, sessionId: pkg.sessionId };
+          st.result = mode === 'github' ? { github: 'out', repo: pkg.repo, broadToken: broadToken(pkg.token) } : { sent: true, sessionId: pkg.sessionId };
           try { if (onSent) onSent(); } catch { /* mark only */ }
           close('done');
         });
@@ -764,8 +764,13 @@ async function ghAdopt(x) {
   ghSave(c);
   return c;
 }
+// Fine-grained tokens (github_pat_…) can be limited to the one repository. Anything else (the
+// GitHub CLI login gho_…, classic ghp_…) reaches every repository of the account.
+const broadToken = (t) => !/^github_pat_/.test(String(t || ''));
+const BROAD_WARN = '이 토큰은 저장소 하나가 아니라 GitHub 계정 전체에 접근할 수 있습니다 (GitHub CLI 로그인 토큰이나 classic 토큰).'
+  + '\n  기기를 잃어버렸을 때를 생각하면, 이 저장소만 쓰는 Fine-grained 토큰(Contents 읽기·쓰기)을 만들어 쓰는 편이 안전합니다.';
 // What the UI may see: never the token.
-const ghPublic = (c) => (c ? { configured: true, repo: c.repo, setupCode: setupCode(c) } : { configured: false });
+const ghPublic = (c) => (c ? { configured: true, repo: c.repo, setupCode: setupCode(c), broadToken: broadToken(c.token) } : { configured: false });
 
 function ghRequest(c, method, p, { body, raw } = {}) {
   const url = new URL(GH_API() + p);
@@ -1022,6 +1027,7 @@ async function cliGithub(base, h, key, o) {
   if (mine && theirs && theirs.repo === mine.repo && theirs.fp === ghFp(mine)) { console.log('이미 같은 GitHub 설정입니다: ' + mine.repo); return; }
   if (!mine && !theirs) fail('두 기기 모두 GitHub 설정이 없습니다. 휴대폰에서 저장소와 토큰을 저장하거나, PC에서 먼저 만드세요:\n  node pocket-handoff.js setup new <저장소 이름>');
   let dir = mine ? 'out' : 'in';
+  if (mine && broadToken(mine.token)) console.log('! PC의 ' + BROAD_WARN + '\n  보내기 전에 바꾸려면: node pocket-handoff.js setup new ' + mine.repo.split('/')[1] + ' --token <새 토큰>');
   if (mine && theirs) {
     console.log('두 기기의 GitHub 설정이 다릅니다.\n  PC:     ' + mine.repo + '\n  휴대폰: ' + theirs.repo + (theirs.repo === mine.repo ? ' (암호 키가 다름)' : ''));
     const a = o.yes ? '1' : await ask('1) PC 설정을 휴대폰으로  2) 휴대폰 설정을 PC로  (그 밖: 취소) [1]: ');
@@ -1030,6 +1036,7 @@ async function cliGithub(base, h, key, o) {
     const q = dir === 'out' ? '이 PC의 GitHub 설정(' + mine.repo + ', 토큰 포함)을 휴대폰에 보낼까요? [y/N] ' : '휴대폰의 GitHub 설정(' + theirs.repo + ', 토큰 포함)을 이 PC에 저장할까요? [y/N] ';
     if (!/^y(es)?$/i.test(await ask(q))) { console.log('취소했습니다.'); return; }
   }
+  if (dir === 'out' && broadToken(mine.token) && o.yes) console.log('  (--yes: 그대로 보냅니다)');
   const h2 = await hello(base.slice(7));
   const auth = { 'x-challenge': h2.challenge, 'x-proof': proofOf(key, h2.challenge) };
   if (dir === 'out') {
@@ -1042,6 +1049,7 @@ async function cliGithub(base, h, key, o) {
     if (r.status !== 200) { let e = {}; try { e = JSON.parse(r.body.toString('utf8')); } catch { /* binary */ } fail('받지 못했습니다: ' + (e.error || r.status)); }
     const c = await ghAdopt(fromBytes(open(key, r.body)));
     console.log('\n휴대폰의 GitHub 설정을 저장했습니다 (' + c.repo + ', 비공개 저장소 확인). 이제 push / pull 을 쓸 수 있습니다.');
+    if (broadToken(c.token)) console.log('! ' + BROAD_WARN);
   }
 }
 
@@ -1102,6 +1110,7 @@ async function cliSetup(o) {
   const token = await findToken(o);
   const c = await ghSetup({ repo, token, code: isNew ? null : a });
   console.log('\n연결했습니다: ' + c.repo + ' (비공개 저장소 확인)');
+  if (broadToken(c.token)) console.log('! ' + BROAD_WARN + '\n  바꾸려면 같은 명령에 --token <새 토큰> 을 붙여 다시 실행하세요.');
   if (isNew) console.log('휴대폰의 GitHub 설정에 이 설정 코드를 붙여 넣으세요:\n  ' + setupCode(c));
 }
 

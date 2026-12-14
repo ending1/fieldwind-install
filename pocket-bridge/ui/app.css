@@ -59,6 +59,7 @@ body.drawer-open #drawer { transform: none; }
 .ho-p { font-size: 13.5px; margin: 6px 2px; line-height: 1.45; overflow-wrap: anywhere; }
 .ho-p.muted { color: var(--muted); font-size: 12.5px; }
 .ho-p.err { color: var(--err); }
+.ho-p.warn { color: var(--warn); }
 .ho-p.mono { font-family: var(--mono); font-size: 12px; }
 .ho-code { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--code); border: 1px solid var(--line); }
 .ho-code b { font-family: var(--mono); font-size: 20px; letter-spacing: .5px; }
