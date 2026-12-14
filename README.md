@@ -35,7 +35,7 @@ Play 스토어 버전은 오래되어 동작하지 않습니다. 아래에서 �
 (이 페이지를 휴대폰 브라우저로 열고 오른쪽 복사 버튼을 누르면 편합니다. Termux 화면을 길게 누르면 붙여넣기가 나옵니다.)
 
 ```
-curl -fsSL https://raw.githubusercontent.com/ending1/pocket-code-install/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/install.sh | bash
 ```
 
 설치 중에 묻는 것:
@@ -71,7 +71,7 @@ curl -fsSL https://raw.githubusercontent.com/ending1/pocket-code-install/main/in
 - 리눅스용으로 미리 빌드된 프로그램(일부 npm·pip 패키지 안의 바이너리 등)은 가벼운 모드에서 돌지 않을 수 있습니다.
 - **방식 바꾸기**: 설치 명령 앞에 `POCKET_MODE=native` 또는 `POCKET_MODE=ubuntu`를 붙여 실행합니다. 대화 기록, 로그인, 프로젝트 폴더는 옮기지 않습니다(기존 쪽은 지우지 않고 남겨 둡니다). 앱에서 다시 로그인하세요.
   ```
-  curl -fsSL https://raw.githubusercontent.com/ending1/pocket-code-install/main/install.sh | POCKET_MODE=native bash
+  curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/install.sh | POCKET_MODE=native bash
   ```
 - 지금 어느 방식인지: 앱의 **상태 점검 > 실행 방식**, 또는 Termux에서 `pocket-bridge mode`.
 
@@ -91,7 +91,7 @@ PC의 Claude Code에서 하던 대화를 휴대폰에서 이어 하거나, 휴�
 
 1. **PC에 도구 받기**: Node.js가 설치된 PC의 PowerShell에서 실행합니다.
    ```powershell
-   irm https://raw.githubusercontent.com/ending1/pocket-code-install/main/pocket-bridge/lib/handoff.js -OutFile $HOME/pocket-handoff.js
+   irm https://raw.githubusercontent.com/ending1/fieldwind-install/main/pocket-bridge/lib/handoff.js -OutFile $HOME/pocket-handoff.js
    ```
 2. **같은 프로젝트를 양쪽에**: PC와 휴대폰 모두 같은 git 또는 SVN 저장소를 받아 둡니다. 바뀐 부분만 보내므로 원본이 양쪽에 있어야 합니다.
 3. **GitHub 방식을 쓸 사람만**:

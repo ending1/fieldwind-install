@@ -1,7 +1,7 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # FieldWind installer for Termux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/ending1/pocket-code-install/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/install.sh | bash
 #
 # Two ways to run (asked on the first install, kept on later runs):
 #   ubuntu  (기본 모드)   proot Ubuntu with Node, git, ripgrep, Claude Code and the tools.
@@ -295,7 +295,7 @@ install_native() {
 # Everything is inside main(), so a download cut short by the network runs nothing.
 main() {
 set -e
-BASE=${POCKET_BASE:-https://raw.githubusercontent.com/ending1/pocket-code-install/main}
+BASE=${POCKET_BASE:-https://raw.githubusercontent.com/ending1/fieldwind-install/main}
 CLAUDE_VERSION=${CLAUDE_VERSION:-2.1.334}
 TERMUX=/data/data/com.termux/files
 export PREFIX=${PREFIX:-$TERMUX/usr}
@@ -519,7 +519,7 @@ H=$1; S=$2; T=${TMPDIR:-/tmp}
 mkdir -p "$H/pocket-bridge/ui" "$H/.claude" "$H/pocket-inbox"
 mkdir -p -m 700 "$H/.pocket-bridge"
 # The update menu downloads from the same place this install came from.
-if [ "$PB_BASE" = "https://raw.githubusercontent.com/ending1/pocket-code-install/main" ]; then rm -f "$H/.pocket-bridge/update-base"
+if [ "$PB_BASE" = "https://raw.githubusercontent.com/ending1/fieldwind-install/main" ] || [ "$PB_BASE" = "https://raw.githubusercontent.com/ending1/pocket-code-install/main" ]; then rm -f "$H/.pocket-bridge/update-base"
 else echo "$PB_BASE" > "$H/.pocket-bridge/update-base"; fi
 cp "$S/server.js" "$S/ctl.js" "$H/pocket-bridge/"
 cp -r "$S/ui" "$H/pocket-bridge/"

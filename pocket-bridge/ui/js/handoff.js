@@ -5,7 +5,7 @@
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
 
-const HANDOFF_GET = 'irm https://raw.githubusercontent.com/ending1/pocket-code-install/main/pocket-bridge/lib/handoff.js -OutFile $HOME/pocket-handoff.js';
+const HANDOFF_GET = 'irm https://raw.githubusercontent.com/ending1/fieldwind-install/main/pocket-bridge/lib/handoff.js -OutFile $HOME/pocket-handoff.js';
 const HANDOFF_CMD = 'node $HOME/pocket-handoff.js';
 const BROAD_NOTE = '이 토큰은 저장소 하나가 아니라 GitHub 계정 전체에 접근할 수 있습니다 (GitHub CLI 로그인 토큰이나 classic 토큰). 이 저장소만 쓰는 Fine-grained 토큰을 만들어 설정 > 토큰 칸에 넣으면 더 안전합니다.';
 let ho = null; // { mode, via, s, st (Wi-Fi listener), gh (GitHub config), items, result, error, busy }
