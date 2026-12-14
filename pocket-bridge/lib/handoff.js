@@ -502,11 +502,11 @@ async function unpack(pkg, root, opts = {}) {
   if (inc.skipped && inc.skipped.length) notes.push('너무 커서 옮기지 않은 파일: ' + inc.skipped.slice(0, 5).join(', ') + (inc.skipped.length > 5 ? ' 외 ' + (inc.skipped.length - 5) + '개' : ''));
 
   // The transcripts, with their paths moved to this device.
-  const file = await writeSession(id, pkg.session, pkg.from.root, root, state, notes);
+  const file = await writeSession(id, pkg.session, pkg.from.root, root, state, notes, opts.asCli);
   let extra = 0;
   for (const m of pkg.more || []) {
     if (!m || !UUID_RE.test(m.sessionId) || !m.session) continue;
-    const f = await writeSession(m.sessionId, m.session, m.root || pkg.from.root, root, state, notes);
+    const f = await writeSession(m.sessionId, m.session, m.root || pkg.from.root, root, state, notes, opts.asCli);
     // Keep the sender's last-activity time, so the session to continue stays newest in the lists.
     if (m.session.mtime) { const t = new Date(Math.min(m.session.mtime, Date.now() - 1000)); await fsp.utimes(f, t, t).catch(() => {}); }
     extra++;
@@ -518,9 +518,15 @@ async function unpack(pkg, root, opts = {}) {
   return { sessionId: id, root, file, prompt: pkg.prompt || '', from: pkg.from, vcs: inc.type, notes, count: extra + 1 };
 }
 
-async function writeSession(id, part, fromRoot, root, state, notes) {
+// The phone's bridge runs Claude Code through its SDK mode, so its transcripts say
+// "entrypoint":"sdk-cli". The desktop app's /resume lists only terminal sessions ("cli"), so the PC
+// script (asCli) marks received sessions as such; nothing else in the transcript changes.
+const asCliText = (t) => t.replace(/"entrypoint":"sdk-cli"/g, '"entrypoint":"cli"');
+
+async function writeSession(id, part, fromRoot, root, state, notes, asCli) {
   const sent = state.sent[id] || null;
-  const rw = makeRewriter(fromRoot, root);
+  const rw0 = makeRewriter(fromRoot, root);
+  const rw = asCli ? { ...rw0, text: (t) => asCliText(rw0.text(t)) } : rw0;
   const dir = path.join(projectsDir(), encodeDir(root));
   await fsp.mkdir(dir, { recursive: true });
   const file = path.join(dir, id + '.jsonl');
@@ -1056,7 +1062,9 @@ async function cliGithub(base, h, key, o) {
 function printReceived(res) {
   console.log('\n받았습니다.');
   for (const n of res.notes) console.log('  · ' + n);
-  console.log('\n이어서 작업하려면 이 폴더에서:\n  cd "' + res.root + '"\n  claude --resume ' + res.sessionId);
+  console.log('\n이어서 작업하려면:');
+  console.log('  · Claude 데스크톱 앱: 이 폴더(' + res.root + ')로 새 세션을 열고 입력창에 /resume 을 입력해 고릅니다.');
+  console.log('  · 터미널: cd "' + res.root + '" 한 뒤 claude --resume ' + res.sessionId);
 }
 
 async function cliSend(base, h, key, o, root) {
@@ -1083,7 +1091,7 @@ async function cliReceive(base, h, key, o, root) {
   const h2 = await hello(base.slice(7));
   const r = await request('GET', base + '/package', { headers: { 'x-challenge': h2.challenge, 'x-proof': proofOf(key, h2.challenge) }, timeout: 10 * 60 * 1000 });
   if (r.status !== 200) { let e = {}; try { e = JSON.parse(r.body.toString('utf8')); } catch { /* binary */ } fail('받지 못했습니다: ' + (e.error || r.status)); }
-  printReceived(await unpack(fromBytes(open(key, r.body)), root));
+  printReceived(await unpack(fromBytes(open(key, r.body)), root, { asCli: true }));
 }
 
 async function findToken(o) {
@@ -1150,7 +1158,7 @@ async function cliPull(o, root) {
   console.log('받을 세션: ' + it.sessionId + '\n  첫 요청: ' + (it.prompt || '') + '\n  보낸 곳: ' + ((it.from && it.from.host) || '?') + ', ' + ago(it.at) + '\n  받을 폴더: ' + root);
   if (!o.yes && !/^y(es)?$/i.test(await ask('이 폴더로 받을까요? [y/N] '))) { console.log('취소했습니다.'); return; }
   const pkg = await ghFetch(c, it.sessionId);
-  const res = await unpack(pkg, root);
+  const res = await unpack(pkg, root, { asCli: true });
   await ghRemove(c, it.sessionId);
   printReceived(res);
 }

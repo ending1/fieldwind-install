@@ -86,7 +86,7 @@ function resultView(r) {
   if (ho.mode === 'send') {
     out.push(hoP(ho.via === 'github' ? 'GitHub(' + (r.repo || '') + ')에 올렸습니다.' : '보냈습니다. PC에서 이어서 작업하세요.'));
     if (ho.via === 'github') { out.push(hoP('PC의 프로젝트 폴더에서 받으세요:', 'muted')); out.push(cmdRow(HANDOFF_CMD + ' pull')); }
-    out.push(hoP('PC에서 이 대화를 이어가려면 프로젝트 폴더에서:', 'muted'));
+    out.push(hoP('PC에서 이어가기: Claude 데스크톱 앱이면 프로젝트 폴더로 새 세션을 열고 입력창에 /resume 을 입력해 고릅니다. 터미널이면 프로젝트 폴더에서:', 'muted'));
     out.push(cmdRow('claude --resume ' + r.sessionId));
     out.push(hoP('작업이 끝나면 여기서 "PC에서 받기"로 돌려받으세요. 그 전에 이 휴대폰에서 이어가면 두 기기의 기록이 갈라집니다.', 'muted'));
     out.push(hoBtns(hoBtn('확인', () => closeSheet(), true)));
