@@ -1,4 +1,4 @@
-// Pocket Code web UI: Layout (drawer, panes, splitters) and the status line.
+// FieldWind web UI: Layout (drawer, panes, splitters) and the status line.
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
 

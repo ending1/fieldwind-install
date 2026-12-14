@@ -1,4 +1,4 @@
-// Pocket Code web UI: File browser.
+// FieldWind web UI: File browser.
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
 

@@ -1,7 +1,7 @@
-// Pocket Code web UI: Start-up state, preferences and small helpers (load first).
+// FieldWind web UI: Start-up state, preferences and small helpers (load first).
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
-// Pocket Code web UI. Served by pocket-bridge from the same origin; works in the
+// FieldWind web UI. Served by pocket-bridge from the same origin; works in the
 // Android WebView (token comes from window.PocketNative) and in a phone browser
 // (token pasted once, kept in localStorage).
 

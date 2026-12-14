@@ -7,7 +7,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const {
-  CONFIG, HttpError, ROOTS, inRoots, log, safePath
+  CONFIG, HttpError, JVM_DIRS, ROOTS, inRoots, log, safePath
 } = require('./core');
 
 // ---------------------------------------------------------------- language servers
@@ -28,12 +28,14 @@ function findJava21() {
   if (javaForLsp) return javaForLsp;
   const cands = [];
   if (process.env.POCKET_LSP_JAVA) cands.push(process.env.POCKET_LSP_JAVA);
-  try {
-    for (const d of fs.readdirSync('/usr/lib/jvm').sort().reverse()) {
-      const m = /^(?:java-|jdk-?|temurin-)?(\d+)/.exec(d);
-      if (m && Number(m[1]) >= 21) cands.push(path.join('/usr/lib/jvm', d, 'bin', 'java'));
-    }
-  } catch { /* no system JDKs */ }
+  for (const jvm of JVM_DIRS) {
+    try {
+      for (const d of fs.readdirSync(jvm).sort().reverse()) {
+        const m = /^(?:java-|jdk-?|temurin-)?(\d+)/.exec(d);
+        if (m && Number(m[1]) >= 21) cands.push(path.join(jvm, d, 'bin', 'java'));
+      }
+    } catch { /* no system JDKs */ }
+  }
   javaForLsp = cands.find((c) => { try { fs.accessSync(c, fs.constants.X_OK); return true; } catch { return false; } }) || null;
   return javaForLsp;
 }

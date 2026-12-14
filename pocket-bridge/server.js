@@ -23,7 +23,7 @@ const readline = require('readline');
 const {
   BRIDGE_IS_ROOT, CLAUDE_USER, asUser: runAsUser, CONFIG, CONTROL_TIMEOUT_MS, EFFORTS, HttpError, MODEL_RE,
   PERMISSION_MODES, ROOTS, TICKET_TTL_MS, TOKEN_FILE, USER_NOTE, authorized, checkImages,
-  cleanName, convNames, initRoots, issueTicket, log, normMode, readJson, safePath, saveNames,
+  NATIVE, cleanName, convNames, initRoots, issueTicket, log, normMode, readJson, safePath, saveNames,
   sendJson, serverProof, useTicket
 } = require('./lib/core');
 const Account = require('./lib/account');
@@ -40,8 +40,9 @@ const Ext = require('./lib/ext');
 const DocText = require('./lib/doctext');
 const Update = require('./lib/update');
 const Handoff = require('./lib/handoff');
+const Native = require('./lib/native');
 
-const VERSION = '0.30.2';
+const VERSION = '0.31.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -387,7 +388,7 @@ class Session {
     if (this.rewinding) throw new HttpError(409, 'files are being put back; send again in a moment', { busy: true });
     // Images first, then the request: that is the order the API docs recommend.
     // Files were put back from the app since the last message: say so first.
-    const note = this.rewindNote ? `[Pocket Code 앱 알림] 사용자가 앱에서 파일을 되돌렸습니다: ${this.rewindNote}. 이 파일들은 지금 디스크에 있는 내용이 기준이니, 필요하면 다시 읽고 진행하세요.` : null;
+    const note = this.rewindNote ? `[FieldWind 앱 알림] 사용자가 앱에서 파일을 되돌렸습니다: ${this.rewindNote}. 이 파일들은 지금 디스크에 있는 내용이 기준이니, 필요하면 다시 읽고 진행하세요.` : null;
     const content = imgs.length || note
       ? [...imgs.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.data } })),
         ...(note ? [{ type: 'text', text: note }] : []),
@@ -705,7 +706,8 @@ async function handle(req, res) {
   const method = req.method;
 
   if (method === 'GET' && url.pathname === '/api/health') {
-    const out = { ok: true, name: 'pocket-bridge', version: VERSION };
+    // mode and inbox: where the app puts shared files (ubuntu: /root/pocket-inbox).
+    const out = { ok: true, name: 'pocket-bridge', version: VERSION, mode: NATIVE ? 'native' : 'ubuntu', inbox: CONFIG.inbox };
     const nonce = url.searchParams.get('nonce');
     if (nonce && /^[A-Za-z0-9_-]{16,128}$/.test(nonce)) out.proof = serverProof(nonce);
     return sendJson(res, 200, out);
@@ -915,7 +917,7 @@ async function handle(req, res) {
         if (!Changes.UUID_RE.test(b.id || '')) throw new HttpError(400, 'bad id');
         const live = sessions.get(b.id);
         if (live && live.status !== 'exited') throw new HttpError(409, '실행 중인 세션입니다. 먼저 세션을 종료하세요.', { live: true });
-        const pkg = await Handoff.pack(b.id, { hostLabel: 'Pocket Code' });
+        const pkg = await Handoff.pack(b.id, { hostLabel: 'FieldWind' });
         const r = await Handoff.ghPush(c, pkg);
         Handoff.markSent(pkg, 'pc');
         log('handoff pushed to GitHub', b.id);
@@ -965,7 +967,7 @@ async function handle(req, res) {
           if (!Changes.UUID_RE.test(b.id || '')) throw new HttpError(400, 'bad id');
           const live = sessions.get(b.id);
           if (live && live.status !== 'exited') throw new HttpError(409, '실행 중인 세션입니다. 먼저 세션을 종료하세요.', { live: true });
-          const pkg = await Handoff.pack(b.id, { hostLabel: 'Pocket Code' });
+          const pkg = await Handoff.pack(b.id, { hostLabel: 'FieldWind' });
           const l = await Handoff.listen({
             mode: 'send', pkg, summary: { sessionId: b.id, prompt: pkg.prompt },
             onSent: () => { Handoff.markSent(pkg, 'pc'); log('handoff sent', b.id); },
@@ -1092,11 +1094,12 @@ if (SELF_CHECK) { console.log(`self-check ok ${VERSION}`); process.exit(0); }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
+Native.init();
 initRoots().then(() => {
   if (!ROOTS.length) { log('no usable roots in', CONFIG.roots.join(':')); process.exit(1); }
   try { fs.mkdirSync(CONFIG.inbox, { recursive: true }); } catch (e) { log('inbox:', e.message); }
   server.listen(CONFIG.port, CONFIG.host, () => {
-    log(`pocket-bridge ${VERSION} listening on http://${CONFIG.host}:${CONFIG.port}`);
+    log(`pocket-bridge ${VERSION} (${NATIVE ? 'native Termux' : 'proot Ubuntu'}) listening on http://${CONFIG.host}:${CONFIG.port}`);
     log('roots:', ROOTS.join(', '), '| token file:', TOKEN_FILE);
     if (CONFIG.restore) restoreSessions().catch((e) => log('restore:', e.message));
   });

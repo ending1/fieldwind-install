@@ -6,8 +6,9 @@ const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
 const {
-  BRIDGE_IS_ROOT, CLAUDE_USER, CONFIG, ROOTS
+  BRIDGE_IS_ROOT, CLAUDE_USER, CONFIG, NATIVE, ROOTS
 } = require('./core');
+const Native = require('./native');
 const Account = require('./account');
 const Lsp = require('./lsp');
 const Debug = require('./debug');
@@ -89,6 +90,12 @@ async function doctor() {
 
   if (Server.CLAUDE_VERSION) add('cli', 'Claude Code', 'ok', Server.CLAUDE_VERSION);
   else add('cli', 'Claude Code', 'fail', 'claude 명령을 실행하지 못했습니다. 설치 명령을 다시 실행하세요.');
+  if (NATIVE) {
+    const n = Native.runtimeStatus();
+    const miss = [!n.glibc && 'glibc', !n.launcher && '실행기', !n.termuxExec && 'termux-exec', !n.payload && 'Claude 실행 파일'].filter(Boolean);
+    if (miss.length) add('native', '실행 방식', 'fail', `가벼운 모드(Termux 네이티브)인데 ${miss.join(', ')}이(가) 없습니다. 설치 명령을 다시 실행하세요.`);
+    else add('native', '실행 방식', 'ok', `가벼운 모드 (Termux 네이티브, proot 없음) · Claude ${n.current}`);
+  } else add('native', '실행 방식', 'info', '기본 모드 (proot Ubuntu)');
   if (CLAUDE_USER) add('runas', 'Claude 실행 계정', 'ok', `새 세션 기본: ${CONFIG.runAs === 'root' ? 'root' : '일반 사용자 ' + CLAUDE_USER.name + ' (uid ' + CLAUDE_USER.uid + ')'} · 권한 모드 시트에서 세션마다 고를 수 있습니다`);
   else if (BRIDGE_IS_ROOT) add('runas', 'Claude 실행 계정', 'warn', 'root로 실행됩니다 (uid 1000 계정이 없거나 proot가 아님). 모든 권한 허용 모드는 쓸 수 없습니다.');
 

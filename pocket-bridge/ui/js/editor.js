@@ -1,4 +1,4 @@
-// Pocket Code web UI: File viewer and editor tabs, language servers, code navigation, find and replace.
+// FieldWind web UI: File viewer and editor tabs, language servers, code navigation, find and replace.
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
 

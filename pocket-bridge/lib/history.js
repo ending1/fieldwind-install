@@ -172,7 +172,7 @@ function blockText(content) {
   return content.map((b) => (b.type === 'text' ? b.text : b.type === 'image' ? '[이미지]' : '[' + b.type + ']')).join('\n');
 }
 
-const INTERNAL_USER_TEXT = /^\s*(<(command-|local-command|system-reminder|bash-|task-notification)|\[Pocket Code 앱 알림\])/;
+const INTERNAL_USER_TEXT = /^\s*(<(command-|local-command|system-reminder|bash-|task-notification)|\[(?:FieldWind|Pocket Code) 앱 알림\])/; // old transcripts carry the old name
 
 // Turns the CLI's JSONL log into the items the UI draws: user text, assistant
 // text, tool calls and their results. Everything else in the log is internal.

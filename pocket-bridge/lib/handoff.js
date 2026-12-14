@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// pocket-bridge: Session handoff. Moves a Claude Code session between Pocket Code (phone) and a
+// pocket-bridge: Session handoff. Moves a Claude Code session between FieldWind (phone) and a
 // PC, and back: the CLI's transcript, its side files, and the source changes not yet in the
 // repository (git: commits not on any remote + uncommitted changes; SVN: changed files).
 //
@@ -415,7 +415,7 @@ async function receiveGit(v, inc, sent, notes) {
   let stashed = false;
   if (dirty) {
     const same = sent && sent.srcFp && mineFp === sent.srcFp;
-    const r = await git(v.top, ['-c', 'user.name=Pocket Code', '-c', 'user.email=pocket@localhost', 'stash', 'push', '-u', '-m', 'pocket-handoff: 받기 전 ' + new Date().toISOString()]);
+    const r = await git(v.top, ['-c', 'user.name=FieldWind', '-c', 'user.email=pocket@localhost', 'stash', 'push', '-u', '-m', 'pocket-handoff: 받기 전 ' + new Date().toISOString()]);
     if (r.code !== 0) fail('이 기기의 바뀐 파일을 git stash에 보관하지 못했습니다: ' + r.err);
     stashed = true;
     if (same) { await git(v.top, ['stash', 'drop', '-q']); stashed = false; notes.push('이 기기에 남아 있던 변경은 보냈던 그대로여서 새로 받은 내용으로 바꿨습니다.'); }
@@ -481,7 +481,7 @@ async function receiveSvn(v, inc, sent, notes) {
 
 // Puts a received package in place. root: the folder to continue in on this device.
 async function unpack(pkg, root, opts = {}) {
-  if (!pkg || pkg.kind !== 'pocket-handoff' || pkg.v !== 1) fail('Pocket Code 세션 꾸러미가 아닙니다.');
+  if (!pkg || pkg.kind !== 'pocket-handoff' || pkg.v !== 1) fail('FieldWind 세션 꾸러미가 아닙니다.');
   const id = pkg.sessionId;
   if (!UUID_RE.test(id)) fail('잘못된 세션 ID입니다.');
   root = path.resolve(root);
@@ -721,7 +721,7 @@ async function hello(addr) {
     fail('휴대폰(' + baseUrl(addr).slice(7) + ')에 연결하지 못했습니다: ' + e.message + '\n· 휴대폰과 PC가 같은 Wi-Fi에 있는지, 휴대폰의 받기/보내기 화면이 열려 있는지 확인하세요.');
   }
   let h; try { h = JSON.parse(r.body.toString('utf8')); } catch { h = null; }
-  if (!h || h.app !== 'pocket-handoff') fail('Pocket Code 세션 주고받기 화면이 아닌 곳에 연결됐습니다.');
+  if (!h || h.app !== 'pocket-handoff') fail('FieldWind 세션 주고받기 화면이 아닌 곳에 연결됐습니다.');
   return h;
 }
 
@@ -924,7 +924,7 @@ async function ghRemove(c, id) {
 
 // ---------------------------------------------------------------- command line (PC)
 
-const USAGE = `Pocket Code 세션 주고받기 (PC 쪽)
+const USAGE = `FieldWind 세션 주고받기 (PC 쪽)
 
 같은 Wi-Fi
   node pocket-handoff.js <휴대폰 주소> <코드>
@@ -1189,7 +1189,7 @@ async function main(argv) {
   if (h.mode === 'receive') await cliSend(base, h, key, o, root);
   else if (h.mode === 'send') await cliReceive(base, h, key, o, root);
   else if (h.mode === 'github') await cliGithub(base, h, key, o);
-  else fail('알 수 없는 모드: ' + h.mode + ' (휴대폰의 Pocket Code가 더 새 버전입니다. pocket-handoff.js를 다시 받으세요.)');
+  else fail('알 수 없는 모드: ' + h.mode + ' (휴대폰의 FieldWind가 더 새 버전입니다. pocket-handoff.js를 다시 받으세요.)');
 }
 
 module.exports = {

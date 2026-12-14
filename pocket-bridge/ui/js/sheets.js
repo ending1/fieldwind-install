@@ -1,4 +1,4 @@
-// Pocket Code web UI: Bottom sheets: model and mode, usage, MCP, account, update, changed files, health check.
+// FieldWind web UI: Bottom sheets: model and mode, usage, MCP, account, update, changed files, health check.
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
 
@@ -683,13 +683,13 @@ function nativeChecks() {
   if (!n) return [];
   const out = [{ id: 'n-notif', label: '알림', status: n.notifications ? 'ok' : 'warn',
     detail: n.notifications ? '다른 앱을 쓰는 동안에도 승인 요청과 작업 완료를 알려 줍니다' : '꺼져 있습니다. 다른 앱을 쓰는 동안 승인 요청을 놓칠 수 있습니다.', fix: n.notifications ? null : 'n-notif' },
-  { id: 'n-batt-app', label: '배터리 최적화 (Pocket Code)', status: n.batteryApp ? 'ok' : 'warn',
+  { id: 'n-batt-app', label: '배터리 최적화 (FieldWind)', status: n.batteryApp ? 'ok' : 'warn',
     detail: n.batteryApp ? '제외됨' : '최적화 대상이면 화면이 꺼진 동안 알림이 늦거나 오지 않을 수 있습니다.', fix: n.batteryApp ? null : 'n-batt-app' }];
   if (n.batteryTermux != null) {
     out.push({ id: 'n-batt-termux', label: '배터리 최적화 (Termux)', status: n.batteryTermux ? 'ok' : 'warn',
       detail: n.batteryTermux ? '제외됨' : '최적화 대상이면 Android가 Termux(브리지·Claude)를 멈출 수 있습니다. Termux를 "제한 없음"으로 두세요.', fix: n.batteryTermux ? null : 'n-batt-termux' });
   }
-  out.push({ id: 'n-app', label: '앱', status: 'info', detail: `Pocket Code ${n.app || '?'} · Android ${n.android || '?'}${n.termux ? ' · Termux ' + n.termux : ''}` });
+  out.push({ id: 'n-app', label: '앱', status: 'info', detail: `FieldWind ${n.app || '?'} · Android ${n.android || '?'}${n.termux ? ' · Termux ' + n.termux : ''}` });
   return out;
 }
 
@@ -744,7 +744,7 @@ async function restartBridgeAsk() {
 
 function copyDoctor() {
   const lines = doctorAll().map((c) => `${DOC_ICON[c.status] || ''} ${c.label}: ${c.detail}`);
-  copyText(`Pocket Code 상태 점검 (${new Date(doc.at || Date.now()).toLocaleString('ko-KR')})\n` + lines.join('\n'));
+  copyText(`FieldWind 상태 점검 (${new Date(doc.at || Date.now()).toLocaleString('ko-KR')})\n` + lines.join('\n'));
 }
 
 function doctorSheet() {

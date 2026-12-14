@@ -1,4 +1,4 @@
-// Pocket Code web UI: Session handoff with a PC (bridge lib/handoff.js), two ways:
+// FieldWind web UI: Session handoff with a PC (bridge lib/handoff.js), two ways:
 //  - 같은 Wi-Fi: the phone opens a listener and shows its address and a one-time code;
 //    on the PC, pocket-handoff.js connects.
 //  - GitHub: packages go through a private repository the user owns (setup once on both sides).

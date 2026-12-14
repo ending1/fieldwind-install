@@ -65,6 +65,33 @@ const CLAUDE_USER = (() => {
   } catch { return null; }
 })();
 const BRIDGE_IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
+
+// ---------------------------------------------------------------- where the bridge runs
+// ubuntu: inside proot Ubuntu (the default since the start).
+// native: straight in Termux, no proot (install.sh "가벼운 모드", bridge 0.31). Claude Code
+// (Linux, glibc) is started there through Termux's glibc and a small launcher; see install.sh.
+// pocket-bridge sets POCKET_MODE; without it, a Termux home outside proot means native.
+const TERMUX_PREFIX = process.env.POCKET_TERMUX_PREFIX // tests
+  || (process.env.PREFIX && process.env.PREFIX.startsWith('/data/data/com.termux') ? process.env.PREFIX : '/data/data/com.termux/files/usr');
+const NATIVE = process.env.POCKET_MODE === 'native'
+  || (process.env.POCKET_MODE !== 'ubuntu' && os.homedir().startsWith('/data/data/com.termux/') && !inProot());
+// The POSIX shell (Termux has no /bin/sh).
+const SH = NATIVE ? path.join(TERMUX_PREFIX, 'bin', 'sh') : '/bin/sh';
+// Started through Android's linker (termux-exec does that in some contexts, e.g. adb run-as),
+// node reports /system/bin/linker64 as its own path, and every child node (update check, SQL,
+// debugger) would fail. Point it back at Termux's node.
+if (NATIVE && /\/linker(64)?$/.test(process.execPath)) {
+  const node = path.join(TERMUX_PREFIX, 'bin', 'node');
+  if (fs.existsSync(node)) process.execPath = node;
+}
+// Where JDKs are: Ubuntu's /usr/lib/jvm, Termux's $PREFIX/lib/jvm (java-21-openjdk).
+const JVM_DIRS = NATIVE ? [path.join(TERMUX_PREFIX, 'lib', 'jvm')] : ['/usr/lib/jvm'];
+// The app (up to 0.8) puts shared files in /root/pocket-inbox: in native mode that is the inbox.
+function legacyPath(p) {
+  if (!NATIVE || typeof p !== 'string') return p;
+  if (p === '/root/pocket-inbox') return CONFIG.inbox;
+  return p.startsWith('/root/pocket-inbox/') ? path.join(CONFIG.inbox, p.slice('/root/pocket-inbox/'.length)) : p;
+}
 // spawn() options that run a program as the normal user (Claude, the debugger and its
 // program). HOME stays /root: the same Claude login, settings and project files. Adds
 // nothing when there is no normal user to run as (not root, or not in proot).
@@ -73,7 +100,7 @@ function asUser(opts) {
   const env = { ...(opts.env || process.env), USER: CLAUDE_USER.name, LOGNAME: CLAUDE_USER.name };
   return { ...opts, uid: CLAUDE_USER.uid, gid: CLAUDE_USER.gid, env };
 }
-const USER_NOTE = '이 세션의 Claude는 일반 사용자 계정으로 실행됩니다. 파일은 그대로 읽고 쓸 수 있지만 apt, dpkg 같은 root 전용 명령은 실패합니다. 그런 명령이 꼭 필요하면 직접 실행하지 말고, 사용자에게 Pocket Code 앱의 터미널(>_)에서 실행해 달라고 정확한 명령을 알려 주세요.';
+const USER_NOTE = '이 세션의 Claude는 일반 사용자 계정으로 실행됩니다. 파일은 그대로 읽고 쓸 수 있지만 apt, dpkg 같은 root 전용 명령은 실패합니다. 그런 명령이 꼭 필요하면 직접 실행하지 말고, 사용자에게 FieldWind 앱의 터미널(>_)에서 실행해 달라고 정확한 명령을 알려 주세요.';
 
 const PERMISSION_MODES = new Set(['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan']);
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
@@ -179,7 +206,7 @@ class HttpError extends Error {
 async function safePath(p, { mustExist = true } = {}) {
   if (typeof p !== 'string' || !p.trim()) throw new HttpError(400, 'path required');
   if (p.includes('\0')) throw new HttpError(400, 'bad path');
-  const abs = path.resolve(CONFIG.defaultCwd, p);
+  const abs = path.resolve(CONFIG.defaultCwd, legacyPath(p));
   let real;
   try {
     real = await fsp.realpath(abs);
@@ -256,6 +283,11 @@ module.exports.CONFIG = CONFIG;
 module.exports.CONTROL_TIMEOUT_MS = CONTROL_TIMEOUT_MS;
 module.exports.EFFORTS = EFFORTS;
 module.exports.HttpError = HttpError;
+module.exports.JVM_DIRS = JVM_DIRS;
+module.exports.NATIVE = NATIVE;
+module.exports.SH = SH;
+module.exports.TERMUX_PREFIX = TERMUX_PREFIX;
+module.exports.legacyPath = legacyPath;
 module.exports.MODEL_RE = MODEL_RE;
 module.exports.PERMISSION_MODES = PERMISSION_MODES;
 module.exports.ROOTS = ROOTS;

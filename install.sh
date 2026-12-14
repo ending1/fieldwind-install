@@ -1,13 +1,20 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Pocket Code installer for Termux.
+# FieldWind installer for Termux.
 #
 #   curl -fsSL https://raw.githubusercontent.com/ending1/pocket-code-install/main/install.sh | bash
 #
-# Installs proot Ubuntu, Node, git, ripgrep, Claude Code, the chosen developer tools and
-# the Pocket Code bridge, then offers the app APK and the Claude login.
+# Two ways to run (asked on the first install, kept on later runs):
+#   ubuntu  (기본 모드)   proot Ubuntu with Node, git, ripgrep, Claude Code and the tools.
+#   native  (가벼운 모드) straight in Termux, no proot: Termux packages, and Anthropic's
+#           linux-arm64 Claude Code run through Termux's glibc and a small launcher
+#           (bridge/native, from claude-code-android, MIT). File-heavy work (search, git) is
+#           10-30 times faster; Java 17/21/25 only (no JDK 8).
+# Then the FieldWind bridge, the app APK and the Claude login.
 # Safe to run again: finished steps are skipped or redone harmlessly.
 #
 # Settings (environment variables, all optional):
+#   POCKET_MODE     ubuntu | native. Without it: the mode already installed, else asked
+#                   (default ubuntu). Switching does not move conversations or projects.
 #   POCKET_TOOLS    tools to add without asking, comma list: java21,java25,python,javals
 #                   ("none" for none; javals = Java code completion in the editor, needs
 #                   Java 21 or newer and adds java21 when no such JDK is chosen).
@@ -100,14 +107,15 @@ JAVA_SETUP
 # 50MB, runs on Java 21) when WANT_JAVA_LS=1. Versions are pinned; a rerun skips what is there.
 lsp_setup() { cat <<'LSP_SETUP'
 set -e
-L=/root/.pocket-lsp
+L=$HOME/.pocket-lsp
+T=${TMPDIR:-/tmp}
 mkdir -p "$L/node_modules"
 cd "$L"
 # Plain downloads from the npm registry, checked against the registry's sha512: npm
 # itself trips over proot now and then (cache renames fail). None of these packages
 # has dependencies; the bridge runs their files with node directly.
 fetch_pkg() {  # name version sha512(base64)
-  local n=$1 v=$2 sum=$3 tgz=/tmp/pocket-lsp-$1.tgz got
+  local n=$1 v=$2 sum=$3 tgz=$T/pocket-lsp-$1.tgz got
   curl -fsSL --retry 3 -o "$tgz" "https://registry.npmjs.org/$n/-/$n-$v.tgz"
   got=$(node -e 'process.stdout.write(require("crypto").createHash("sha512").update(require("fs").readFileSync(process.argv[1])).digest("base64"))' "$tgz")
   if [ "$got" != "$sum" ]; then echo "$n $v: checksum mismatch"; rm -f "$tgz"; return 1; fi
@@ -133,16 +141,155 @@ if [ "${WANT_JAVA_LS:-}" = 1 ]; then
   JV=1.61.0-202609031315
   SHA=338e7e73d61836651ba2453919a0d34fa763eb4e7c03342092309bffb8934c64
   if [ "$(cat jdtls/pocket-version 2>/dev/null)" != "$JV" ]; then
-    curl -fsSL --retry 3 -o /tmp/jdtls.tgz "https://download.eclipse.org/jdtls/milestones/${JV%%-*}/jdt-language-server-$JV.tar.gz"
-    echo "$SHA  /tmp/jdtls.tgz" | sha256sum -c -
-    rm -rf jdtls.new && mkdir jdtls.new && tar xzf /tmp/jdtls.tgz -C jdtls.new
+    curl -fsSL --retry 3 -o "$T/jdtls.tgz" "https://download.eclipse.org/jdtls/milestones/${JV%%-*}/jdt-language-server-$JV.tar.gz"
+    echo "$SHA  $T/jdtls.tgz" | sha256sum -c -
+    rm -rf jdtls.new && mkdir jdtls.new && tar xzf "$T/jdtls.tgz" -C jdtls.new
     echo "$JV" > jdtls.new/pocket-version
-    rm -rf jdtls && mv jdtls.new jdtls && rm -f /tmp/jdtls.tgz
+    rm -rf jdtls && mv jdtls.new jdtls && rm -f "$T/jdtls.tgz"
   fi
-  ls /usr/lib/jvm 2>/dev/null | grep -Eq '^java-(2[1-9]|[3-9][0-9])' || echo "warning: no Java 21 or newer in /usr/lib/jvm; the Java language server needs it"
+  ls /usr/lib/jvm "${PREFIX:-/nonexistent}/lib/jvm" 2>/dev/null | grep -Eq '^java-(2[1-9]|[3-9][0-9])' || echo "warning: no Java 21 or newer found; the Java language server needs it"
   echo "java language server: $JV"
 fi
 LSP_SETUP
+}
+
+# ---------------------------------------------------------------- native mode (가벼운 모드)
+# Claude Code release the bridge is tested with, and the checksums of the launcher files
+# (bridge/native, built from source on a phone; publish.sh checks they match these).
+NATIVE_LAUNCHER_SHA=f0e956f178df08f2288c1b73b4ee7f9b46659884a1e516f6a8d74631d1b25076
+NATIVE_SHIM_SHA=c8c9c234f681593373bbabf0b449db45036f34aa232bb943bdaf8ac40ede37a1
+
+# `jdk` for Termux (native mode): lists the JDKs in $PREFIX/lib/jvm and switches the default
+# through update-alternatives, like the Ubuntu one. Also writes the tools section of CLAUDE.md.
+java_setup_native() { cat <<'JAVA_SETUP'
+set -e
+J=$PREFIX/lib/jvm
+cat >"$PREFIX/bin/jdk" <<'EOF'
+#!/data/data/com.termux/files/usr/bin/sh
+# jdk           list the installed JDKs
+# jdk 21|25     make that JDK the default java/javac (mvn uses it too)
+J=/data/data/com.termux/files/usr/lib/jvm
+if [ -z "$1" ]; then
+  for d in "$J"/java-*-openjdk; do [ -x "$d/bin/javac" ] && echo "  $(basename "$d" | cut -d- -f2)   $d"; done
+  echo "현재 기본: $(readlink -f "$(command -v javac)" 2>/dev/null)"
+  exit 0
+fi
+d=$J/java-$1-openjdk
+[ -x "$d/bin/javac" ] || { echo "JDK $1 이(가) 설치되어 있지 않습니다. 설치 명령을 다시 실행해 추가하세요."; exit 1; }
+n=0
+for t in java javac jar javap javadoc jshell keytool jdb jarsigner; do
+  p=$(update-alternatives --list "$t" 2>/dev/null | grep "^$d/" | head -1)
+  [ -n "$p" ] && update-alternatives --set "$t" "$p" >/dev/null && n=$((n + 1))
+done
+[ "$n" -gt 0 ] || { echo "기본 JDK를 바꾸지 못했습니다 (update-alternatives에 $d 가 없음)"; exit 1; }
+echo "기본 JDK: $1 ($d)"
+EOF
+chmod 755 "$PREFIX/bin/jdk"
+if [ -n "$JDK_DEFAULT" ]; then
+  "$PREFIX/bin/jdk" "$JDK_DEFAULT" || { [ -n "$JDK_FALLBACK" ] && "$PREFIX/bin/jdk" "$JDK_FALLBACK"; } || echo "warning: default JDK left as it is"
+fi
+jdks=$(for d in "$J"/java-*-openjdk; do [ -x "$d/bin/javac" ] && basename "$d" | cut -d- -f2; done 2>/dev/null | sort -n | paste -sd, -)
+cur=$(readlink -f "$(command -v javac)" 2>/dev/null | sed -n 's|.*/java-\([0-9]*\)-openjdk.*|\1|p')
+mkdir -p "$HOME/.claude"
+{
+  echo '<!-- pocket-tools:begin -->'
+  echo '## This phone: Termux, no Ubuntu (written by the installer)'
+  echo '- You run directly in Termux on Android (FieldWind native mode), not in a normal Linux distribution. Install packages with `pkg install <name>` (no apt-get, no sudo). There is no /usr, /bin or /tmp: programs live in $PREFIX (/data/data/com.termux/files/usr), temporary files go in $TMPDIR. Scripts with `#!/usr/bin/env` or `#!/bin/sh` still work.'
+  echo '- Programs built for ordinary Linux (glibc), e.g. prebuilt binaries inside npm or pip packages or downloaded tool archives, usually do not run here. Prefer the Termux package (`pkg search <name>`); for npm/pip, packages that build from source or are pure JavaScript/Python work.'
+  if [ -n "$jdks" ]; then
+    echo "- Installed JDKs: $jdks; default now: ${cur:-none}. \`jdk\` lists them, \`jdk <version>\` switches java/javac, which mvn follows. There is no JDK 8 here."
+    echo '- Java 8 projects: build them with this JDK for Java 8: Maven `<maven.compiler.release>8</maven.compiler.release>` (or `-Dmaven.compiler.release=8`), javac `--release 8`, Ant `release="8"` on <javac>. That gives Java 8 class files checked against the Java 8 API. Code that needs APIs removed after Java 8 (javax.xml.bind/JAXB, javax.activation, JAX-WS, CORBA, Nashorn) needs those as Maven dependencies to run on this JDK; old libraries reading JDK internals may need `--add-opens`. Tell the user that the final release build should still be checked on their real Java 8 build machine.'
+    command -v mvn >/dev/null && echo '- Maven is installed (`mvn`).'
+  fi
+  echo '<!-- pocket-tools:end -->'
+} >"$HOME/.claude/pocket-tools.md"
+JAVA_SETUP
+}
+
+# The Claude Code release: Anthropic's linux-arm64 binary, checked against the release
+# manifest, its ELF interpreter set to Termux's glibc. Kept: this version and the one before.
+claude_native() {
+  set -e
+  local v=$1 d=$HOME/.local/share/pocket-claude url sum tmp prev
+  url="https://downloads.claude.ai/claude-code-releases/$v"
+  mkdir -p "$d/versions"
+  if [ ! -x "$d/versions/$v" ]; then
+    sum=$(curl -fsSL --retry 3 "$url/manifest.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s);process.stdout.write(m.platforms["linux-arm64"].checksum)})')
+    echo "$sum" | grep -Eq '^[0-9a-f]{64}$' || { echo "no linux-arm64 checksum in the release manifest"; return 1; }
+    tmp="$d/versions/.$v.download"
+    # A download that finished in an earlier run is not fetched again (about 400MB).
+    if ! echo "$sum  $tmp" | sha256sum -c - >/dev/null 2>&1; then
+      curl -fL --retry 3 -o "$tmp" "$url/linux-arm64/claude"
+      echo "$sum  $tmp" | sha256sum -c -
+    fi
+    # patchelf-glibc is itself a glibc program: start it without the bionic preload, and not
+    # through Android's linker (termux-exec does that in some contexts, e.g. adb run-as).
+    LD_PRELOAD= TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE=disable "$PREFIX/glibc/bin/patchelf" --set-interpreter "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" "$tmp"
+    chmod 755 "$tmp" && mv -f "$tmp" "$d/versions/$v"
+  fi
+  prev=$(cat "$d/current" 2>/dev/null || true)
+  echo "$v" >"$d/current.tmp" && mv -f "$d/current.tmp" "$d/current"
+  # Start check: --version through the launcher, then the CLI's own start-up (no login needed).
+  if ! claude --version | grep -q "^$v " || ! (cd "$TMPDIR" && POCKET_CLAUDE_HOME="$d" HOME="$TMPDIR/pocket-claude-check" timeout 60 claude --setting-sources user --init-only </dev/null >/dev/null 2>&1); then
+    echo "Claude Code $v does not start here"
+    if [ -n "$prev" ] && [ "$prev" != "$v" ] && [ -x "$d/versions/$prev" ]; then echo "$prev" >"$d/current"; echo "kept $prev"; fi
+    rm -rf "$TMPDIR/pocket-claude-check"
+    return 1
+  fi
+  rm -rf "$TMPDIR/pocket-claude-check"
+  for f in "$d"/versions/*; do
+    case "$(basename "$f")" in "$v"|"$prev") ;; *) rm -f "$f" ;; esac
+  done
+}
+
+# Steps 2-4 of the native mode (instead of Ubuntu): Termux packages, launcher, Claude, bridge.
+install_native() {
+  step 2/6 "Termux 개발 도구 설치 (가벼운 모드)"
+  local pk="git ripgrep curl util-linux"
+  command -v node >/dev/null 2>&1 || pk="$pk nodejs-lts"
+  case ",$TOOLS," in *,java21,*) pk="$pk openjdk-21 maven" ;; esac
+  case ",$TOOLS," in *,java25,*) pk="$pk openjdk-25 maven" ;; esac
+  case ",$TOOLS," in *,python,*) pk="$pk python" ;; esac
+  echo "  설치 목록: $pk" >>"$LOG"
+  run "Node, git$(case ",$TOOLS," in *java*) printf ', Java';; esac)$(case ",$TOOLS," in *python*) printf ', Python';; esac) 설치 (3~10분)" pkg install -y -o Dpkg::Options::=--force-confnew $pk
+  run "glibc 저장소 추가" pkg install -y glibc-repo
+  run "glibc 설치 (Claude Code 실행용, 약 50MB)" bash -c 'pkg update -y -o Dpkg::Options::=--force-confnew && pkg install -y -o Dpkg::Options::=--force-confnew glibc-runner patchelf-glibc'
+
+  step 3/6 "Claude Code 설치 (가벼운 모드)"
+  local rt=$PREFIX/libexec/claude-code-android f
+  mkdir -p "$WORK/native"
+  for f in launcher execpath.so; do
+    curl -fsSL --retry 3 -o "$WORK/native/$f" "$BASE/native/$f" >>"$LOG" 2>&1 || fail "실행기 내려받기 ($f)"
+  done
+  (cd "$WORK/native" && printf '%s  launcher\n%s  execpath.so\n' "$NATIVE_LAUNCHER_SHA" "$NATIVE_SHIM_SHA" | sha256sum -c --quiet -) >>"$LOG" 2>&1 \
+    || fail "실행기 확인 (내려받은 파일이 다릅니다)"
+  mkdir -p "$rt"
+  install -m 755 "$WORK/native/launcher" "$rt/launcher.new" && mv -f "$rt/launcher.new" "$rt/launcher"
+  install -m 644 "$WORK/native/execpath.so" "$rt/execpath.so.new" && mv -f "$rt/execpath.so.new" "$rt/execpath.so"
+  ok "실행기 설치 ($rt)"
+  # The claude wrapper is one of the bridge files (checked against the same SHA256SUMS list).
+  curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$BASE/pocket-bridge/SHA256SUMS" >>"$LOG" 2>&1 || fail "브리지 파일 목록 내려받기"
+  curl -fsSL --retry 3 -o "$WORK/claude.sh" "$BASE/pocket-bridge/native/claude.sh" >>"$LOG" 2>&1 || fail "claude 명령 내려받기"
+  [ "$(sha256sum "$WORK/claude.sh" | cut -d' ' -f1)" = "$(awk '$2 == "native/claude.sh" || $2 == "*native/claude.sh" { print $1 }' "$WORK/SHA256SUMS")" ] || fail "claude 명령 확인 (내려받은 파일이 다릅니다)"
+  install -m 755 "$WORK/claude.sh" "$PREFIX/bin/claude"
+  if [ "$(cat "$HOME/.local/share/pocket-claude/current" 2>/dev/null)" = "$CLAUDE_VERSION" ] && claude --version 2>/dev/null | grep -q "^$CLAUDE_VERSION "; then
+    ok "Claude Code $CLAUDE_VERSION 이미 설치됨"
+  else
+    run "Claude Code $CLAUDE_VERSION 내려받기·확인 (약 400MB)" claude_native "$CLAUDE_VERSION"
+  fi
+
+  local prev_jdk new_default
+  prev_jdk=$(readlink -f "$(command -v javac 2>/dev/null)" 2>/dev/null | sed -n 's|.*/java-\([0-9]*\)-openjdk.*|\1|p')
+  new_default=${POCKET_JDK_DEFAULT:-${prev_jdk:-$NEW_JDK}}
+  java_setup_native >"$WORK/java-setup.sh"
+  run "Java 설정 (jdk 전환 명령, Claude 안내)" env JDK_DEFAULT="$new_default" JDK_FALLBACK="${prev_jdk:-$NEW_JDK}" bash "$WORK/java-setup.sh"
+  if [ "${POCKET_LSP:-1}" != 0 ]; then
+    local want_jls=
+    case ",$TOOLS," in *,javals,*) want_jls=1 ;; esac
+    [ -d "$HOME/.pocket-lsp/jdtls" ] && want_jls=1
+    lsp_setup >"$WORK/lsp-setup.sh"
+    try_run "코드 자동완성 언어 서버 (Python·JS$([ -n "$want_jls" ] && printf ', Java'))" env WANT_JAVA_LS="$want_jls" bash "$WORK/lsp-setup.sh"
+  fi
 }
 
 # Everything is inside main(), so a download cut short by the network runs nothing.
@@ -216,12 +363,35 @@ fi
 
 cat <<'EOF'
 
-  ==== Pocket Code 설치 ====
-  Termux + Ubuntu + Claude Code
+  ==== FieldWind 설치 ====
+  Termux + Claude Code
   10~20분 걸립니다. Wi-Fi 연결과 충전기를 권장합니다.
   화면을 꺼도 설치는 계속됩니다.
   ('백그라운드에서 항상 실행' 허용 창이 뜨면 [허용]을 누르세요)
 EOF
+
+# ---- 0. how to run: the mode already installed, POCKET_MODE, or asked (first install)
+MODE_FILE=$HOME/.pocket-mode
+OLD_MODE=$(cat "$MODE_FILE" 2>/dev/null || true)
+[ -z "$OLD_MODE" ] && command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- test -d /root/pocket-bridge >/dev/null 2>&1 && OLD_MODE=ubuntu
+MODE=${POCKET_MODE:-$OLD_MODE}
+if [ -z "$MODE" ] && have_tty && [ "${POCKET_YES:-}" != 1 ]; then
+  cat >/dev/tty <<'EOF'
+
+실행 방식을 고르세요
+  1) 기본 모드 (Ubuntu)   보통 리눅스 환경. 호환성이 가장 좋고 Java 8도 됩니다. 약 1.5GB
+  2) 가벼운 모드 (Termux)  Ubuntu 없이 바로 실행. 검색·git이 10배 이상 빠르고 공간을 덜 씁니다.
+                           Java는 17·21·25 (Java 8 프로젝트는 21로 Java 8용 빌드). 시험 단계입니다.
+EOF
+  printf '번호 [1]: ' >/dev/tty
+  read -r m </dev/tty || m=
+  case "$m" in 2) MODE=native ;; *) MODE=ubuntu ;; esac
+fi
+case "$MODE" in native) ;; *) MODE=ubuntu ;; esac
+if [ -n "$OLD_MODE" ] && [ "$OLD_MODE" != "$MODE" ]; then
+  echo "  실행 방식을 바꿉니다: $OLD_MODE → $MODE (대화 기록과 프로젝트 폴더는 옮기지 않습니다)"
+fi
+echo "  실행 방식: $([ "$MODE" = native ] && echo '가벼운 모드 (Termux)' || echo '기본 모드 (Ubuntu)')"
 
 # ---- 1. developer tools to add
 TOOLS=${POCKET_TOOLS:-}
@@ -246,9 +416,16 @@ EOF
   done
 fi
 case ",$TOOLS," in *,java6,*) TOOLS="$TOOLS,java8" ;; esac
+if [ "$MODE" = native ]; then case ",$TOOLS," in *,java8,*)
+  echo "  가벼운 모드에는 JDK 8이 없어 Java 21로 대신합니다 (Java 8용 빌드는 --release 8)."
+  TOOLS=$(echo ",$TOOLS," | sed 's/,java[68],/,/g; s/,java[68],/,/g'); TOOLS="${TOOLS%,},java21" ;; esac
+fi
 # The Java language server runs on Java 21 or newer: add 21 unless one is chosen or installed.
 # (A full JDK, not the Java 21 JRE that maven pulls in: the debugger needs javac.)
-has_new_jdk() { ub sh -c 'for d in /usr/lib/jvm/java-*-openjdk-*; do v=${d#/usr/lib/jvm/java-}; v=${v%%-*}; [ -x "$d/bin/javac" ] && [ "$v" -ge 21 ] 2>/dev/null && exit 0; done; exit 1' >/dev/null 2>&1; }
+has_new_jdk() {
+  if [ "$MODE" = native ]; then ls "$PREFIX/lib/jvm" 2>/dev/null | grep -Eq '^java-(2[1-9]|[3-9][0-9])-'; return; fi
+  ub sh -c 'for d in /usr/lib/jvm/java-*-openjdk-*; do v=${d#/usr/lib/jvm/java-}; v=${v%%-*}; [ -x "$d/bin/javac" ] && [ "$v" -ge 21 ] 2>/dev/null && exit 0; done; exit 1' >/dev/null 2>&1
+}
 case ",$TOOLS," in *,javals,*) case ",$TOOLS," in *,java21,*|*,java25,*) ;; *) has_new_jdk || TOOLS="$TOOLS,java21" ;; esac ;; esac
 PKGS="nodejs npm git ripgrep curl ca-certificates"
 case ",$TOOLS," in *,java8,*) PKGS="$PKGS openjdk-8-jdk-headless maven ant" ;; esac
@@ -269,12 +446,15 @@ if ! grep -q '^allow-external-apps *= *true' "$HOME/.termux/termux.properties"; 
   echo 'allow-external-apps = true' >>"$HOME/.termux/termux.properties"
 fi
 command -v termux-reload-settings >/dev/null && termux-reload-settings >/dev/null 2>&1 || true
-ok "Pocket Code 앱이 Termux에 명령을 보낼 수 있게 허용"
+ok "FieldWind 앱이 Termux에 명령을 보낼 수 있게 허용"
 export DEBIAN_FRONTEND=noninteractive
 # A run cut off in the middle of an upgrade leaves packages half-configured; finish them first.
 run "이전 설치 정리" dpkg --configure -a --force-confnew
 run "패키지 목록 갱신" pkg update -y -o Dpkg::Options::=--force-confnew
 run "Termux 업데이트" bash -c 'yes | pkg upgrade -y -o Dpkg::Options::=--force-confnew'
+if [ "$MODE" = native ]; then
+  install_native
+else
 run "proot-distro 설치" pkg install -y proot-distro curl
 
 # ---- 3. Ubuntu
@@ -318,6 +498,7 @@ if [ "${POCKET_LSP:-1}" != 0 ]; then
   try_run "코드 자동완성 언어 서버 (Python·JS$([ -n "$WANT_JAVA_LS" ] && printf ', Java'), 약 $([ -n "$WANT_JAVA_LS" ] && echo 115 || echo 65)MB)" \
     proot-distro login ubuntu --bind "$WORK:/mnt/pw" -- env WANT_JAVA_LS="$WANT_JAVA_LS" bash /mnt/pw/lsp-setup.sh
 fi
+fi  # ubuntu mode
 
 # ---- 5. bridge
 step 4/6 "Pocket 브리지 설치"
@@ -331,23 +512,35 @@ for f in $(awk '{ sub(/^[*]/, "", $2); print $2 }' "$WORK/pb/SHA256SUMS"); do
 done
 (cd "$WORK/pb" && sha256sum -c --quiet SHA256SUMS) >>"$LOG" 2>&1 || fail "브리지 파일 확인 (내려받은 파일이 손상됨, 다시 실행해 주세요)"
 ok "브리지 파일 내려받음"
-proot-distro login ubuntu --bind "$WORK/pb:/mnt/pb" -- env PB_BASE="$BASE" bash -c '
+# Copies the bridge into $1 (the home where it runs: /root in Ubuntu, the Termux home).
+bridge_copy() { cat <<'BRIDGE_COPY'
 set -e
-mkdir -p /root/pocket-bridge/ui /root/.claude /root/pocket-inbox
-mkdir -p -m 700 /root/.pocket-bridge
+H=$1; S=$2; T=${TMPDIR:-/tmp}
+mkdir -p "$H/pocket-bridge/ui" "$H/.claude" "$H/pocket-inbox"
+mkdir -p -m 700 "$H/.pocket-bridge"
 # The update menu downloads from the same place this install came from.
-if [ "$PB_BASE" = "https://raw.githubusercontent.com/ending1/pocket-code-install/main" ]; then rm -f /root/.pocket-bridge/update-base
-else echo "$PB_BASE" > /root/.pocket-bridge/update-base; fi
-cp /mnt/pb/server.js /mnt/pb/ctl.js /root/pocket-bridge/
-cp -r /mnt/pb/ui /root/pocket-bridge/
-if [ -d /mnt/pb/lib ]; then cp -r /mnt/pb/lib /root/pocket-bridge/; fi
-[ -f /root/.claude/CLAUDE.md ] || cp /mnt/pb/claude-env/CLAUDE.md /root/.claude/CLAUDE.md
+if [ "$PB_BASE" = "https://raw.githubusercontent.com/ending1/pocket-code-install/main" ]; then rm -f "$H/.pocket-bridge/update-base"
+else echo "$PB_BASE" > "$H/.pocket-bridge/update-base"; fi
+cp "$S/server.js" "$S/ctl.js" "$H/pocket-bridge/"
+cp -r "$S/ui" "$H/pocket-bridge/"
+if [ -d "$S/lib" ]; then cp -r "$S/lib" "$H/pocket-bridge/"; fi
+[ -f "$H/.claude/CLAUDE.md" ] || cp "$S/claude-env/CLAUDE.md" "$H/.claude/CLAUDE.md"
 # Replace the generated tools section (written by the Java step) at the end of CLAUDE.md.
-if [ -f /root/.claude/pocket-tools.md ]; then
-  awk "/<!-- pocket-tools:begin -->/{s=1} !s{print} /<!-- pocket-tools:end -->/{s=0}" /root/.claude/CLAUDE.md >/tmp/claude-md
-  cat /tmp/claude-md /root/.claude/pocket-tools.md >/root/.claude/CLAUDE.md
+if [ -f "$H/.claude/pocket-tools.md" ]; then
+  awk "/<!-- pocket-tools:begin -->/{s=1} !s{print} /<!-- pocket-tools:end -->/{s=0}" "$H/.claude/CLAUDE.md" >"$T/claude-md"
+  cat "$T/claude-md" "$H/.claude/pocket-tools.md" >"$H/.claude/CLAUDE.md"
 fi
-' >>"$LOG" 2>&1 || fail "브리지 파일 복사"
+BRIDGE_COPY
+}
+bridge_copy >"$WORK/bridge-copy.sh"
+pocket-bridge stop >>"$LOG" 2>&1 || true  # the running one may be the other mode's
+if [ "$MODE" = native ]; then
+  PB_BASE="$BASE" bash "$WORK/bridge-copy.sh" "$HOME" "$WORK/pb" >>"$LOG" 2>&1 || fail "브리지 파일 복사"
+else
+  cp "$WORK/bridge-copy.sh" "$WORK/pb/.bridge-copy.sh"
+  proot-distro login ubuntu --bind "$WORK/pb:/mnt/pb" -- env PB_BASE="$BASE" bash /mnt/pb/.bridge-copy.sh /root /mnt/pb >>"$LOG" 2>&1 || fail "브리지 파일 복사"
+fi
+echo "$MODE" >"$MODE_FILE"
 cp "$WORK/pb/pocket-bridge.sh" "$PREFIX/bin/pocket-bridge"; chmod 755 "$PREFIX/bin/pocket-bridge"
 run "브리지 시작" pocket-bridge restart
 
@@ -363,8 +556,8 @@ elif ask "휴대폰 저장공간(사진, 다운로드 폴더 등)을 Claude가 �
   run "브리지 다시 시작" pocket-bridge restart
 fi
 has_app() { pm list packages 2>/dev/null | grep -qx 'package:com.pocketclaude.app'; }
-if has_app && ! ask "Pocket Code 앱이 이미 있습니다. 최신 버전으로 다시 설치할까요?" n; then ok "Pocket Code 앱 설치되어 있음"
-elif has_app || ask "Pocket Code 앱(APK)을 내려받아 설치할까요?" y; then
+if has_app && ! ask "FieldWind 앱이 이미 있습니다. 최신 버전으로 다시 설치할까요?" n; then ok "FieldWind 앱 설치되어 있음"
+elif has_app || ask "FieldWind 앱(APK)을 내려받아 설치할까요?" y; then
   if curl -fsSL --retry 3 -o "$HOME/PocketCode.apk" "$BASE/PocketCode.apk" >>"$LOG" 2>&1; then
     cat <<'EOF'
   - '출처를 알 수 없는 앱' 창이 뜨면 [설정] → 'Termux 허용'을 켜고 뒤로 오세요.
@@ -387,13 +580,14 @@ fi
 
 step 6/6 "Claude 로그인"
 # The app has its own sign-in screen (bridge 0.8): no need to paste codes into Termux.
-if ub test -s /root/.claude/.credentials.json; then ok "이미 로그인되어 있음"
+if { [ "$MODE" = native ] && [ -s "$HOME/.claude/.credentials.json" ]; } || { [ "$MODE" = ubuntu ] && ub test -s /root/.claude/.credentials.json; }; then ok "이미 로그인되어 있음"
 else
-  echo "  Pocket Code 앱을 열면 로그인 화면이 나옵니다. 앱에서 로그인하세요."
-  echo "  (Termux에서 하려면:  proot-distro login ubuntu -- claude auth login)"
+  echo "  FieldWind 앱을 열면 로그인 화면이 나옵니다. 앱에서 로그인하세요."
+  if [ "$MODE" = native ]; then echo "  (Termux에서 하려면:  claude auth login)"
+  else echo "  (Termux에서 하려면:  proot-distro login ubuntu -- claude auth login)"; fi
 fi
 
-printf '\n%s설치 완료!%s Pocket Code 앱을 열어 사용하세요.\n' "$c_ok" "$c_off"
+printf '\n%s설치 완료!%s FieldWind 앱을 열어 사용하세요.\n' "$c_ok" "$c_off"
 echo "  - 브리지 관리: pocket-bridge start | stop | status"
 echo "  - 도구 추가/업데이트: 같은 설치 명령을 다시 실행"
 echo "  - 설치 기록: $LOG"

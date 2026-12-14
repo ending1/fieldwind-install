@@ -2,3 +2,5 @@
 *.apk binary
 SHA256SUMS text eol=lf
 sql/*.js -text
+native/launcher binary
+native/execpath.so binary

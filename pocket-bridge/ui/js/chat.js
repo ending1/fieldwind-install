@@ -1,4 +1,4 @@
-// Pocket Code web UI: The conversation: events from Claude, tool cards, approvals, sending, attachments.
+// FieldWind web UI: The conversation: events from Claude, tool cards, approvals, sending, attachments.
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
 

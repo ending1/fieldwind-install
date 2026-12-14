@@ -1,4 +1,4 @@
-// Pocket Code web UI: markdown for Claude's answers (a GitHub-flavoured subset).
+// FieldWind web UI: markdown for Claude's answers (a GitHub-flavoured subset).
 // parseMarkdown(text) -> block tree (pure, no DOM; node tests require this file).
 // renderMarkdown(text) -> DocumentFragment. Nodes are built with h()/text nodes,
 // never innerHTML, so nothing in the text can become markup.

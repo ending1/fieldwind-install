@@ -4,7 +4,7 @@
 const os = require('os');
 const { spawn, execFile } = require('child_process');
 const {
-  CONFIG, HttpError, log
+  CONFIG, HttpError, SH, log
 } = require('./core');
 const Models = require('./models');
 
@@ -97,7 +97,7 @@ function startLogin(method) {
     cwd: os.homedir(), detached: true, stdio: ['pipe', 'pipe', 'pipe'],
     // BROWSER: there is no browser inside proot; the app opens the URL instead.
     // SHELL: `script -c` runs the command with $SHELL, which may be Termux's or a non-POSIX one.
-    env: { ...process.env, SHELL: '/bin/sh', BROWSER: '/bin/true', DISABLE_AUTOUPDATER: '1', TERM: 'xterm-256color', COLUMNS: '400' },
+    env: { ...process.env, SHELL: SH, BROWSER: 'true', DISABLE_AUTOUPDATER: '1', TERM: 'xterm-256color', COLUMNS: '400' },
   });
   const l = { proc, method, state: 'starting', url: null, message: null, startedAt: Date.now(), out: '', codes: [], mark: null, timer: null };
   LOGIN = l;

@@ -1,4 +1,4 @@
-// Pocket Code web UI: Start-up, slash commands and button wiring (load last).
+// FieldWind web UI: Start-up, slash commands and button wiring (load last).
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
 

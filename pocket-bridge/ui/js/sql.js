@@ -1,4 +1,4 @@
-// Pocket Code web UI: SQL: saved connections, a query editor and a result table.
+// FieldWind web UI: SQL: saved connections, a query editor and a result table.
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
 

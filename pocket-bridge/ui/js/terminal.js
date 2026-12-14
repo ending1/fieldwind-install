@@ -1,4 +1,4 @@
-// Pocket Code web UI: Hooks the Android app calls, and the terminal.
+// FieldWind web UI: Hooks the Android app calls, and the terminal.
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
 

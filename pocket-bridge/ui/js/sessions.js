@@ -1,4 +1,4 @@
-// Pocket Code web UI: Session list, session menu and search over past conversations.
+// FieldWind web UI: Session list, session menu and search over past conversations.
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
 

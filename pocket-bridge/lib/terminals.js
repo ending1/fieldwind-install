@@ -7,7 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const {
-  CONFIG, HttpError, log, safePath
+  CONFIG, HttpError, SH, log, safePath
 } = require('./core');
 const Account = require('./account');
 
@@ -58,7 +58,7 @@ class Term {
     // No COLORTERM=truecolor: xterm.js draws 24-bit colours with style attributes, which the
     // page's CSP blocks; programs then use the 256-colour palette, which works.
     // No COLUMNS/LINES: they would pin full-screen programs to the starting size.
-    const env = { ...process.env, SHELL: '/bin/sh', TERM: 'xterm-256color' };
+    const env = { ...process.env, SHELL: SH, TERM: 'xterm-256color' };
     for (const k of ['POCKET_PORT', 'POCKET_STATE_DIR', 'COLORTERM', 'COLUMNS', 'LINES']) delete env[k];
     const proc = spawn('script', ['-qefc', inner, '/dev/null'], { cwd: this.cwd, detached: true, stdio: ['pipe', 'pipe', 'pipe'], env });
     this.proc = proc;

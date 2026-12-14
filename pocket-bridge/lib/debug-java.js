@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { JVM_DIRS } = require('./core');
 
 // java-debug (Microsoft) is a JDT LS bundle; VS Code ships it inside its "Debugger for
 // Java" extension. Maven Central stopped at 0.53.1 (2024-11), so the jar comes out of
@@ -48,7 +49,7 @@ import org.eclipse.jdt.ls.core.internal.IDelegateCommandHandler;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
 
-// Pocket Code: one java-debug session on a Unix socket (see lib/debug-java.js).
+// FieldWind: one java-debug session on a Unix socket (see lib/debug-java.js).
 public class Start implements IDelegateCommandHandler {
   private static final String HOST = "com.microsoft.java.debug.plugin";
   private static final long ACCEPT_MS = 30000;
@@ -140,7 +141,7 @@ public class Start implements IDelegateCommandHandler {
 const START_MANIFEST = [
   'Manifest-Version: 1.0',
   'Bundle-ManifestVersion: 2',
-  'Bundle-Name: Pocket Code debug start',
+  'Bundle-Name: FieldWind debug start',
   'Bundle-SymbolicName: pocketcode.debug;singleton:=true',
   'Bundle-Version: 1.0.0',
   'Bundle-ActivationPolicy: lazy',
@@ -192,9 +193,11 @@ function listJdks(extraJava) {
     seen.add(real);
     out.push({ version: Number(m[1] || m[2]), release, java });
   };
-  try {
-    for (const d of fs.readdirSync('/usr/lib/jvm').sort()) if (/^java-\d+-openjdk/.test(d)) add(path.join('/usr/lib/jvm', d));
-  } catch { /* no system JDKs */ }
+  for (const jvm of JVM_DIRS) {
+    try {
+      for (const d of fs.readdirSync(jvm).sort()) if (/^java-\d+-openjdk/.test(d)) add(path.join(jvm, d));
+    } catch { /* no system JDKs */ }
+  }
   if (extraJava) add(path.dirname(path.dirname(extraJava)));
   return out.sort((a, b) => b.version - a.version);
 }

@@ -11,7 +11,7 @@ const https = require('https');
 const { spawn, execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const {
-  HttpError, asUser, log, safePath
+  HttpError, SH, asUser, log, safePath
 } = require('./core');
 const Lsp = require('./lsp');
 const J = require('./debug-java');
@@ -329,8 +329,8 @@ function memAvailableMb() {
 
 // node for js-debug's launches: runs the real node and writes its exit code down.
 const NODE_WRAPPER = [
-  '#!/bin/sh',
-  '# Pocket Code debugger: node with its exit code written down (js-debug does not pass it on).',
+  '#!' + SH,
+  '# FieldWind debugger: node with its exit code written down (js-debug does not pass it on).',
   'node "$@"',
   'c=$?',
   'if [ -n "$POCKET_DEBUG_EXIT" ]; then echo "$c" > "$POCKET_DEBUG_EXIT"; fi',
@@ -431,7 +431,7 @@ class Dap {
 }
 
 const INIT_ARGS = {
-  clientID: 'pocket-code', clientName: 'Pocket Code', locale: 'ko',
+  clientID: 'pocket-code', clientName: 'FieldWind', locale: 'ko',
   pathFormat: 'path', linesStartAt1: true, columnsStartAt1: true,
   supportsVariableType: true, supportsRunInTerminalRequest: false,
 };
@@ -655,7 +655,7 @@ class DebugSession {
     const host = c.attach ? c.attach.host : '127.0.0.1';
     const port = c.attach ? c.attach.port : await this.spawnJvm(c.jdk, jvm.argv);
     const started = this.root.request('attach', {
-      type: 'java', request: 'attach', name: 'Pocket Code', hostName: host, port, timeout: 15000,
+      type: 'java', request: 'attach', name: 'FieldWind', hostName: host, port, timeout: 15000,
       ...(jvm ? { projectName: jvm.projectName } : {}),
     }, START_MS).catch((e) => {
       throw c.attach ? new HttpError(502, `이 폰에서 ${host}:${port}에 연결할 수 없습니다 (${cut(e.message, 200)})`) : e;
@@ -810,7 +810,7 @@ class DebugSession {
     this.caps = await this.request('initialize', { ...INIT_ARGS, adapterID: 'debugpy', supportsStartDebuggingRequest: false }, START_MS);
     // debugpy answers launch only after configurationDone, so do not wait for it first.
     const launched = this.request('launch', {
-      name: 'Pocket Code', type: 'python', request: 'launch',
+      name: 'FieldWind', type: 'python', request: 'launch',
       program: this.cfg.program, args: this.cfg.args, cwd: this.cfg.cwd,
       console: 'internalConsole', redirectOutput: true, justMyCode: true, subProcess: false,
       stopOnEntry: Boolean(this.cfg.stopOnEntry), showReturnValue: true, python: ['python3'],
@@ -827,7 +827,7 @@ class DebugSession {
     // small sh wrapper that writes it down (js-debug accepts a script as the runtime).
     this.exitFile = path.join(RUN_DIR, `exit-${this.id.slice(0, 8)}`);
     const launched = this.root.request('launch', {
-      name: 'Pocket Code', type: 'pwa-node', request: 'launch',
+      name: 'FieldWind', type: 'pwa-node', request: 'launch',
       program: this.cfg.program, args: this.cfg.args, cwd, runtimeExecutable: await nodeWrapper(),
       env: { POCKET_DEBUG_EXIT: this.exitFile },
       console: 'internalConsole', outputCapture: 'std', stopOnEntry: Boolean(this.cfg.stopOnEntry),

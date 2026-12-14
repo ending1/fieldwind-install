@@ -1,4 +1,4 @@
-// Pocket Code web UI: The debugger (Python, JavaScript/TypeScript, Java): breakpoints, the debug bar,
+// FieldWind web UI: The debugger (Python, JavaScript/TypeScript, Java): breakpoints, the debug bar,
 // variables, watch expressions, the debug console, call stack, output, and the state for a chat message.
 // One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
 'use strict';
