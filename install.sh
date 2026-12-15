@@ -64,7 +64,7 @@ chmod 755 /usr/local/bin/jdk
 if [ -n "$WANT_JDK6" ] && [ ! -f /opt/jdk6-api/bootclasspath ]; then
   url=https://cdn.azul.com/zulu/bin/zulu6.22.0.3-jdk6.0.119-linux_x64.tar.gz
   sum=dd4765b45d9f1fc319a6e5be0bbc79371582daa8fd77872d51072f16deca2625
-  curl -fsSL --retry 3 -o /tmp/zulu6.tgz "$url"
+  curl -fsSL --retry 3 --speed-limit 1024 --speed-time 60 -o /tmp/zulu6.tgz "$url"
   echo "$sum  /tmp/zulu6.tgz" | sha256sum -c -
   mkdir -p /opt/jdk6-api
   tar -xzf /tmp/zulu6.tgz -C /opt/jdk6-api --strip-components=3 --wildcards \
@@ -143,7 +143,7 @@ if [ "${WANT_JAVA_LS:-}" = 1 ]; then
   JV=1.61.0-202609031315
   SHA=338e7e73d61836651ba2453919a0d34fa763eb4e7c03342092309bffb8934c64
   if [ "$(cat jdtls/pocket-version 2>/dev/null)" != "$JV" ]; then
-    curl -fsSL --retry 3 -o "$T/jdtls.tgz" "https://download.eclipse.org/jdtls/milestones/${JV%%-*}/jdt-language-server-$JV.tar.gz"
+    curl -fsSL --retry 3 --speed-limit 1024 --speed-time 60 -o "$T/jdtls.tgz" "https://download.eclipse.org/jdtls/milestones/${JV%%-*}/jdt-language-server-$JV.tar.gz"
     echo "$SHA  $T/jdtls.tgz" | sha256sum -c -
     rm -rf jdtls.new && mkdir jdtls.new && tar xzf "$T/jdtls.tgz" -C jdtls.new
     echo "$JV" > jdtls.new/pocket-version
@@ -197,6 +197,7 @@ mkdir -p "$HOME/.claude"
   echo '<!-- pocket-tools:begin -->'
   echo '## This phone: Termux, no Ubuntu (written by the installer)'
   echo '- You run directly in Termux on Android (FieldWind native mode), not in a normal Linux distribution. Install packages with `pkg install <name>` (no apt-get, no sudo). There is no /usr, /bin or /tmp: programs live in $PREFIX (/data/data/com.termux/files/usr), temporary files go in $TMPDIR. Scripts with `#!/usr/bin/env` or `#!/bin/sh` still work.'
+  echo '- Android 12 and later may kill background child processes when there are many of them (the "phantom process" limit). Keep parallel subagents and long-running child processes modest; if commands or builds die with "Killed" or signal 9 for no clear reason, tell the user to turn on Developer options > "Disable child process restrictions" (자식 프로세스 제한 해제).'
   echo '- Programs built for ordinary Linux (glibc), e.g. prebuilt binaries inside npm or pip packages or downloaded tool archives, usually do not run here. Prefer the Termux package (`pkg search <name>`); for npm/pip, packages that build from source or are pure JavaScript/Python work.'
   if [ -n "$jdks" ]; then
     echo "- Installed JDKs: $jdks; default now: ${cur:-none}. \`jdk\` lists them, \`jdk <version>\` switches java/javac, which mvn follows."
@@ -226,7 +227,7 @@ jdk8_native() {
   set -e
   local want6=$1 j=$PREFIX/lib/jvm/java-8-openjdk tgz=$TMPDIR/pocket-jdk8.tgz new f d b t s
   if [ "$(cat "$j/pocket-release" 2>/dev/null)" != "$JDK8_REL" ]; then
-    echo "$JDK8_SHA  $tgz" | sha256sum -c - >/dev/null 2>&1 || curl -fL --retry 3 -o "$tgz" "$JDK8_URL"
+    echo "$JDK8_SHA  $tgz" | sha256sum -c - >/dev/null 2>&1 || curl -fL --retry 3 --speed-limit 1024 --speed-time 60 -o "$tgz" "$JDK8_URL"
     echo "$JDK8_SHA  $tgz" | sha256sum -c -
     new=$j.new; rm -rf "$new"; mkdir -p "$new"
     tar xzf "$tgz" -C "$new" --strip-components=1 --no-same-owner
@@ -259,7 +260,7 @@ jdk8_native() {
   # Java 6 class library for javac6 (rt.jar etc. from Azul Zulu 6, as in the Ubuntu mode).
   if [ "$want6" = 1 ] && [ ! -f "$PREFIX/share/jdk6-api/bootclasspath" ]; then
     local z=$TMPDIR/zulu6.tgz a=$PREFIX/share/jdk6-api
-    curl -fsSL --retry 3 -o "$z" https://cdn.azul.com/zulu/bin/zulu6.22.0.3-jdk6.0.119-linux_x64.tar.gz
+    curl -fsSL --retry 3 --speed-limit 1024 --speed-time 60 -o "$z" https://cdn.azul.com/zulu/bin/zulu6.22.0.3-jdk6.0.119-linux_x64.tar.gz
     echo "dd4765b45d9f1fc319a6e5be0bbc79371582daa8fd77872d51072f16deca2625  $z" | sha256sum -c -
     mkdir -p "$a"
     tar -xzf "$z" -C "$a" --strip-components=3 --wildcards '*/jre/lib/rt.jar' '*/jre/lib/jce.jar' '*/jre/lib/jsse.jar' '*/jre/lib/charsets.jar'
@@ -289,7 +290,7 @@ claude_native() {
     tmp="$d/versions/.$v.download"
     # A download that finished in an earlier run is not fetched again (about 400MB).
     if ! echo "$sum  $tmp" | sha256sum -c - >/dev/null 2>&1; then
-      curl -fL --retry 3 -o "$tmp" "$url/linux-arm64/claude"
+      curl -fL --retry 3 --speed-limit 1024 --speed-time 60 -o "$tmp" "$url/linux-arm64/claude"
       echo "$sum  $tmp" | sha256sum -c -
     fi
     # patchelf-glibc is itself a glibc program: start it without the bionic preload, and not
@@ -315,7 +316,7 @@ claude_native() {
 # Steps 2-4 of the native mode (instead of Ubuntu): Termux packages, launcher, Claude, bridge.
 install_native() {
   step 2/6 "Termux 개발 도구 설치 (가벼운 모드)"
-  local pk="git ripgrep curl util-linux"
+  local pk="git ripgrep curl util-linux poppler"
   command -v node >/dev/null 2>&1 || pk="$pk nodejs-lts"
   case ",$TOOLS," in *,java21,*) pk="$pk openjdk-21 maven" ;; esac
   case ",$TOOLS," in *,java25,*) pk="$pk openjdk-25 maven" ;; esac
@@ -498,7 +499,7 @@ has_new_jdk() {
   ub sh -c 'for d in /usr/lib/jvm/java-*-openjdk-*; do v=${d#/usr/lib/jvm/java-}; v=${v%%-*}; [ -x "$d/bin/javac" ] && [ "$v" -ge 21 ] 2>/dev/null && exit 0; done; exit 1' >/dev/null 2>&1
 }
 case ",$TOOLS," in *,javals,*) case ",$TOOLS," in *,java21,*|*,java25,*) ;; *) has_new_jdk || TOOLS="$TOOLS,java21" ;; esac ;; esac
-PKGS="nodejs npm git ripgrep curl ca-certificates"
+PKGS="nodejs npm git ripgrep curl ca-certificates poppler-utils"
 case ",$TOOLS," in *,java8,*) PKGS="$PKGS openjdk-8-jdk-headless maven ant" ;; esac
 case ",$TOOLS," in *,java21,*) PKGS="$PKGS openjdk-21-jdk-headless maven" ;; esac
 case ",$TOOLS," in *,java25,*) PKGS="$PKGS openjdk-25-jdk-headless maven" ;; esac
@@ -629,7 +630,7 @@ fi
 has_app() { pm list packages 2>/dev/null | grep -qx 'package:com.pocketclaude.app'; }
 if has_app && ! ask "FieldWind 앱이 이미 있습니다. 최신 버전으로 다시 설치할까요?" n; then ok "FieldWind 앱 설치되어 있음"
 elif has_app || ask "FieldWind 앱(APK)을 내려받아 설치할까요?" y; then
-  if curl -fsSL --retry 3 -o "$HOME/FieldWind.apk" "$BASE/FieldWind.apk" >>"$LOG" 2>&1; then
+  if curl -fsSL --retry 3 --speed-limit 1024 --speed-time 60 -o "$HOME/FieldWind.apk" "$BASE/FieldWind.apk" >>"$LOG" 2>&1; then
     cat <<'EOF'
   - '출처를 알 수 없는 앱' 창이 뜨면 [설정] → 'Termux 허용'을 켜고 뒤로 오세요.
   - 설치 화면에서 [설치](이미 있으면 [업데이트])를 누르세요.

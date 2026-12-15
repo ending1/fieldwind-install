@@ -53,6 +53,13 @@ function memAvailable() {
   } catch { return null; }
 }
 
+// Android version from the system properties (null in proot or off Android).
+function getprop(name) {
+  try { return require('child_process').execFileSync('/system/bin/getprop', [name], { timeout: 3000, encoding: 'utf8' }).trim(); } catch { return ''; }
+}
+const androidSdk = () => Number(getprop('ro.build.version.sdk')) || 0;
+const androidRelease = () => getprop('ro.build.version.release');
+
 const fmtBytes = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : Math.round(n / 1048576) + ' MB');
 function fmtDuration(ms) {
   const m = Math.floor(ms / 60000);
@@ -127,6 +134,13 @@ async function doctor() {
     add('memory', '메모리', low ? 'warn' : 'ok',
       `${fmtBytes(mem)} 여유${lspN ? ` · 언어 서버 ${lspN}개 실행 중` : ''}${low ? '. 부족하면 Android가 Termux를 종료할 수 있습니다.' : ''}`,
       low && lspN ? 'lsp-stop' : null);
+  }
+
+  // Android 12+ kills background child processes past a limit ("phantom processes"). An app
+  // cannot read that setting, so this only says what to do when processes die for no reason.
+  const sdk = androidSdk();
+  if (sdk >= 31) {
+    add('phantom', '백그라운드 프로세스 제한', 'info', `Android ${androidRelease() || '12 이상'}: 실행 중인 프로세스가 많으면 Android가 빌드·언어 서버·대화를 강제로 끝낼 수 있습니다. 이유 없이 "Killed"로 끊기면 개발자 옵션 > "자식 프로세스 제한 해제"를 켜세요.`);
   }
 
   const live = [...Server.sessions.values()].filter((x) => x.status !== 'exited');

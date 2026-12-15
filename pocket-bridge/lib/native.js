@@ -36,10 +36,18 @@ function ensureSettings(file = path.join(process.env.CLAUDE_CONFIG_DIR || path.j
   if (s.env && s.env.LD_PRELOAD === lib && s.autoUpdates === false) return { ok: true, changed: false };
   const out = { ...s, autoUpdates: false, env: { ...(s.env || {}), LD_PRELOAD: lib } };
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  // A dated copy of the user's file before it is changed (not for a file this made new).
+  let backup = null;
+  if (fs.existsSync(file)) {
+    const d = new Date(); const p2 = (n) => String(n).padStart(2, '0');
+    backup = `${file}.bak-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+    fs.copyFileSync(file, backup, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(backup, 0o600);
+  }
   const tmp = file + '.pocket-tmp';
   fs.writeFileSync(tmp, JSON.stringify(out, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, file);
-  return { ok: true, changed: true };
+  return { ok: true, changed: true, backup };
 }
 
 // For the health check: is the native runtime there, and which Claude version is picked.
@@ -60,7 +68,7 @@ function init() {
   if (!NATIVE) return;
   const r = ensureSettings();
   if (!r.ok) log('native: Claude settings not updated:', r.why);
-  else if (r.changed) log('native: Claude settings updated (LD_PRELOAD for commands, autoUpdates off)');
+  else if (r.changed) log('native: Claude settings updated (LD_PRELOAD for commands, autoUpdates off)' + (r.backup ? '; old copy ' + r.backup : ''));
 }
 
 module.exports.CLAUDE_HOME = CLAUDE_HOME;
