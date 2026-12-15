@@ -42,8 +42,9 @@ const Update = require('./lib/update');
 const Handoff = require('./lib/handoff');
 const Native = require('./lib/native');
 const { permRisk } = require('./lib/risk');
+const I18n = require('./lib/i18n');
 
-const VERSION = '0.34.0';
+const VERSION = '0.35.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -390,7 +391,7 @@ class Session {
     if (this.rewinding) throw new HttpError(409, 'files are being put back; send again in a moment', { busy: true });
     // Images first, then the request: that is the order the API docs recommend.
     // Files were put back from the app since the last message: say so first.
-    const note = this.rewindNote ? `[FieldWind 앱 알림] 사용자가 앱에서 파일을 되돌렸습니다: ${this.rewindNote}. 이 파일들은 지금 디스크에 있는 내용이 기준이니, 필요하면 다시 읽고 진행하세요.` : null;
+    const note = this.rewindNote ? I18n.tr('[FieldWind 앱 알림] 사용자가 앱에서 파일을 되돌렸습니다: {files}. 이 파일들은 지금 디스크에 있는 내용이 기준이니, 필요하면 다시 읽고 진행하세요.', { files: this.rewindNote }) : null;
     const content = imgs.length || note
       ? [...imgs.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.data } })),
         ...(note ? [{ type: 'text', text: note }] : []),
@@ -400,10 +401,10 @@ class Session {
     const id = crypto.randomUUID();
     this.write({ type: 'user', uuid: id, message: { role: 'user', content } });
     this.rewindNote = null;
-    this.prompts.push({ id, text: text.trim() ? text.slice(0, 200) : `사진 ${imgs.length}장`, ts: Date.now() });
+    this.prompts.push({ id, text: text.trim() ? text.slice(0, 200) : I18n.tr('사진 {n}장', { n: imgs.length }), ts: Date.now() });
     if (this.prompts.length > 2000) this.prompts.splice(0, this.prompts.length - 2000);
     this.busySince = Date.now();
-    if (!this.title) this.title = text.trim() ? text.slice(0, 120) : `사진 ${imgs.length}장`;
+    if (!this.title) this.title = text.trim() ? text.slice(0, 120) : I18n.tr('사진 {n}장', { n: imgs.length });
     this.status = 'busy';
     this.lastActivity = Date.now();
     saveLive();
@@ -933,13 +934,13 @@ async function handle(req, res) {
       if (parts.length === 3 && method === 'POST') { const b = await readJson(req); return sendJson(res, 200, Handoff.ghPublic(await Handoff.ghSetup({ repo: b.repo, token: b.token, code: b.code }))); }
       if (parts.length === 3 && method === 'DELETE') { Handoff.ghForget(); return sendJson(res, 200, { configured: false }); }
       const c = Handoff.ghConfig();
-      if (!c) throw new HttpError(400, 'GitHub 설정이 없습니다.');
+      if (!c) throw new HttpError(400, I18n.tr('GitHub 설정이 없습니다.'));
       if (parts[3] === 'list' && method === 'GET') return sendJson(res, 200, { items: await Handoff.ghList(c) });
       if (parts[3] === 'push' && method === 'POST') {
         const b = await readJson(req);
         if (!Changes.UUID_RE.test(b.id || '')) throw new HttpError(400, 'bad id');
         const live = sessions.get(b.id);
-        if (live && live.status !== 'exited') throw new HttpError(409, '실행 중인 세션입니다. 먼저 세션을 종료하세요.', { live: true });
+        if (live && live.status !== 'exited') throw new HttpError(409, I18n.tr('실행 중인 세션입니다. 먼저 세션을 종료하세요.'), { live: true });
         const pkg = await Handoff.pack(b.id, { hostLabel: 'FieldWind' });
         const r = await Handoff.ghPush(c, pkg);
         Handoff.markSent(pkg, 'pc');
@@ -951,7 +952,7 @@ async function handle(req, res) {
         if (!Changes.UUID_RE.test(b.id || '')) throw new HttpError(400, 'bad id');
         const cwd = await safePath(b.cwd || CONFIG.defaultCwd);
         const live = sessions.get(b.id);
-        if (live && live.status !== 'exited') throw new HttpError(409, '이 휴대폰에서 같은 세션이 실행 중입니다. 먼저 세션을 종료하세요.');
+        if (live && live.status !== 'exited') throw new HttpError(409, I18n.tr('이 휴대폰에서 같은 세션이 실행 중입니다. 먼저 세션을 종료하세요.'));
         const r = await Handoff.unpack(await Handoff.ghFetch(c, b.id), cwd);
         await Handoff.ghRemove(c, b.id);
         log('handoff pulled from GitHub', b.id, 'into', r.root);
@@ -979,7 +980,7 @@ async function handle(req, res) {
             mode: 'receive', summary: { cwd },
             onPackage: async (pkg) => {
               const live = sessions.get(pkg.sessionId);
-              if (live && live.status !== 'exited') throw new Handoff.HandoffError('이 휴대폰에서 같은 세션이 실행 중입니다. 먼저 세션을 종료하세요.');
+              if (live && live.status !== 'exited') throw new Handoff.HandoffError(I18n.tr('이 휴대폰에서 같은 세션이 실행 중입니다. 먼저 세션을 종료하세요.'));
               const r = await Handoff.unpack(pkg, cwd);
               log('handoff received', pkg.sessionId, 'into', r.root);
               return r;
@@ -989,7 +990,7 @@ async function handle(req, res) {
         } else if (b.mode === 'send') {
           if (!Changes.UUID_RE.test(b.id || '')) throw new HttpError(400, 'bad id');
           const live = sessions.get(b.id);
-          if (live && live.status !== 'exited') throw new HttpError(409, '실행 중인 세션입니다. 먼저 세션을 종료하세요.', { live: true });
+          if (live && live.status !== 'exited') throw new HttpError(409, I18n.tr('실행 중인 세션입니다. 먼저 세션을 종료하세요.'), { live: true });
           const pkg = await Handoff.pack(b.id, { hostLabel: 'FieldWind' });
           const l = await Handoff.listen({
             mode: 'send', pkg, summary: { sessionId: b.id, prompt: pkg.prompt },
@@ -1008,7 +1009,7 @@ async function handle(req, res) {
         } else throw new HttpError(400, 'mode must be receive, send or github');
       } catch (e) {
         if (e instanceof Handoff.HandoffError) throw new HttpError(400, e.message);
-        if (e && e.code === 'EADDRINUSE') throw new HttpError(409, '포트 ' + Handoff.PORT + '를 다른 프로그램이 쓰고 있습니다.');
+        if (e && e.code === 'EADDRINUSE') throw new HttpError(409, I18n.tr('포트 {port}를 다른 프로그램이 쓰고 있습니다.', { port: Handoff.PORT }));
         throw e;
       }
       return sendJson(res, 200, handoffStatus());
@@ -1088,7 +1089,7 @@ async function handle(req, res) {
 // ---------------------------------------------------------------- start
 
 const server = http.createServer((req, res) => {
-  handle(req, res).catch((e) => {
+  I18n.run(req, () => handle(req, res)).catch((e) => {
     const status = e instanceof HttpError ? e.status : (e.code === 'ENOENT' ? 404 : e.code === 'EACCES' ? 403 : e.code === 'EEXIST' ? 409 : 500);
     if (status === 500) log('error', req.method, req.url.split('?')[0], e.stack || e);
     if (!res.headersSent) sendJson(res, status, { ...(e.extra || {}), error: e.message });

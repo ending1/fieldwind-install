@@ -34,9 +34,9 @@ function savePrefs() { store('pocketPrefs', JSON.stringify(prefs)); }
 // by the app, so the approval notifications follow it too.
 const nativeConfirm = Boolean(NATIVE && NATIVE.confirmUser && NATIVE.confirmMode);
 const CONFIRM_MODES = [
-  { id: 'risky', name: '위험한 승인만', desc: 'git push, rm -rf, 커밋, DB 삭제, 키·설정 파일 수정, 계속 허용 같은 승인 전에 확인' },
-  { id: 'all', name: '모든 승인', desc: '허용할 때마다 확인' },
-  { id: 'off', name: '끔', desc: '확인 없이 바로 허용' },
+  { id: 'risky', name: tr('위험한 승인만'), desc: tr('git push, rm -rf, 커밋, DB 삭제, 키·설정 파일 수정, 계속 허용 같은 승인 전에 확인') },
+  { id: 'all', name: tr('모든 승인'), desc: tr('허용할 때마다 확인') },
+  { id: 'off', name: tr('끔'), desc: tr('확인 없이 바로 허용') },
 ];
 const CONFIRM_RANK = { off: 0, risky: 1, all: 2 };
 function confirmMode() { try { return (nativeConfirm && NATIVE.confirmMode()) || 'off'; } catch { return 'off'; } }
@@ -56,10 +56,10 @@ function renderConfirmRow() {
 async function confirmAllow(why, what) {
   const m = confirmMode();
   if (!(m === 'all' || (m === 'risky' && why))) return true;
-  const r = await confirmUser(why ? '위험한 승인 · ' + why : '승인 확인', what);
+  const r = await confirmUser(why ? tr('위험한 승인') + ' · ' + why : tr('승인 확인'), what);
   if (r.result === 'ok') return true;
-  if (r.result === 'none') { toast('화면 잠금이 없어 확인 없이 허용합니다'); return true; }
-  toast(r.result === 'error' ? '확인 창을 띄우지 못했습니다' + (r.message ? ': ' + r.message : '') + '. 앱을 업데이트하거나 설정을 끄세요.' : '확인하지 않아 허용하지 않았습니다');
+  if (r.result === 'none') { toast(tr('화면 잠금이 없어 확인 없이 허용합니다')); return true; }
+  toast(r.result === 'error' ? tr('확인 창을 띄우지 못했습니다') + (r.message ? ': ' + r.message : '') + '. ' + tr('앱을 업데이트하거나 설정을 끄세요.') : tr('확인하지 않아 허용하지 않았습니다'));
   return false;
 }
 
@@ -120,8 +120,8 @@ function verified() {
 }
 
 async function api(method, p, body, { raw = false } = {}) {
-  if (!verified()) throw Object.assign(new Error('브리지를 확인할 수 없습니다 (중지되었거나 다른 프로그램이 포트를 사용 중)'), { status: 0 });
-  const headers = { Authorization: 'Bearer ' + state.token };
+  if (!verified()) throw Object.assign(new Error(tr('브리지를 확인할 수 없습니다 (중지되었거나 다른 프로그램이 포트를 사용 중)')), { status: 0 });
+  const headers = { Authorization: 'Bearer ' + state.token, 'X-Pocket-Lang': LANG };
   let payload;
   if (body instanceof Blob || body instanceof ArrayBuffer) payload = body;
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
@@ -138,10 +138,10 @@ const q = (o) => Object.entries(o).map(([k, v]) => k + '=' + encodeURIComponent(
 function fmtSize(n) { return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
 const pad2 = (x) => String(x).padStart(2, '0');
 function fmtTime(ms) { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
-function fmtClock(d) { const hr = d.getHours(); return `${hr < 12 ? '오전' : '오후'} ${hr % 12 || 12}:${pad2(d.getMinutes())}`; }
+function fmtClock(d) { const hr = d.getHours(); return LANG === 'en' ? `${hr % 12 || 12}:${pad2(d.getMinutes())} ${hr < 12 ? 'AM' : 'PM'}` : `${hr < 12 ? '오전' : '오후'} ${hr % 12 || 12}:${pad2(d.getMinutes())}`; }
 function fmtAgo(ms) {
   const m = Math.floor((Date.now() - ms) / 60000);
-  if (m < 1) return '방금'; if (m < 60) return m + '분 전'; if (m < 1440) return Math.floor(m / 60) + '시간 전';
+  if (m < 1) return tr('방금'); if (m < 60) return tr('{n}분 전', { n: m }); if (m < 1440) return tr('{n}시간 전', { n: Math.floor(m / 60) });
   return fmtTime(ms);
 }
 const baseName = (p) => (p || '').replace(/\/+$/, '').split('/').pop() || p;

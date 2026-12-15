@@ -18,7 +18,7 @@ async function newSession(cwd) {
 const handedOff = new Set();
 
 async function resumeSession(id, quiet, cwd) {
-  if (handedOff.has(id) && !quiet && !confirm('PC로 넘긴 대화입니다. PC에서 돌려받지 않고 여기서 이어가면 두 기기의 기록이 갈라집니다.\n\n그래도 여기서 이어갈까요?')) return;
+  if (handedOff.has(id) && !quiet && !confirm(tr('PC로 넘긴 대화입니다. PC에서 돌려받지 않고 여기서 이어가면 두 기기의 기록이 갈라집니다.\n\n그래도 여기서 이어갈까요?'))) return;
   try {
     const live = await api('GET', '/api/sessions').then((r) => r.sessions.find((s) => s.id === id)).catch(() => null);
     // Keep the model / effort / mode the session had (or the defaults for a past one).
@@ -32,31 +32,31 @@ async function resumeSession(id, quiet, cwd) {
     if (body.permissionMode === 'bypassPermissions' && (body.runAs || runAsNow()) === 'root') body.permissionMode = 'manual';
     const s = await api('POST', '/api/sessions', body);
     await connect(s.id);
-  } catch (e) { if (quiet) throw e; toast('이어가기 실패: ' + e.message); }
+  } catch (e) { if (quiet) throw e; toast(tr('이어가기 실패') + ': ' + e.message); }
 }
 
 function renameSheet(m, name) {
   const s = m.s;
   const named = m.live ? s.named : Boolean(s.name);
-  const input = h('input', { class: 'rename-input', type: 'text', maxlength: '100', value: named ? name : '', placeholder: name, 'aria-label': '새 이름' });
+  const input = h('input', { class: 'rename-input', type: 'text', maxlength: '100', value: named ? name : '', placeholder: name, 'aria-label': tr('새 이름') });
   const save = async (value) => {
     try {
       const r = await api('PUT', '/api/names/' + s.id, { name: value });
       closeSheet();
-      toast(r.name ? '이름을 바꿨습니다' : '원래 이름으로 돌렸습니다');
+      toast(r.name ? tr('이름을 바꿨습니다') : tr('원래 이름으로 돌렸습니다'));
       // A running one says so itself (renamed event); a past one open on screen gets it here.
-      if (state.sessionId === s.id && !m.live) { state.title = r.name || s.preview; $('#session-label').textContent = state.title || '새 대화'; }
+      if (state.sessionId === s.id && !m.live) { state.title = r.name || s.preview; $('#session-label').textContent = state.title || tr('새 대화'); }
       if (hs.q) runSearch(hs.q); else refreshSessions(); // search results show the change too
     } catch (e) { toast(e.message); }
   };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save(input.value); } if (e.key === 'Escape') closeSheet(); });
   setTimeout(() => { input.focus(); input.select(); }, 50);
-  return [h('div', { class: 'sheet-title' }, '이름 바꾸기'),
+  return [h('div', { class: 'sheet-title' }, tr('이름 바꾸기')),
     h('div', { class: 'rename-box' }, input),
     h('div', { class: 'sheet-btns' },
-      named ? h('button', { class: 'btn', onclick: () => save('') }, '원래 이름으로') : null,
-      h('button', { class: 'btn', onclick: () => closeSheet() }, '취소'),
-      h('button', { class: 'btn primary', onclick: () => save(input.value) }, '저장'))];
+      named ? h('button', { class: 'btn', onclick: () => save('') }, tr('원래 이름으로')) : null,
+      h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')),
+      h('button', { class: 'btn primary', onclick: () => save(input.value) }, tr('저장')))];
 }
 
 async function closeSession(id) {
@@ -87,46 +87,46 @@ function sessMenuSheet() {
   const m = sessMenu;
   if (!m) return [];
   const s = m.s;
-  const name = m.live ? (s.title || baseName(s.cwd)) : (s.name || s.preview || '(내용 없음)');
+  const name = m.live ? (s.title || baseName(s.cwd)) : (s.name || s.preview || tr('(내용 없음)'));
   if (m.renaming) return renameSheet(m, name);
   const item = (label, sub, fn, danger) => h('button', { class: 'opt-row' + (danger ? ' danger' : ''), onclick: fn },
     h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, label), sub ? h('div', { class: 'sub' }, sub) : null));
   const out = [h('div', { class: 'sheet-title' }, h('span', { class: 'sess-menu-name' }, name),
-    h('span', { class: 'muted' }, m.live ? (STATUS_KO[s.status] || s.status) : fmtAgo(s.mtime)))];
-  const rename = item('이름 바꾸기', null, () => { m.renaming = true; renderSheet(); });
+    h('span', { class: 'muted' }, m.live ? (tr(STATUS_KO[s.status] || s.status)) : fmtAgo(s.mtime)))];
+  const rename = item(tr('이름 바꾸기'), null, () => { m.renaming = true; renderSheet(); });
   if (m.live) {
-    out.push(item('열기', null, () => { closeSheet(); connect(s.id); }), rename);
+    out.push(item(tr('열기'), null, () => { closeSheet(); connect(s.id); }), rename);
     if (s.status === 'busy' || (s.pendingPermissions || []).length) {
-      out.push(item('작업 멈추기', '지금 하던 일만 멈춥니다. 세션은 그대로 남습니다', async () => {
+      out.push(item(tr('작업 멈추기'), tr('지금 하던 일만 멈춥니다. 세션은 그대로 남습니다'), async () => {
         closeSheet();
-        try { await api('POST', '/api/sessions/' + s.id + '/interrupt'); toast('중지를 요청했습니다'); } catch (e) { toast(e.message); }
+        try { await api('POST', '/api/sessions/' + s.id + '/interrupt'); toast(tr('중지를 요청했습니다')); } catch (e) { toast(e.message); }
       }));
     }
-    out.push(item('PC로 보내기', '세션을 종료하고 대화와 바뀐 소스를 PC로 넘깁니다', async () => {
+    out.push(item(tr('PC로 보내기'), tr('세션을 종료하고 대화와 바뀐 소스를 PC로 넘깁니다'), async () => {
       const working = s.status === 'busy' || (s.pendingPermissions || []).length;
-      if (working && !confirm('Claude가 작업 중입니다. 종료하고 보내면 하던 일이 중간에 끊깁니다. 보낼까요?')) return;
+      if (working && !confirm(tr('Claude가 작업 중입니다. 종료하고 보내면 하던 일이 중간에 끊깁니다. 보낼까요?'))) return;
       closeSheet();
       try { await api('DELETE', '/api/sessions/' + s.id); } catch (e) { toast(e.message); return; }
       await waitExited(s.id);
       openHandoff('send', s);
     }));
-    out.push(item('세션 종료', 'Claude를 끕니다. 대화 내용은 최근 대화에 남아 이어갈 수 있습니다', async () => {
+    out.push(item(tr('세션 종료'), tr('Claude를 끕니다. 대화 내용은 최근 대화에 남아 이어갈 수 있습니다'), async () => {
       const working = s.status === 'busy' || (s.pendingPermissions || []).length;
-      if (working && !confirm('Claude가 작업 중입니다. 종료하면 하던 일이 중간에 끊깁니다. 종료할까요?')) return;
+      if (working && !confirm(tr('Claude가 작업 중입니다. 종료하면 하던 일이 중간에 끊깁니다. 종료할까요?'))) return;
       closeSheet();
       await closeSession(s.id);
     }, true));
   } else {
-    out.push(item('이어가기', null, () => { closeSheet(); resumeSession(s.id); }), rename);
-    out.push(item('PC로 보내기', '대화와 바뀐 소스를 PC로 넘깁니다', () => { closeSheet(); openHandoff('send', s); }));
-    out.push(item('목록에서 지우기', '대화 기록을 브리지 휴지통으로 옮깁니다 (30일 보관)', async () => {
-      if (!confirm('이 대화를 목록에서 지울까요?\n\n대화 기록 파일을 브리지 휴지통으로 옮겨 30일 동안 보관한 뒤 지웁니다. 이 대화는 더 이상 이어갈 수 없습니다. 바뀐 파일은 그대로 둡니다.')) return;
+    out.push(item(tr('이어가기'), null, () => { closeSheet(); resumeSession(s.id); }), rename);
+    out.push(item(tr('PC로 보내기'), tr('대화와 바뀐 소스를 PC로 넘깁니다'), () => { closeSheet(); openHandoff('send', s); }));
+    out.push(item(tr('목록에서 지우기'), tr('대화 기록을 브리지 휴지통으로 옮깁니다 (30일 보관)'), async () => {
+      if (!confirm(tr('이 대화를 목록에서 지울까요?\n\n대화 기록 파일을 브리지 휴지통으로 옮겨 30일 동안 보관한 뒤 지웁니다. 이 대화는 더 이상 이어갈 수 없습니다. 바뀐 파일은 그대로 둡니다.'))) return;
       closeSheet();
       try {
         await api('DELETE', '/api/history/' + s.id);
-        toast('목록에서 지웠습니다');
+        toast(tr('목록에서 지웠습니다'));
         if (state.sessionId === s.id) startNew();
-      } catch (e) { toast(e.body && e.body.live ? '실행 중인 세션입니다. 먼저 세션을 종료하세요.' : e.message); }
+      } catch (e) { toast(e.body && e.body.live ? tr('실행 중인 세션입니다. 먼저 세션을 종료하세요.') : e.message); }
       if (hs.q) runSearch(hs.q); else refreshSessions(); // search results show the change too
     }, true));
   }
@@ -149,15 +149,15 @@ async function refreshSessions() {
     const live = sessions.filter((s) => s.status !== 'exited');
     liveIds = new Set(live.map((s) => s.id));
     $('#live-list').replaceChildren(...(live.length ? live.map((s) => {
-      const more = h('button', { class: 'x', title: '세션 메뉴', 'aria-label': '세션 메뉴', onclick: (ev) => { ev.stopPropagation(); openSessMenu({ live: true, s }, more); } }, '⋯');
+      const more = h('button', { class: 'x', title: tr('세션 메뉴'), 'aria-label': tr('세션 메뉴'), onclick: (ev) => { ev.stopPropagation(); openSessMenu({ live: true, s }, more); } }, '⋯');
       const row = h('div', { class: 'row' + (s.id === state.sessionId ? ' current' : ''), onclick: () => connect(s.id) },
         h('span', { class: 'dot ' + s.status }),
-        h('div', { class: 'grow' }, h('div', { class: 'main' }, s.title || baseName(s.cwd)), h('div', { class: 'sub' }, baseName(s.cwd) + ' · ' + (STATUS_KO[s.status] || s.status))),
-        s.pendingPermissions.length ? h('span', { class: 'badge-wait' }, '승인 ' + s.pendingPermissions.length) : null,
+        h('div', { class: 'grow' }, h('div', { class: 'main' }, s.title || baseName(s.cwd)), h('div', { class: 'sub' }, baseName(s.cwd) + ' · ' + tr(STATUS_KO[s.status] || s.status))),
+        s.pendingPermissions.length ? h('span', { class: 'badge-wait' }, tr('승인 {n}', { n: s.pendingPermissions.length })) : null,
         more);
       longPress(row, () => openSessMenu({ live: true, s }, more));
       return row;
-    }) : [h('div', { class: 'empty-note' }, '실행 중인 세션 없음')]));
+    }) : [h('div', { class: 'empty-note' }, tr('실행 중인 세션 없음'))]));
   } catch (e) { toast(e.message); }
   if (hs.q) { renderSearch(); return; }
   try {
@@ -167,14 +167,14 @@ async function refreshSessions() {
     handedOff.clear();
     for (const s of sessions) if (s.handedOff) handedOff.add(s.id);
     $('#hist-list').replaceChildren(...(past.length ? past.map((s) => {
-      const more = h('button', { class: 'x', title: '대화 메뉴', 'aria-label': '대화 메뉴', onclick: (ev) => { ev.stopPropagation(); openSessMenu({ live: false, s }, more); } }, '⋯');
+      const more = h('button', { class: 'x', title: tr('대화 메뉴'), 'aria-label': tr('대화 메뉴'), onclick: (ev) => { ev.stopPropagation(); openSessMenu({ live: false, s }, more); } }, '⋯');
       const row = h('div', { class: 'row' + (s.id === state.sessionId ? ' current' : ''), onclick: () => resumeSession(s.id) },
-        h('div', { class: 'grow' }, h('div', { class: 'main' }, s.name || s.preview || '(내용 없음)'), h('div', { class: 'sub' }, fmtAgo(s.mtime))),
-        s.handedOff ? h('span', { class: 'badge-ho', title: fmtAgo(s.handedOff.at) + ' PC로 넘김' }, 'PC로 넘김') : null,
+        h('div', { class: 'grow' }, h('div', { class: 'main' }, s.name || s.preview || tr('(내용 없음)')), h('div', { class: 'sub' }, fmtAgo(s.mtime))),
+        s.handedOff ? h('span', { class: 'badge-ho', title: fmtAgo(s.handedOff.at) + ' ' + tr('PC로 넘김') }, tr('PC로 넘김')) : null,
         more);
       longPress(row, () => openSessMenu({ live: false, s }, more));
       return row;
-    }) : [h('div', { class: 'empty-note' }, '이 폴더의 지난 대화 없음')]));
+    }) : [h('div', { class: 'empty-note' }, tr('이 폴더의 지난 대화 없음'))]));
   } catch (e) { $('#hist-list').replaceChildren(h('div', { class: 'empty-note' }, e.message)); }
 }
 
@@ -200,25 +200,25 @@ async function runSearch(qv) {
 }
 function renderSearch() {
   const r = hs.data;
-  $('#hist-cwd').textContent = hs.busy ? `'${hs.q}' 찾는 중…`
-    : r && r.error ? '검색 실패'
-      : r ? `'${hs.q}' · 모든 폴더 · ${r.results.length}개` + (r.partial === 'limit' ? ' (앞의 것만 표시)' : r.partial ? ` (최근 ${r.scanned}개 대화까지만 찾음)` : '') : '';
+  $('#hist-cwd').textContent = hs.busy ? tr("'{q}' 찾는 중…", { q: hs.q })
+    : r && r.error ? tr('검색 실패')
+      : r ? tr("'{q}' · 모든 폴더 · {n}개", { q: hs.q, n: r.results.length }) + (r.partial === 'limit' ? ' ' + tr('(앞의 것만 표시)') : r.partial ? ' ' + tr('(최근 {n}개 대화까지만 찾음)', { n: r.scanned }) : '') : '';
   if (hs.busy && !r) { $('#hist-list').replaceChildren(); return; }
   if (!r) return;
   if (r.error) { $('#hist-list').replaceChildren(h('div', { class: 'empty-note' }, r.error)); return; }
   $('#hist-list').replaceChildren(...(r.results.length ? r.results.map((s) => {
-    const more = h('button', { class: 'x', title: '대화 메뉴', 'aria-label': '대화 메뉴', onclick: (ev) => { ev.stopPropagation(); openSessMenu({ live: false, s }, more); } }, '⋯');
+    const more = h('button', { class: 'x', title: tr('대화 메뉴'), 'aria-label': tr('대화 메뉴'), onclick: (ev) => { ev.stopPropagation(); openSessMenu({ live: false, s }, more); } }, '⋯');
     const open = () => { if (s.live) connect(s.id); else resumeSession(s.id, false, s.cwd); closeOverlays(); };
-    const where = [s.cwd ? baseName(s.cwd) : null, fmtAgo(s.mtime), s.hits > 1 ? s.hits + '곳' : null, s.live ? '실행 중' : null].filter(Boolean).join(' · ');
+    const where = [s.cwd ? baseName(s.cwd) : null, fmtAgo(s.mtime), s.hits > 1 ? tr('{n}곳', { n: s.hits }) : null, s.live ? tr('실행 중') : null].filter(Boolean).join(' · ');
     const row = h('div', { class: 'row search-row' + (s.id === state.sessionId ? ' current' : ''), onclick: open },
       h('div', { class: 'grow' },
-        h('div', { class: 'main' }, ...markHit(s.name || s.preview || '(내용 없음)', hs.q)),
-        s.snippet && s.role !== 'name' ? h('div', { class: 'snippet' }, h('span', { class: 'who' }, s.role === 'user' ? '나' : 'Claude'), ...markHit(s.snippet, hs.q)) : null,
+        h('div', { class: 'main' }, ...markHit(s.name || s.preview || tr('(내용 없음)'), hs.q)),
+        s.snippet && s.role !== 'name' ? h('div', { class: 'snippet' }, h('span', { class: 'who' }, s.role === 'user' ? tr('나') : 'Claude'), ...markHit(s.snippet, hs.q)) : null,
         h('div', { class: 'sub' }, where)),
       more);
     longPress(row, () => openSessMenu({ live: false, s }, more));
     return row;
-  }) : [h('div', { class: 'empty-note' }, '찾은 대화가 없습니다')]));
+  }) : [h('div', { class: 'empty-note' }, tr('찾은 대화가 없습니다'))]));
 }
 function clearSearch() {
   hs.q = ''; hs.data = null; hs.seq++; clearTimeout(hs.timer);

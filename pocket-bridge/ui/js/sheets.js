@@ -132,6 +132,7 @@ function renderSheet() {
   else if (sheetKind === 'changes') el.replaceChildren(...changesSheet());
   else if (sheetKind === 'doctor') el.replaceChildren(...doctorSheet());
   else if (sheetKind === 'confirm') el.replaceChildren(...confirmSheet());
+  else if (sheetKind === 'lang') el.replaceChildren(...langSheet());
   else if (sheetKind === 'sessmenu') el.replaceChildren(...sessMenuSheet());
   else if (sheetKind === 'handoff') el.replaceChildren(...handoffSheet());
   else if (sheetKind === 'debug') el.replaceChildren(...debugSheet());
@@ -179,6 +180,22 @@ function modelSheet() {
       if (l !== curEffort && await applySetting({ effort: l })) renderSheet();
     } }, EFFORT_KO[l] || l))));
   }
+  return out;
+}
+
+// Language: automatic (the phone's), Korean or English. The page reloads in the new one.
+function langSheet() {
+  let pick = null; try { pick = localStorage.getItem('pocketLang'); } catch { /* private mode */ }
+  const cur = pick === 'ko' || pick === 'en' ? pick : 'auto';
+  const out = [h('div', { class: 'sheet-title' }, 'Language · 언어')];
+  for (const [id, name] of [['auto', tr('자동 (휴대폰 언어)')], ['ko', '한국어'], ['en', 'English']]) {
+    out.push(h('button', { class: 'opt-row' + (cur === id ? ' sel' : ''), onclick: () => {
+      if (id === cur) return;
+      store('pocketLang', id === 'auto' ? null : id);
+      sqlSaveText(); location.reload();
+    } }, h('span', { class: 'check' }, cur === id ? '✓' : ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, name))));
+  }
+  out.push(h('div', { class: 'sheet-note' }, tr('언어를 바꾸면 화면을 다시 불러옵니다')));
   return out;
 }
 

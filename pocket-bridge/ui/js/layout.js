@@ -104,7 +104,7 @@ function setStatus(status, ts) {
   $('#btn-stop').classList.toggle('hidden', status !== 'busy');
   if (status !== 'busy') {
     // Turn over: anything still marked running did not report a result.
-    for (const card of state.toolCards.values()) if (card.classList.contains('running')) finishTool(card, '결과 없음');
+    for (const card of state.toolCards.values()) if (card.classList.contains('running')) finishTool(card, tr('결과 없음'));
   }
   tick();
   updateKeepOn();
@@ -113,7 +113,7 @@ function setStatus(status, ts) {
 
 function fmtElapsed(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
-  return s < 60 ? s + '초' : Math.floor(s / 60) + '분 ' + String(s % 60).padStart(2, '0') + '초';
+  return s < 60 ? tr('{s}초', { s }) : tr('{m}분 {s}초', { m: Math.floor(s / 60), s: String(s % 60).padStart(2, '0') });
 }
 
 // Once a second: refresh the "working" bar and the elapsed time on running tools,
@@ -122,23 +122,23 @@ function tick() {
   const bar = $('#working');
   if (state.status !== 'busy') { bar.classList.add('hidden'); return; }
   const now = Date.now();
-  let what = 'Claude 작업 중';
+  let what = tr('Claude 작업 중');
   const pending = [...state.permCards.values()].some((c) => !c.classList.contains('done'));
   const running = [...state.toolCards.values()].filter((c) => c.classList.contains('running'));
   const doing = running.filter((c) => c.dataset.name !== 'TodoWrite');
-  if (pending) what = '승인을 기다리는 중';
+  if (pending) what = tr('승인을 기다리는 중');
   else if (doing.length) what = workingWords(doing[doing.length - 1]);
   if (!pending && state.todos) {
     const done = state.todos.filter((t) => t.status === 'completed').length;
     const cur = state.todos.find((t) => t.status === 'in_progress');
-    if (done < state.todos.length) what = `할 일 ${done}/${state.todos.length}` + (cur ? ' · ' + (cur.activeForm || cur.content) : '') + (doing.length ? ' · ' + toolLabel(doing[doing.length - 1].dataset.name) : '');
+    if (done < state.todos.length) what = tr('할 일 {done}/{all}', { done, all: state.todos.length }) + (cur ? ' · ' + (cur.activeForm || cur.content) : '') + (doing.length ? ' · ' + toolLabel(doing[doing.length - 1].dataset.name) : '');
   }
   $('#working-text').textContent = `${what} · ${fmtElapsed(now - (state.busySince || now))}`;
   bar.classList.remove('hidden');
   // A tool whose approval is still open has not started: say so instead of "실행 중".
   const waiting = new Set([...state.permCards.values()].filter((c) => c.answer).map((c) => c.toolUseId));
   for (const c of running) {
-    $('.tool-state', c).textContent = (waiting.has(c.dataset.id) ? '승인 대기 ' : '실행 중 ') + fmtElapsed(now - Number(c.dataset.start));
+    $('.tool-state', c).textContent = (waiting.has(c.dataset.id) ? tr('승인 대기') + ' ' : tr('실행 중') + ' ') + fmtElapsed(now - Number(c.dataset.start));
   }
   for (const g of new Set(running.map((c) => c.group).filter(Boolean))) updateGroup(g);
 }
@@ -152,7 +152,7 @@ async function pollProcs() {
   try {
     const { procs } = await api('GET', `/api/sessions/${state.sessionId}/procs`);
     if (!procs.length) { bar.classList.add('hidden'); return; }
-    $('#procs-text').textContent = `실행 중인 명령 ${procs.length}개 · ${procs[procs.length - 1].cmd}`;
+    $('#procs-text').textContent = tr('실행 중인 명령 {n}개', { n: procs.length }) + ' · ' + procs[procs.length - 1].cmd;
     bar.classList.remove('hidden');
   } catch { bar.classList.add('hidden'); }
 }

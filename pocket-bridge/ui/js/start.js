@@ -9,8 +9,8 @@ async function start() {
   if (!state.token) return askToken();
   try { state.info = await api('GET', '/api/info'); }
   catch (e) {
-    if (e.status === 401) { store('pocketToken', null); return askToken('토큰이 맞지 않습니다'); }
-    setHeader('브리지 연결 실패', e.message); return;
+    if (e.status === 401) { store('pocketToken', null); return askToken(tr('토큰이 맞지 않습니다')); }
+    setHeader(tr('브리지 연결 실패'), e.message); return;
   }
   $('#root-select').replaceChildren(...state.info.roots.map((r) => h('option', { value: r }, r)));
   loadModels();
@@ -31,7 +31,7 @@ async function start() {
 }
 
 function askToken(msg) {
-  if (NATIVE) { setHeader('앱에서 토큰을 받지 못했습니다', ''); return; }
+  if (NATIVE) { setHeader(tr('앱에서 토큰을 받지 못했습니다'), ''); return; }
   $('#token-dlg').classList.remove('hidden');
   if (msg) toast(msg);
 }
@@ -66,20 +66,22 @@ async function checkBridgeVersion() {
     if (!pageHasWork()) { sqlSaveText(); location.reload(); return; }
     if (state.versionNoted === v) return;
     state.versionNoted = v;
-    const msg = `브리지가 ${v}(으)로 바뀌었습니다. 화면을 새로 불러와야 새 기능이 보입니다`;
+    const msg = tr('브리지가 {v}(으)로 바뀌었습니다. 화면을 새로 불러와야 새 기능이 보입니다', { v });
     const reload = () => { sqlSaveText(); location.reload(); };
     if (state.sessionId) {
-      log().append(h('div', { class: 'sys' }, msg + ' ', h('button', { class: 'btn small', onclick: reload }, '새로 불러오기')));
+      log().append(h('div', { class: 'sys' }, msg + ' ', h('button', { class: 'btn small', onclick: reload }, tr('새로 불러오기'))));
       scrollDown(true);
-    } else toast(msg + ' (입력 중인 글을 비우거나 앱으로 돌아오면 다시 확인합니다)');
+    } else toast(msg + ' ' + tr('(입력 중인 글을 비우거나 앱으로 돌아오면 다시 확인합니다)'));
   } catch { /* not answering: the stream's reconnect looks again */ } finally { state.versionChecking = false; }
 }
 $('#btn-confirm').onclick = () => { closeOverlays(); openSheet('confirm', $('#btn-confirm')); };
+$('#btn-lang').onclick = () => { closeOverlays(); openSheet('lang', $('#btn-lang')); };
+$('#lang-mini').textContent = LANG === 'en' ? 'English' : '한국어';
 $('#btn-keepon').onclick = () => {
   keepOn.enabled = !keepOn.enabled;
   store('pocketKeepOn', keepOn.enabled ? '1' : '0');
   renderKeepOn(); updateKeepOn();
-  toast(keepOn.enabled ? 'Claude가 작업하는 동안 화면을 켜 둡니다' : '화면 켜두기를 껐습니다');
+  toast(keepOn.enabled ? tr('Claude가 작업하는 동안 화면을 켜 둡니다') : tr('화면 켜두기를 껐습니다'));
 };
 
 $('#btn-token').onclick = () => { store('pocketToken', $('#token-input').value.trim()); $('#token-dlg').classList.add('hidden'); start(); };
@@ -114,10 +116,10 @@ function voiceUi(on) {
   voice.on = on;
   clearTimeout(voice.guard);
   // Never stuck on "listening": a recognizer that goes quiet is dropped after a minute.
-  if (on) voice.guard = setTimeout(() => { if (voice.on) { voiceEnd(true); toast('음성 인식이 응답하지 않아 멈췄습니다.'); } }, 60000);
+  if (on) voice.guard = setTimeout(() => { if (voice.on) { voiceEnd(true); toast(tr('음성 인식이 응답하지 않아 멈췄습니다.')); } }, 60000);
   $('#btn-mic').classList.toggle('on', on);
   if (on) {
-    $('#input').placeholder = '듣는 중… 말을 마치면 잠시 멈추세요';
+    $('#input').placeholder = tr('듣는 중… 말을 마치면 잠시 멈추세요');
     $('#input').classList.remove('suggesting'); $('#btn-suggest').classList.add('hidden');
   } else renderSuggestion();
 }
@@ -143,7 +145,7 @@ window.pocketOnVoice = function (r) {
     // An empty final after partial text keeps what was shown.
     if (r.text) { input.value = voiceJoin(r.text); autosize(); }
     voiceUi(false);
-    if (input.value === voice.base) toast('알아듣지 못했습니다. 다시 말해 주세요.');
+    if (input.value === voice.base) toast(tr('알아듣지 못했습니다. 다시 말해 주세요.'));
     return;
   }
   // error / end: keep what was typed before, drop half-heard words
@@ -186,7 +188,7 @@ function slashUpdate() {
   slash.sel = Math.min(slash.sel, slash.shown.length - 1);
   pop.replaceChildren(...slash.shown.map((c, i) => h('button', { class: 'slash-row' + (i === slash.sel ? ' sel' : ''), role: 'option',
     onmousedown: (e) => e.preventDefault(), onclick: () => slashPick(c) },
-  h('span', { class: 'slash-name' }, '/' + c), SLASH_KO[c] ? h('span', { class: 'slash-desc' }, SLASH_KO[c]) : null)));
+  h('span', { class: 'slash-name' }, '/' + c), SLASH_KO[c] ? h('span', { class: 'slash-desc' }, tr(SLASH_KO[c])) : null)));
   pop.classList.remove('hidden');
 }
 function slashPick(c) {
@@ -339,17 +341,17 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   card.answer(k === 'y' ? 'allow' : 'deny');
 });
-const stop = () => api('POST', `/api/sessions/${state.sessionId}/interrupt`).then(() => toast('중지 요청을 보냈습니다')).catch((e) => toast(e.message));
+const stop = () => api('POST', `/api/sessions/${state.sessionId}/interrupt`).then(() => toast(tr('중지 요청을 보냈습니다'))).catch((e) => toast(e.message));
 $('#btn-stop').onclick = stop;
 $('#btn-stop2').onclick = stop;
 $('#btn-kill').onclick = async () => {
-  if (!confirm('이 세션에서 실행 중인 명령을 모두 종료할까요?')) return;
-  try { const r = await api('POST', `/api/sessions/${state.sessionId}/procs/kill`); toast(`${r.killed}개 종료`); setTimeout(pollProcs, 2500); }
+  if (!confirm(tr('이 세션에서 실행 중인 명령을 모두 종료할까요?'))) return;
+  try { const r = await api('POST', `/api/sessions/${state.sessionId}/procs/kill`); toast(tr('{n}개 종료', { n: r.killed })); setTimeout(pollProcs, 2500); }
   catch (e) { toast(e.message); }
 };
 $('#root-select').onchange = (e) => openDir(e.target.value);
 $('#btn-mkdir').onclick = async () => {
-  const name = prompt('새 폴더 이름'); if (!name) return;
+  const name = prompt(tr('새 폴더 이름')); if (!name) return;
   try { await api('POST', '/api/fs/mkdir', { path: state.filesPath + '/' + name }); openDir(state.filesPath); } catch (e) { toast(e.message); }
 };
 $('#upload').onchange = (e) => { uploadFiles([...e.target.files]); e.target.value = ''; };
@@ -374,7 +376,7 @@ $('#btn-sqlrun').onclick = () => {
   const v = t.ed.view;
   const sel = v ? v.state.selection.main : null;
   const what = sel && sel.from !== sel.to ? { sql: v.state.sliceDoc(sel.from, sel.to) } : { sql: t.ed.getText(), ...(sel ? { cursor: sel.head } : {}) };
-  if (!what.sql.trim()) { toast('실행할 SQL이 없습니다'); return; }
+  if (!what.sql.trim()) { toast(tr('실행할 SQL이 없습니다')); return; }
   sqlFromFile(t.path, what);
 };
 $('#btn-tabs').onclick = () => { if (!state.tabs.length) return; showViewer(); activateTab(activeTab() || state.tabs[state.tabs.length - 1]); };

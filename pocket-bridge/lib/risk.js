@@ -4,6 +4,8 @@
 // things and flag harmless ones: it decides when to ask, it does not block anything.
 'use strict';
 
+const { tr } = require('./i18n');
+
 const BASH_RULES = [
   [/\.pocket-bridge\/(token|sql\/secrets\.json)\b/, '브리지 토큰·DB 비밀번호 파일 접근'],
   [/\bgit\s+push\b[^;&|]*(\s--force\b|\s-f\b|\s--force-with-lease\b|\s\+\S)/, '강제 push (원격 기록을 덮어씀)'],
@@ -33,13 +35,13 @@ function permRisk(toolName, input) {
   const i = input && typeof input === 'object' ? input : {};
   if (toolName === 'Bash') {
     const cmd = String(i.command || '');
-    for (const [re, why] of BASH_RULES) if (re.test(cmd)) return why;
-    if (SENSITIVE.test(cmd) && WRITES_IN_SHELL.test(cmd)) return '민감한 설정·키 파일 변경';
+    for (const [re, why] of BASH_RULES) if (re.test(cmd)) return tr(why);
+    if (SENSITIVE.test(cmd) && WRITES_IN_SHELL.test(cmd)) return tr('민감한 설정·키 파일 변경');
     return null;
   }
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(toolName)) {
     const f = String(i.file_path || i.notebook_path || '');
-    if (SENSITIVE.test(f)) return '민감한 설정·키 파일 변경';
+    if (SENSITIVE.test(f)) return tr('민감한 설정·키 파일 변경');
     return null;
   }
   return null;

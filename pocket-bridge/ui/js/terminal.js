@@ -6,11 +6,11 @@
 
 // Called by the Android app after it uploaded shared files to the bridge.
 window.pocketOnShared = function (payload) {
-  if (payload.failed && payload.failed.length) toast('공유 실패: ' + payload.failed.join(', '));
+  if (payload.failed && payload.failed.length) toast(tr('공유 실패') + ': ' + payload.failed.join(', '));
   const parts = [];
   if (payload.text) parts.push(payload.text);
   for (const p of payload.paths || []) parts.push(p);
-  if (parts.length) insertText(parts.join('\n') + (payload.paths?.length ? '\n위 파일을 확인해 주세요.' : ''));
+  if (parts.length) insertText(parts.join('\n') + (payload.paths?.length ? '\n' + tr('위 파일을 확인해 주세요.') : ''));
 };
 
 // Called by the Android app on the back button. Return true when handled.
@@ -50,7 +50,7 @@ async function openTermViewInner(cwd) {
   $('#term-view').classList.remove('hidden');
   closeSheet();
   let T;
-  try { T = await loadTerm(); } catch { toast('터미널 화면을 불러오지 못했습니다'); closeTermView(); return; }
+  try { T = await loadTerm(); } catch { toast(tr('터미널 화면을 불러오지 못했습니다')); closeTermView(); return; }
   await syncTerms(T);
   if (cwd || !termState.list.some((t) => !t.gone)) await newTerm(cwd || currentCwd());
   else activateTerm(termActive() || termState.list[termState.list.length - 1]);
@@ -66,7 +66,7 @@ function closeTermView() {
 // before a page reload); mark the ones the bridge no longer has (it restarted).
 async function syncTerms(T) {
   let r;
-  try { r = await api('GET', '/api/term'); } catch (e) { toast('터미널 목록: ' + e.message); return; }
+  try { r = await api('GET', '/api/term'); } catch (e) { toast(tr('터미널 목록') + ': ' + e.message); return; }
   const known = new Set(r.terminals.map((x) => x.id));
   for (const t of termState.list) if (!known.has(t.id) && !t.gone) markTermGone(t, TERM_GONE);
   for (const x of r.terminals) if (!termState.list.some((t) => t.id === x.id)) attachTerm(T, x);
@@ -101,7 +101,7 @@ function attachTerm(T, info) {
 
 async function newTerm(cwd) {
   let T;
-  try { T = await loadTerm(); } catch { toast('터미널 화면을 불러오지 못했습니다'); return; }
+  try { T = await loadTerm(); } catch { toast(tr('터미널 화면을 불러오지 못했습니다')); return; }
   // Size the shell to the screen from the start: measure with a throwaway xterm.
   const probe = makeXterm(T);
   const dims = probe.fit.proposeDimensions() || { cols: 80, rows: 24 };
@@ -109,7 +109,7 @@ async function newTerm(cwd) {
   const cols = Math.min(Math.max(dims.cols || 80, 20), 500); const rows = Math.min(Math.max(dims.rows || 24, 5), 300);
   let info;
   try { info = await api('POST', '/api/term', { cwd, cols, rows }); }
-  catch (e) { toast(e.status === 429 ? '터미널은 4개까지 열 수 있습니다. 하나를 닫아 주세요' : '터미널을 열지 못했습니다: ' + e.message); renderTermTabs(); return; }
+  catch (e) { toast(e.status === 429 ? tr('터미널은 4개까지 열 수 있습니다. 하나를 닫아 주세요') : tr('터미널을 열지 못했습니다') + ': ' + e.message); renderTermTabs(); return; }
   const t = attachTerm(T, info);
   activateTerm(t);
 }
@@ -140,7 +140,7 @@ function fitTerm(t) {
 // Only the terminal on screen streams: the page has few connections to the bridge
 // (HTTP/1.1, 6 per host) and keystrokes need one. The others catch up from their
 // byte offset when shown again.
-const TERM_GONE = '브리지에 이 터미널이 없습니다 (브리지가 재시작되었거나 다른 화면에서 닫았습니다)';
+const TERM_GONE = tr('브리지에 이 터미널이 없습니다 (브리지가 재시작되었거나 다른 화면에서 닫았습니다)');
 const termWanted = (t) => !t.gone && termState.list.includes(t) && termShown() && termState.active === t.id;
 function stopTermStream(t) {
   clearTimeout(t.retry);
@@ -173,7 +173,7 @@ async function openTermStream(t) {
       return;
     }
     if ('exit' in m) {
-      if (!t.exited) t.term.write(`\r\n\x1b[2m[종료됨${m.exit != null ? ' · 코드 ' + m.exit : ''}]\x1b[0m\r\n`);
+      if (!t.exited) t.term.write(`\r\n\x1b[2m[${tr('종료됨')}${m.exit != null ? ' · ' + tr('코드 {n}', { n: m.exit }) : ''}]\x1b[0m\r\n`);
       t.exited = true; es.close(); t.es = null; renderTermTabs();
     }
   };
@@ -208,7 +208,7 @@ async function termFlush(t) {
     if (n < t.queue.length && /[\uD800-\uDBFF]/.test(t.queue[n - 1])) n--; // keep a surrogate pair together
     const data = t.queue.slice(0, n); t.queue = t.queue.slice(n);
     try { await api('POST', `/api/term/${t.id}/input`, { data }); }
-    catch (e) { if (e.status === 404 || e.status === 409) { t.queue = ''; if (e.status === 404) markTermGone(t, '터미널이 닫혔습니다'); } else toast('입력 전송 실패: ' + e.message); break; }
+    catch (e) { if (e.status === 404 || e.status === 409) { t.queue = ''; if (e.status === 404) markTermGone(t, tr('터미널이 닫혔습니다')); } else toast(tr('입력 전송 실패') + ': ' + e.message); break; }
   }
   t.sending = false;
 }
@@ -227,14 +227,14 @@ function renderTermTabs() {
     class: 'tab' + (t.id === termState.active ? ' on' : '') + (t.exited || t.pendingExit ? ' exited' : ''), role: 'tab',
     title: t.cwd, onclick: () => activateTerm(t),
   }, h('span', { class: 'tab-name' }, `${t.no} ${baseName(t.cwd) || '/'}`),
-  h('button', { class: 'tab-x', title: '터미널 닫기', onclick: (e) => { e.stopPropagation(); closeTerm(t); } }, '✕'))));
+  h('button', { class: 'tab-x', title: tr('터미널 닫기'), onclick: (e) => { e.stopPropagation(); closeTerm(t); } }, '✕'))));
   const on = bar.querySelector('.tab.on'); if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  if (!termState.list.length) $('#term-host').replaceChildren(h('div', { class: 'term-msg' }, '＋ 를 눌러 터미널을 여세요.'));
+  if (!termState.list.length) $('#term-host').replaceChildren(h('div', { class: 'term-msg' }, tr('＋ 를 눌러 터미널을 여세요.')));
   else { const m = $('#term-host .term-msg'); if (m) m.remove(); }
 }
 
 async function closeTerm(t) {
-  if (!t.exited && !confirm(`터미널 ${t.no}을(를) 닫을까요? 그 안에서 실행 중인 명령도 끝납니다.`)) return;
+  if (!t.exited && !confirm(tr('터미널 {n}을(를) 닫을까요? 그 안에서 실행 중인 명령도 끝납니다.', { n: t.no }))) return;
   if (!t.gone) { try { await api('DELETE', `/api/term/${t.id}`); } catch (e) { if (e.status !== 404) { toast(e.message); return; } } }
   if (t.es) t.es.close();
   clearTimeout(t.retry);
@@ -251,7 +251,7 @@ const TERM_KEYS = [
   ['↑', 'up'], ['↓', 'down'], ['←', 'left'], ['→', 'right'],
   ['Home', 'home'], ['End', 'end'], ['PgUp', '\x1b[5~'], ['PgDn', '\x1b[6~'],
   ['^D', '\x04'], ['^Z', '\x1a'], ['^L', '\x0c'], ['^R', '\x12'],
-  ['|', '|'], ['~', '~'], ['/', '/'], ['-', '-'], ['복사', 'copy'],
+  ['|', '|'], ['~', '~'], ['/', '/'], ['-', '-'], [tr('복사'), 'copy'],
 ];
 function termKey(k) {
   const t = termActive();
@@ -271,10 +271,10 @@ function termCopy(t) {
     for (let i = b.viewportY; i < b.viewportY + t.term.rows; i++) { const l = b.getLine(i); if (l) lines.push(l.translateToString(true)); }
     text = lines.join('\n').replace(/\n+$/, '');
   }
-  if (!text) { toast('복사할 글자가 없습니다'); return; }
+  if (!text) { toast(tr('복사할 글자가 없습니다')); return; }
   (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('no clipboard')))
-    .then(() => toast(t.term.hasSelection() ? '선택한 글자를 복사했습니다' : '화면의 글자를 복사했습니다'))
-    .catch(() => toast('복사하지 못했습니다'));
+    .then(() => toast(t.term.hasSelection() ? tr('선택한 글자를 복사했습니다') : tr('화면의 글자를 복사했습니다')))
+    .catch(() => toast(tr('복사하지 못했습니다')));
 }
 $('#term-keys').append(...TERM_KEYS.map(([label, k]) => h('button', {
   'data-k': k, onpointerdown: (e) => e.preventDefault(), onclick: () => termKey(k),
@@ -303,7 +303,7 @@ $('#btn-term-font').onclick = () => {
   store('pocketTermFont', String(termState.fontSize));
   for (const t of termState.list) t.term.options.fontSize = termState.fontSize;
   fitTerm(termActive());
-  toast('글자 크기 ' + termState.fontSize);
+  toast(tr('글자 크기') + ' ' + termState.fontSize);
 };
 new ResizeObserver(() => fitTerm(termActive())).observe($('#term-host'));
 

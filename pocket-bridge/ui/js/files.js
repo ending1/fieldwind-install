@@ -32,8 +32,8 @@ async function openDir(p) {
         h('span', { class: 'name' }, e.name + (e.type.endsWith('link') ? ' ↪' : '')),
         h('span', { class: 'meta' }, isDir ? '' : fmtSize(e.size), h('br'), e.mtime ? fmtTime(e.mtime) : ''));
     }));
-    if (!r.entries.length) $('#file-list').append(h('div', { class: 'sys' }, '빈 폴더'));
-  } catch (e) { toast('열기 실패: ' + e.message); }
+    if (!r.entries.length) $('#file-list').append(h('div', { class: 'sys' }, tr('빈 폴더')));
+  } catch (e) { toast(tr('열기 실패') + ': ' + e.message); }
 }
 
 // Re-read the open folder (files made by Claude, the terminal or git appear), keeping the scroll place.
@@ -66,16 +66,16 @@ async function fetchRaw(p, max) {
 
 // In the app: the phone opens the file with its own viewer app. In a browser: a download.
 async function openExternal(p) {
-  if (NATIVE && NATIVE.openExternal) { toast('여는 중…'); NATIVE.openExternal(p); return; }
+  if (NATIVE && NATIVE.openExternal) { toast(tr('여는 중…')); NATIVE.openExternal(p); return; }
   try {
     const blob = await fetchRaw(p, MAX_DOWNLOAD_BYTES);
-    if (!blob) { toast('파일이 너무 큽니다 (300MB 초과)'); return; }
+    if (!blob) { toast(tr('파일이 너무 큽니다 (300MB 초과)')); return; }
     const url = URL.createObjectURL(blob);
     const a = h('a', { href: url, download: baseName(p) }); document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-  } catch (e) { toast('내려받기 실패: ' + e.message); }
+  } catch (e) { toast(tr('내려받기 실패') + ': ' + e.message); }
 }
-window.pocketOnOpened = (r) => { if (r && !r.ok) toast('열지 못했습니다: ' + (r.error || '')); };
+window.pocketOnOpened = (r) => { if (r && !r.ok) toast(tr('열지 못했습니다') + ': ' + (r.error || '')); };
 
 // A file an add-on module can convert: convert, then hand the copy to the phone's apps.
 const extOutputs = new Set(); // converted copies: opened as they are, never offered for conversion again
@@ -85,32 +85,32 @@ function extNote(m, p, plain) {
   let done = null; // one conversion per note (a promise: two quick taps share it)
   const go = async (btn, asText) => {
     const was = btn.textContent;
-    btn.disabled = true; btn.textContent = '변환 중…';
+    btn.disabled = true; btn.textContent = tr('변환 중…');
     try {
       if (!done) { done = api('POST', '/api/ext/convert', { path: p }); done.catch(() => { done = null; }); }
       const r = await done;
       extOutputs.add(r.path);
       const readable = DOC_TEXT.test(r.path);
       if (asText && readable) { btn.disabled = false; btn.textContent = was; openFile(r.path, r.bytes); return; }
-      if (asText) toast('변환한 파일은 글자로 볼 수 없는 형식이라 앱으로 엽니다');
-      draw(h('div', null, `${r.label || '변환한 파일'} (${fmtSize(r.bytes)})`),
+      if (asText) toast(tr('변환한 파일은 글자로 볼 수 없는 형식이라 앱으로 엽니다'));
+      draw(h('div', null, `${r.label || tr('변환한 파일')} (${fmtSize(r.bytes)})`),
         r.steps && r.steps.length ? h('div', { class: 'sub' }, r.steps.join(' → ')) : null,
         h('div', { class: 'sub mono' }, r.path),
-        h('button', { class: 'btn primary', onclick: () => openExternal(r.path) }, NATIVE ? '휴대폰 앱으로 열기' : '내려받기'),
-        readable ? h('button', { class: 'btn', onclick: () => openFile(r.path, r.bytes) }, '글자로 보기') : null,
-        h('button', { class: 'btn', onclick: () => { openFiles(true); openDir(r.path.replace(/\/[^/]*$/, '')); } }, '폴더 보기'));
+        h('button', { class: 'btn primary', onclick: () => openExternal(r.path) }, NATIVE ? tr('휴대폰 앱으로 열기') : tr('내려받기')),
+        readable ? h('button', { class: 'btn', onclick: () => openFile(r.path, r.bytes) }, tr('글자로 보기')) : null,
+        h('button', { class: 'btn', onclick: () => { openFiles(true); openDir(r.path.replace(/\/[^/]*$/, '')); } }, tr('폴더 보기')));
       openExternal(r.path);
     } catch (e) { btn.disabled = false; btn.textContent = was; toast(e.message); }
   };
-  const btn = h('button', { class: 'btn primary', onclick: () => go(btn) }, '변환해서 열기');
-  const txt = h('button', { class: 'btn', onclick: () => go(txt, true) }, '글자로 보기');
-  draw(h('div', null, `${m.label} (${fmtSize(m.size)})`), h('div', { class: 'sub' }, `추가 모듈 "${m.module}"로 열 수 있습니다. 변환한 사본은 받은 파일 폴더의 converted에 7일 동안 둡니다.`), btn, txt,
-    h('button', { class: 'btn', onclick: () => openExternal(p) }, NATIVE ? '원본을 다른 앱으로' : '원본 내려받기'),
-    plain ? h('button', { class: 'btn', onclick: plain }, '그냥 열기') : null);
+  const btn = h('button', { class: 'btn primary', onclick: () => go(btn) }, tr('변환해서 열기'));
+  const txt = h('button', { class: 'btn', onclick: () => go(txt, true) }, tr('글자로 보기'));
+  draw(h('div', null, `${m.label} (${fmtSize(m.size)})`), h('div', { class: 'sub' }, tr('추가 모듈 "{m}"로 열 수 있습니다. 변환한 사본은 받은 파일 폴더의 converted에 7일 동안 둡니다.', { m: m.module })), btn, txt,
+    h('button', { class: 'btn', onclick: () => openExternal(p) }, NATIVE ? tr('원본을 다른 앱으로') : tr('원본 내려받기')),
+    plain ? h('button', { class: 'btn', onclick: plain }, tr('그냥 열기')) : null);
   return box;
 }
 
 function otherAppNote(text, p) {
   return h('div', { class: 'note open-note' }, h('div', null, text),
-    h('button', { class: 'btn primary', onclick: () => openExternal(p) }, NATIVE ? '휴대폰 앱으로 열기' : '내려받기'));
+    h('button', { class: 'btn primary', onclick: () => openExternal(p) }, NATIVE ? tr('휴대폰 앱으로 열기') : tr('내려받기')));
 }
