@@ -514,7 +514,7 @@ async function openStream(id) {
   catch (e) {
     if (e.status === 404) { // the bridge restarted and no longer has this session
       setStatus('exited');
-      log().append(h('div', { class: 'sys' }, tr('브리지가 재시작되어 세션이 닫혔습니다') + ' ',
+      log().append(h('div', { class: 'sys' }, tr('세션이 닫혔습니다 (오래 쉬었거나 브리지가 다시 시작됨)') + ' ',
         h('button', { class: 'btn small', onclick: () => resumeSession(id) }, tr('이어가기'))));
       scrollDown(true);
       return;
@@ -575,8 +575,17 @@ async function send() {
       body.attachId = 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
       rememberThumbs(body.attachId, images.map((a) => a.url));
     }
-    try { await api('POST', `/api/sessions/${state.sessionId}/messages`, body); }
-    catch (e) { if (body.attachId) sentThumbs.delete(body.attachId); throw e; }
+    try {
+      try { await api('POST', `/api/sessions/${state.sessionId}/messages`, body); }
+      catch (e) {
+        // The bridge closed it meanwhile (idle while the app was in the background, or a
+        // restart): open it again and send once more, instead of failing the message.
+        if (e.status !== 404) throw e;
+        await resumeSession(state.sessionId, true);
+        sys(tr('쉬는 동안 닫힌 대화를 다시 열었습니다'));
+        await api('POST', `/api/sessions/${state.sessionId}/messages`, body);
+      }
+    } catch (e) { if (body.attachId) sentThumbs.delete(body.attachId); throw e; }
     input.value = ''; autosize();
     // Only what was sent: anything added meanwhile stays. Sent photos' URLs now belong to the bubble.
     attach.items = attach.items.filter((a) => !items.includes(a));
