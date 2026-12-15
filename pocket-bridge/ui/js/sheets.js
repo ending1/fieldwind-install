@@ -533,10 +533,10 @@ function updateAppNow() {
     NATIVE.updateApp(i.app.url, i.app.sha256);
   } else if (NATIVE) {
     // Apps before 0.5.0: the link opens in the phone's browser, which downloads the APK.
-    upd.note = '브라우저에서 내려받은 PocketCode.apk 를 눌러 설치하세요.'; renderSheet();
+    upd.note = '브라우저에서 내려받은 FieldWind.apk 를 눌러 설치하세요.'; renderSheet();
     location.assign(i.app.url);
   } else {
-    upd.note = '휴대폰에서 설치 페이지의 PocketCode.apk 를 받으세요.'; renderSheet();
+    upd.note = '휴대폰에서 설치 페이지의 FieldWind.apk 를 받으세요.'; renderSheet();
   }
 }
 window.pocketOnAppUpdate = function (r) {

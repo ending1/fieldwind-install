@@ -18,7 +18,7 @@ Anthropic과 관계없는 비공식 개인 프로젝트입니다.
 
 ## 가장 쉬운 방법: 앱부터 설치
 
-1. 휴대폰 브라우저로 이 페이지를 열고 [`PocketCode.apk`](PocketCode.apk) → Download 를 눌러 설치합니다.
+1. 휴대폰 브라우저로 이 페이지를 열고 [`FieldWind.apk`](FieldWind.apk) → Download 를 눌러 설치합니다.
 2. FieldWind 앱을 열면 **설치 도우미**가 나옵니다.
    - [Termux 내려받아 설치] → 앱이 Termux를 받아 검사한 뒤 설치합니다.
    - [설치 명령 복사하고 Termux 열기] → Termux 화면을 길게 눌러 붙여넣기, Enter.
@@ -202,7 +202,7 @@ PC의 Claude Code에서 하던 대화를 휴대폰에서 이어 하거나, 휴�
 | `pocket-bridge/` | 휴대폰 안에서 Claude Code와 앱을 이어 주는 서버(Node.js)와 화면 |
 | `bridge.json` | 앱의 업데이트 메뉴가 읽는 최신 버전과 파일 목록 |
 | `bridge/`, `version.json` | 브리지 0.16 이하가 업데이트할 때 읽는 예전 위치(0.17.0에 고정, 거기서 다시 업데이트하면 최신으로) |
-| `PocketCode.apk` | 안드로이드 앱 (FieldWind, 예전 이름 그대로의 파일 이름: 이미 설치된 앱의 업데이트가 이 이름을 찾습니다) |
+| `FieldWind.apk` | 안드로이드 앱 |
 | `native/` | 가벼운 모드의 실행기(소스, 빌드한 파일, MIT 라이선스) |
 | `docs/` | 소개 문서와 사용자 가이드(PDF) |
 

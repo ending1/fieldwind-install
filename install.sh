@@ -629,7 +629,7 @@ fi
 has_app() { pm list packages 2>/dev/null | grep -qx 'package:com.pocketclaude.app'; }
 if has_app && ! ask "FieldWind 앱이 이미 있습니다. 최신 버전으로 다시 설치할까요?" n; then ok "FieldWind 앱 설치되어 있음"
 elif has_app || ask "FieldWind 앱(APK)을 내려받아 설치할까요?" y; then
-  if curl -fsSL --retry 3 -o "$HOME/PocketCode.apk" "$BASE/PocketCode.apk" >>"$LOG" 2>&1; then
+  if curl -fsSL --retry 3 -o "$HOME/FieldWind.apk" "$BASE/FieldWind.apk" >>"$LOG" 2>&1; then
     cat <<'EOF'
   - '출처를 알 수 없는 앱' 창이 뜨면 [설정] → 'Termux 허용'을 켜고 뒤로 오세요.
   - 설치 화면에서 [설치](이미 있으면 [업데이트])를 누르세요.
@@ -640,13 +640,13 @@ EOF
     installer=$(pm list packages 2>/dev/null | grep -o 'com\.[a-z.]*\.packageinstaller$' | head -1)
     for try in 1 2 3; do
       if [ -z "$installer" ] || ! am start -a android.intent.action.VIEW -t application/vnd.android.package-archive \
-          -d "content://com.termux.files$HOME/PocketCode.apk" -p "$installer" --grant-read-uri-permission >>"$LOG" 2>&1; then
-        termux-open "$HOME/PocketCode.apk" >>"$LOG" 2>&1 || true
+          -d "content://com.termux.files$HOME/FieldWind.apk" -p "$installer" --grant-read-uri-permission >>"$LOG" 2>&1; then
+        termux-open "$HOME/FieldWind.apk" >>"$LOG" 2>&1 || true
       fi
       # The installer screen is often closed after the 'unknown apps' setting is changed.
       ask "  앱 설치를 마쳤나요? (n 이면 설치 화면을 다시 엽니다)" y && break
     done
-  else echo "  APK 내려받기 실패. 브라우저로 $BASE/PocketCode.apk 를 받아 설치하세요."; fi
+  else echo "  APK 내려받기 실패. 브라우저로 $BASE/FieldWind.apk 를 받아 설치하세요."; fi
 fi
 
 step 6/6 "Claude 로그인"

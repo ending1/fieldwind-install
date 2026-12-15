@@ -104,7 +104,7 @@ async function updateCheck() {
     base: updateBase(),
     bridge: { current: Server.VERSION, latest: m.bridge, newer: versionNewer(m.bridge, Server.VERSION) },
     app: app ? { versionCode: Number(app.versionCode) || 0, versionName: String(app.versionName || ''),
-      url: `${updateBase()}/${String(app.file || 'PocketCode.apk').replace(/^\/+/, '')}`, sha256: String(app.sha256 || '') } : null,
+      url: `${updateBase()}/${String(app.file || 'FieldWind.apk').replace(/^\/+/, '')}`, sha256: String(app.sha256 || '') } : null,
   };
 }
 
