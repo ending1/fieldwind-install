@@ -315,55 +315,56 @@ claude_native() {
 
 # Steps 2-4 of the native mode (instead of Ubuntu): Termux packages, launcher, Claude, bridge.
 install_native() {
-  step 2/6 "Termux 개발 도구 설치 (가벼운 모드)"
-  local pk="git ripgrep curl util-linux poppler"
+  step 2/6 "$(L 'Termux 개발 도구 설치 (가벼운 모드)' 'Install Termux developer tools (light mode)')"
+  local pk="git ripgrep curl util-linux poppler" extra
+  extra=$(case ",$TOOLS," in *java*) printf ', Java';; esac)$(case ",$TOOLS," in *python*) printf ', Python';; esac)
   command -v node >/dev/null 2>&1 || pk="$pk nodejs-lts"
   case ",$TOOLS," in *,java21,*) pk="$pk openjdk-21 maven" ;; esac
   case ",$TOOLS," in *,java25,*) pk="$pk openjdk-25 maven" ;; esac
   case ",$TOOLS," in *,python,*) pk="$pk python" ;; esac
   echo "  설치 목록: $pk" >>"$LOG"
-  run "Node, git$(case ",$TOOLS," in *java*) printf ', Java';; esac)$(case ",$TOOLS," in *python*) printf ', Python';; esac) 설치 (3~10분)" pkg install -y -o Dpkg::Options::=--force-confnew $pk
-  run "glibc 저장소 추가" pkg install -y glibc-repo
-  run "glibc 설치 (Claude Code 실행용, 약 50MB)" bash -c 'pkg update -y -o Dpkg::Options::=--force-confnew && pkg install -y -o Dpkg::Options::=--force-confnew glibc-runner patchelf-glibc'
+  run "$(L "Node, git$extra 설치 (3~10분)" "Install Node, git$extra (3-10 min)")" pkg install -y -o Dpkg::Options::=--force-confnew $pk
+  run "$(L 'glibc 저장소 추가' 'Add the glibc repository')" pkg install -y glibc-repo
+  run "$(L 'glibc 설치 (Claude Code 실행용, 약 50MB)' 'Install glibc (runs Claude Code, about 50MB)')" bash -c 'pkg update -y -o Dpkg::Options::=--force-confnew && pkg install -y -o Dpkg::Options::=--force-confnew glibc-runner patchelf-glibc'
 
-  step 3/6 "Claude Code 설치 (가벼운 모드)"
+  step 3/6 "$(L 'Claude Code 설치 (가벼운 모드)' 'Install Claude Code (light mode)')"
   local rt=$PREFIX/libexec/claude-code-android f
   mkdir -p "$WORK/native"
   for f in launcher execpath.so; do
-    curl -fsSL --retry 3 -o "$WORK/native/$f" "$BASE/native/$f" >>"$LOG" 2>&1 || fail "실행기 내려받기 ($f)"
+    curl -fsSL --retry 3 -o "$WORK/native/$f" "$BASE/native/$f" >>"$LOG" 2>&1 || fail "$(L "실행기 내려받기 ($f)" "Launcher download ($f)")"
   done
   (cd "$WORK/native" && printf '%s  launcher\n%s  execpath.so\n' "$NATIVE_LAUNCHER_SHA" "$NATIVE_SHIM_SHA" | sha256sum -c --quiet -) >>"$LOG" 2>&1 \
-    || fail "실행기 확인 (내려받은 파일이 다릅니다)"
+    || fail "$(L '실행기 확인 (내려받은 파일이 다릅니다)' 'Launcher check (the downloaded file does not match)')"
   mkdir -p "$rt"
   install -m 755 "$WORK/native/launcher" "$rt/launcher.new" && mv -f "$rt/launcher.new" "$rt/launcher"
   install -m 644 "$WORK/native/execpath.so" "$rt/execpath.so.new" && mv -f "$rt/execpath.so.new" "$rt/execpath.so"
-  ok "실행기 설치 ($rt)"
+  ok "$(L "실행기 설치 ($rt)" "Launcher installed ($rt)")"
   # The claude wrapper is one of the bridge files (checked against the same SHA256SUMS list).
-  curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$BASE/pocket-bridge/SHA256SUMS" >>"$LOG" 2>&1 || fail "브리지 파일 목록 내려받기"
-  curl -fsSL --retry 3 -o "$WORK/claude.sh" "$BASE/pocket-bridge/lib/claude.sh" >>"$LOG" 2>&1 || fail "claude 명령 내려받기"
-  [ "$(sha256sum "$WORK/claude.sh" | cut -d' ' -f1)" = "$(awk '$2 == "lib/claude.sh" || $2 == "*lib/claude.sh" { print $1 }' "$WORK/SHA256SUMS")" ] || fail "claude 명령 확인 (내려받은 파일이 다릅니다)"
+  curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$BASE/pocket-bridge/SHA256SUMS" >>"$LOG" 2>&1 || fail "$(L '브리지 파일 목록 내려받기' 'Bridge file list download')"
+  curl -fsSL --retry 3 -o "$WORK/claude.sh" "$BASE/pocket-bridge/lib/claude.sh" >>"$LOG" 2>&1 || fail "$(L 'claude 명령 내려받기' 'claude command download')"
+  [ "$(sha256sum "$WORK/claude.sh" | cut -d' ' -f1)" = "$(awk '$2 == "lib/claude.sh" || $2 == "*lib/claude.sh" { print $1 }' "$WORK/SHA256SUMS")" ] || fail "$(L 'claude 명령 확인 (내려받은 파일이 다릅니다)' 'claude command check (the downloaded file does not match)')"
   install -m 755 "$WORK/claude.sh" "$PREFIX/bin/claude"
   if [ "$(cat "$HOME/.local/share/pocket-claude/current" 2>/dev/null)" = "$CLAUDE_VERSION" ] && claude --version 2>/dev/null | grep -q "^$CLAUDE_VERSION "; then
-    ok "Claude Code $CLAUDE_VERSION 이미 설치됨"
+    ok "$(L "Claude Code $CLAUDE_VERSION 이미 설치됨" "Claude Code $CLAUDE_VERSION already installed")"
   else
-    run "Claude Code $CLAUDE_VERSION 내려받기·확인 (약 400MB)" claude_native "$CLAUDE_VERSION"
+    run "$(L "Claude Code $CLAUDE_VERSION 내려받기·확인 (약 400MB)" "Download and check Claude Code $CLAUDE_VERSION (about 400MB)")" claude_native "$CLAUDE_VERSION"
   fi
 
   case ",$TOOLS," in *,java8,*)
-    run "JDK 8 (Temurin, 약 100MB)$(case ",$TOOLS," in *,java6,*) printf ' + Java 6 API 약 65MB';; esac)" \
+    run "$(L 'JDK 8 (Temurin, 약 100MB)' 'JDK 8 (Temurin, about 100MB)')$(case ",$TOOLS," in *,java6,*) L ' + Java 6 API 약 65MB' ' + Java 6 API, about 65MB';; esac)" \
       jdk8_native "$(case ",$TOOLS," in *,java6,*) echo 1;; esac)" ;;
   esac
   local prev_jdk new_default
   prev_jdk=$(readlink -f "$(command -v javac 2>/dev/null)" 2>/dev/null | sed -n 's|.*/java-\([0-9]*\)-openjdk.*|\1|p')
   new_default=${POCKET_JDK_DEFAULT:-${prev_jdk:-$NEW_JDK}}
   java_setup_native >"$WORK/java-setup.sh"
-  run "Java 설정 (jdk 전환 명령, Claude 안내)" env JDK_DEFAULT="$new_default" JDK_FALLBACK="${prev_jdk:-$NEW_JDK}" bash "$WORK/java-setup.sh"
+  run "$(L 'Java 설정 (jdk 전환 명령, Claude 안내)' 'Java setup (jdk switch command, notes for Claude)')" env JDK_DEFAULT="$new_default" JDK_FALLBACK="${prev_jdk:-$NEW_JDK}" bash "$WORK/java-setup.sh"
   if [ "${POCKET_LSP:-1}" != 0 ]; then
     local want_jls=
     case ",$TOOLS," in *,javals,*) want_jls=1 ;; esac
     [ -d "$HOME/.pocket-lsp/jdtls" ] && want_jls=1
     lsp_setup >"$WORK/lsp-setup.sh"
-    try_run "코드 자동완성 언어 서버 (Python·JS$([ -n "$want_jls" ] && printf ', Java'))" env WANT_JAVA_LS="$want_jls" bash "$WORK/lsp-setup.sh"
+    try_run "$(L '코드 자동완성 언어 서버' 'Code completion language servers') (Python, JS$([ -n "$want_jls" ] && printf ', Java'))" env WANT_JAVA_LS="$want_jls" bash "$WORK/lsp-setup.sh"
   fi
 }
 
@@ -378,6 +379,17 @@ export HOME=${HOME:-$TERMUX/home}
 export PATH=$PREFIX/bin:$PATH
 export TMPDIR=${TMPDIR:-$PREFIX/tmp}
 export LANG=${LANG:-en_US.UTF-8}
+# Language of the messages: FW_LANG=ko|en, else the phone's language (Korean for ko*,
+# English otherwise). Decided here in Termux (getprop is not there inside Ubuntu); exported
+# as FW_LANG for the scripts started from here.
+if [ -z "${FW_LANG:-}" ]; then
+  FW_LANG=$(getprop persist.sys.locale 2>/dev/null || true)
+  [ -n "$FW_LANG" ] || FW_LANG=$(getprop ro.product.locale 2>/dev/null || true)
+fi
+case "$FW_LANG" in ko*) FW_LANG=ko; EN= ;; *) FW_LANG=en; EN=1 ;; esac
+export FW_LANG
+# L '한국어' 'English': prints the one for the chosen language.
+L() { if [ -n "$EN" ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 LOG=$HOME/pocket-install.log
 WORK=$TMPDIR/pocket-install
 
@@ -385,9 +397,9 @@ c_step=$'\e[1;36m'; c_ok=$'\e[1;32m'; c_err=$'\e[1;31m'; c_off=$'\e[0m'
 step() { printf '\n%s[%s] %s%s\n' "$c_step" "$1" "$2" "$c_off"; echo "=== [$1] $2 $(date +%T)" >>"$LOG"; }
 ok() { printf '%s  ✓ %s%s\n' "$c_ok" "$1" "$c_off"; }
 fail() {
-  printf '\n%s설치가 중간에 멈췄습니다: %s%s\n' "$c_err" "$1" "$c_off"
-  echo "--- 로그 끝부분 ($LOG) ---"; tail -15 "$LOG" 2>/dev/null
-  echo; echo "인터넷 연결을 확인한 뒤 같은 명령을 다시 실행하면 이어서 설치됩니다."
+  printf '\n%s%s: %s%s\n' "$c_err" "$(L '설치가 중간에 멈췄습니다' 'The install stopped')" "$1" "$c_off"
+  echo "--- $(L "로그 끝부분 ($LOG)" "end of the log ($LOG)") ---"; tail -15 "$LOG" 2>/dev/null
+  echo; L '인터넷 연결을 확인한 뒤 같은 명령을 다시 실행하면 이어서 설치됩니다.' 'Check the internet connection and run the same command again: the install picks up where it stopped.'; echo
   exit 1
 }
 # Pause without external programs: during `pkg upgrade` the libraries of tools such as
@@ -400,7 +412,7 @@ run() {
   "$@" >>"$LOG" 2>&1 &
   local pid=$! n=0
   while kill -0 $pid 2>/dev/null; do pause 1; n=$((n + 1)); if [ $((n % 5)) -eq 0 ]; then printf '.'; fi; done
-  if wait $pid; then printf ' %s완료%s\n' "$c_ok" "$c_off"; else printf '\n'; fail "$what"; fi
+  if wait $pid; then printf ' %s%s%s\n' "$c_ok" "$(L 완료 done)" "$c_off"; else printf '\n'; fail "$what"; fi
 }
 # Like run, but a failure only warns: for optional parts (the install goes on).
 try_run() {
@@ -409,7 +421,7 @@ try_run() {
   "$@" >>"$LOG" 2>&1 &
   local pid=$! n=0
   while kill -0 $pid 2>/dev/null; do pause 1; n=$((n + 1)); if [ $((n % 5)) -eq 0 ]; then printf '.'; fi; done
-  if wait $pid; then printf ' %s완료%s\n' "$c_ok" "$c_off"; else printf ' 건너뜀 (나중에 같은 명령으로 다시 시도, 기록: %s)\n' "$LOG"; fi
+  if wait $pid; then printf ' %s%s%s\n' "$c_ok" "$(L 완료 done)" "$c_off"; else printf ' %s\n' "$(L "건너뜀 (나중에 같은 명령으로 다시 시도, 기록: $LOG)" "skipped (run the same command later to try again; log: $LOG)")"; fi
 }
 have_tty() { [ -r /dev/tty ] && [ -w /dev/tty ] && (exec </dev/tty) 2>/dev/null; }
 ask() {  # ask "question" default(y/n) -> returns 0 for yes
@@ -425,7 +437,7 @@ ub() { proot-distro login ubuntu -- "$@"; }
 npm_claude_retry() { npm_claude || { echo "npm failed; retrying with a clean cache"; ub npm cache clean --force; npm_claude; }; }
 
 if [ ! -d "$TERMUX/usr" ] || [ "$(id -u)" = 0 ]; then
-  echo "이 스크립트는 Android의 Termux 앱 안에서 실행해야 합니다."; exit 1
+  L '이 스크립트는 Android의 Termux 앱 안에서 실행해야 합니다.' 'Run this script inside the Termux app on Android.'; echo; exit 1
 fi
 mkdir -p "$WORK"
 echo "==== pocket-code install $(date)" >>"$LOG"
@@ -436,7 +448,15 @@ if command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock >/dev/null 2>
   trap 'pocket-bridge status >/dev/null 2>&1 || termux-wake-unlock >/dev/null 2>&1' EXIT
 fi
 
-cat <<'EOF'
+if [ -n "$EN" ]; then cat <<'EOF'
+
+  ==== FieldWind install ====
+  Termux + Claude Code
+  Takes 10-20 minutes. Wi-Fi and a charger are recommended.
+  The install keeps going with the screen off.
+  (If a window asks to let Termux always run in the background, tap [Allow])
+EOF
+else cat <<'EOF'
 
   ==== FieldWind 설치 ====
   Termux + Claude Code
@@ -444,6 +464,7 @@ cat <<'EOF'
   화면을 꺼도 설치는 계속됩니다.
   ('백그라운드에서 항상 실행' 허용 창이 뜨면 [허용]을 누르세요)
 EOF
+fi
 
 # ---- 0. how to run: the mode already installed, POCKET_MODE, or asked (first install)
 MODE_FILE=$HOME/.pocket-mode
@@ -451,27 +472,47 @@ OLD_MODE=$(cat "$MODE_FILE" 2>/dev/null || true)
 [ -z "$OLD_MODE" ] && command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- test -d /root/pocket-bridge >/dev/null 2>&1 && OLD_MODE=ubuntu
 MODE=${POCKET_MODE:-$OLD_MODE}
 if [ -z "$MODE" ] && have_tty && [ "${POCKET_YES:-}" != 1 ]; then
-  cat >/dev/tty <<'EOF'
+  if [ -n "$EN" ]; then cat >/dev/tty <<'EOF'
+
+Choose how to run
+  1) Standard mode (Ubuntu)  A normal Linux system. Best compatibility, Java 8 works too. About 1.5GB
+  2) Light mode (Termux)     Runs directly, no Ubuntu. Search and git are 10+ times faster, less space.
+                             Java 17, 21, 25 (Java 8 projects are built for Java 8 with 21). Experimental.
+EOF
+  else cat >/dev/tty <<'EOF'
 
 실행 방식을 고르세요
   1) 기본 모드 (Ubuntu)   보통 리눅스 환경. 호환성이 가장 좋고 Java 8도 됩니다. 약 1.5GB
   2) 가벼운 모드 (Termux)  Ubuntu 없이 바로 실행. 검색·git이 10배 이상 빠르고 공간을 덜 씁니다.
                            Java는 17·21·25 (Java 8 프로젝트는 21로 Java 8용 빌드). 시험 단계입니다.
 EOF
-  printf '번호 [1]: ' >/dev/tty
+  fi
+  printf '%s [1]: ' "$(L 번호 Number)" >/dev/tty
   read -r m </dev/tty || m=
   case "$m" in 2) MODE=native ;; *) MODE=ubuntu ;; esac
 fi
 case "$MODE" in native) ;; *) MODE=ubuntu ;; esac
 if [ -n "$OLD_MODE" ] && [ "$OLD_MODE" != "$MODE" ]; then
-  echo "  실행 방식을 바꿉니다: $OLD_MODE → $MODE (대화 기록과 프로젝트 폴더는 옮기지 않습니다)"
+  echo "  $(L "실행 방식을 바꿉니다: $OLD_MODE → $MODE (대화 기록과 프로젝트 폴더는 옮기지 않습니다)" "Switching how it runs: $OLD_MODE → $MODE (conversations and project folders are not moved)")"
 fi
-echo "  실행 방식: $([ "$MODE" = native ] && echo '가벼운 모드 (Termux)' || echo '기본 모드 (Ubuntu)')"
+echo "  $(L '실행 방식' 'Runs as'): $([ "$MODE" = native ] && L '가벼운 모드 (Termux)' 'light mode (Termux)' || L '기본 모드 (Ubuntu)' 'standard mode (Ubuntu)')"
 
 # ---- 1. developer tools to add
 TOOLS=${POCKET_TOOLS:-}
 if [ -z "$TOOLS" ] && have_tty && [ "${POCKET_YES:-}" != 1 ]; then
-  cat >/dev/tty <<'EOF'
+  if [ -n "$EN" ]; then cat >/dev/tty <<'EOF'
+
+Node.js, git, ripgrep and Claude Code are always installed.
+Choose extra developer tools (several with commas, e.g. 1,3)
+  1) Java 21 (JDK, LTS) + Maven
+  2) Java 25 (JDK, LTS) + Maven
+  3) Python 3 (pip, venv)
+  4) Java code completion (editor language server, about 50MB; adds 1 when there is no Java)
+  5) Java 8 + compiling for Java 6 (for older projects, about 170MB)
+  0) Nothing extra
+(JavaScript and TypeScript come with Node.js, and Python/JS/TS code completion is included)
+EOF
+  else cat >/dev/tty <<'EOF'
 
 기본으로 Node.js, git, ripgrep, Claude Code 가 설치됩니다.
 추가로 설치할 개발 도구를 고르세요 (여러 개는 쉼표로, 예: 1,3)
@@ -483,7 +524,8 @@ if [ -z "$TOOLS" ] && have_tty && [ "${POCKET_YES:-}" != 1 ]; then
   0) 추가 없음
 (JavaScript·TypeScript는 Node.js로 기본 설치되고, Python·JS·TS 코드 자동완성도 기본으로 들어갑니다)
 EOF
-  printf '번호 [0]: ' >/dev/tty
+  fi
+  printf '%s [0]: ' "$(L 번호 Number)" >/dev/tty
   read -r pick </dev/tty || pick=
   TOOLS=
   for n in $(echo "${pick:-0}" | tr ', ' '  '); do
@@ -508,31 +550,31 @@ case ",$TOOLS," in *,python,*) PKGS="$PKGS python3 python3-pip python3-venv" ;; 
 NEW_JDK=
 for v in 8 21 25; do case ",$TOOLS," in *,java$v,*) NEW_JDK=$v ;; esac; done
 case "${POCKET_JDK_DEFAULT:-}" in ''|*[!0-9]*) POCKET_JDK_DEFAULT= ;; esac
-echo "  추가 도구: ${TOOLS#,}" | sed 's/: $/: 없음/'
+echo "  $(L '추가 도구' 'Extra tools'): ${TOOLS#,}" | sed "s/: \$/: $(L 없음 none)/"
 
 # ---- 2. Termux
-step 1/6 "Termux 설정과 패키지"
+step 1/6 "$(L 'Termux 설정과 패키지' 'Termux settings and packages')"
 mkdir -p "$HOME/.termux"; touch "$HOME/.termux/termux.properties"
 if ! grep -q '^allow-external-apps *= *true' "$HOME/.termux/termux.properties"; then
   sed -i '/^allow-external-apps/d' "$HOME/.termux/termux.properties"
   echo 'allow-external-apps = true' >>"$HOME/.termux/termux.properties"
 fi
 command -v termux-reload-settings >/dev/null && termux-reload-settings >/dev/null 2>&1 || true
-ok "FieldWind 앱이 Termux에 명령을 보낼 수 있게 허용"
+ok "$(L 'FieldWind 앱이 Termux에 명령을 보낼 수 있게 허용' 'Let the FieldWind app send commands to Termux')"
 export DEBIAN_FRONTEND=noninteractive
 # A run cut off in the middle of an upgrade leaves packages half-configured; finish them first.
-run "이전 설치 정리" dpkg --configure -a --force-confnew
-run "패키지 목록 갱신" pkg update -y -o Dpkg::Options::=--force-confnew
-run "Termux 업데이트" bash -c 'yes | pkg upgrade -y -o Dpkg::Options::=--force-confnew'
+run "$(L '이전 설치 정리' 'Finish an earlier interrupted install')" dpkg --configure -a --force-confnew
+run "$(L '패키지 목록 갱신' 'Update the package lists')" pkg update -y -o Dpkg::Options::=--force-confnew
+run "$(L 'Termux 업데이트' 'Update Termux')" bash -c 'yes | pkg upgrade -y -o Dpkg::Options::=--force-confnew'
 if [ "$MODE" = native ]; then
   install_native
 else
-run "proot-distro 설치" pkg install -y proot-distro curl
+run "$(L 'proot-distro 설치' 'Install proot-distro')" pkg install -y proot-distro curl
 
 # ---- 3. Ubuntu
-step 2/6 "Ubuntu 설치"
-if ub true >/dev/null 2>&1; then ok "이미 설치되어 있음"
-else run "Ubuntu 내려받기 (약 100MB)" proot-distro install ubuntu; fi
+step 2/6 "$(L 'Ubuntu 설치' 'Install Ubuntu')"
+if ub true >/dev/null 2>&1; then ok "$(L '이미 설치되어 있음' 'Already installed')"
+else run "$(L 'Ubuntu 내려받기 (약 100MB)' 'Download Ubuntu (about 100MB)')" proot-distro install ubuntu; fi
 # DNS: some mobile networks drop one of the two answers when IPv4 and IPv6 addresses are
 # asked for at once, and every lookup then waits the 5 s timeout. single-request-reopen
 # lets glibc notice the lost answer and ask again at once (the bridge launcher does the
@@ -540,24 +582,25 @@ else run "Ubuntu 내려받기 (약 100MB)" proot-distro install ubuntu; fi
 ub sh -c '[ -f /etc/resolv.conf ] && [ ! -L /etc/resolv.conf ] && ! grep -q single-request /etc/resolv.conf && echo "options single-request-reopen" >>/etc/resolv.conf' >>"$LOG" 2>&1 || :
 
 # ---- 4. tools inside Ubuntu
-step 3/6 "개발 도구 설치 (Ubuntu 안)"
-run "apt 목록 갱신" ub env DEBIAN_FRONTEND=noninteractive apt-get update -q
+step 3/6 "$(L '개발 도구 설치 (Ubuntu 안)' 'Install developer tools (inside Ubuntu)')"
+run "$(L 'apt 목록 갱신' 'Update the apt lists')" ub env DEBIAN_FRONTEND=noninteractive apt-get update -q
 # Default JDK after this run: the one asked for, else the current default (a rerun, or the
 # app adding a tool, must not switch it; installing a JDK can move java/javac in auto mode),
 # else the newest JDK chosen now.
 PREV_JDK=$(ub sh -c 'readlink -f "$(command -v javac)"' 2>/dev/null | sed -n 's|.*/java-\([0-9]*\)-openjdk.*|\1|p')
 JDK_DEFAULT=${POCKET_JDK_DEFAULT:-${PREV_JDK:-$NEW_JDK}}
 echo "  설치 목록: $PKGS" >>"$LOG"
-run "Node, git$(case ",$TOOLS," in *java*) printf ', Java';; esac)$(case ",$TOOLS," in *python*) printf ', Python';; esac) 설치 (5~15분)" ub env DEBIAN_FRONTEND=noninteractive apt-get install -y -q $PKGS
-if [ "$(ub claude --version 2>/dev/null | cut -d' ' -f1)" = "$CLAUDE_VERSION" ]; then ok "Claude Code $CLAUDE_VERSION 이미 설치됨"
+EXTRA=$(case ",$TOOLS," in *java*) printf ', Java';; esac)$(case ",$TOOLS," in *python*) printf ', Python';; esac)
+run "$(L "Node, git$EXTRA 설치 (5~15분)" "Install Node, git$EXTRA (5-15 min)")" ub env DEBIAN_FRONTEND=noninteractive apt-get install -y -q $PKGS
+if [ "$(ub claude --version 2>/dev/null | cut -d' ' -f1)" = "$CLAUDE_VERSION" ]; then ok "$(L "Claude Code $CLAUDE_VERSION 이미 설치됨" "Claude Code $CLAUDE_VERSION already installed")"
 else
   # npm's cache rename sometimes fails under proot (ENOENT); one retry with a clean cache fixes it.
   npm_claude() { ub npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@$CLAUDE_VERSION"; }
-  run "Claude Code $CLAUDE_VERSION 설치" npm_claude_retry
+  run "$(L "Claude Code $CLAUDE_VERSION 설치" "Install Claude Code $CLAUDE_VERSION")" npm_claude_retry
 fi
 if [ -n "$JDK_DEFAULT" ] || ub test -d /usr/lib/jvm; then
   java_setup >"$WORK/java-setup.sh"
-  run "Java 설정 (jdk 전환 명령$(case ",$TOOLS," in *,java6,*) printf ', Java 6 API 약 65MB';; esac))" \
+  run "$(L 'Java 설정 (jdk 전환 명령' 'Java setup (jdk switch command')$(case ",$TOOLS," in *,java6,*) L ', Java 6 API 약 65MB' ', Java 6 API, about 65MB';; esac))" \
     proot-distro login ubuntu --bind "$WORK:/mnt/pw" -- env JDK_DEFAULT="$JDK_DEFAULT" JDK_FALLBACK="${PREV_JDK:-$NEW_JDK}" \
       WANT_JDK6="$(case ",$TOOLS," in *,java6,*) echo 1;; esac)" bash /mnt/pw/java-setup.sh
 fi
@@ -567,23 +610,23 @@ if [ "${POCKET_LSP:-1}" != 0 ]; then
   case ",$TOOLS," in *,javals,*) WANT_JAVA_LS=1 ;; esac
   ub test -d /root/.pocket-lsp/jdtls && WANT_JAVA_LS=1  # keep an installed one up to date
   lsp_setup >"$WORK/lsp-setup.sh"
-  try_run "코드 자동완성 언어 서버 (Python·JS$([ -n "$WANT_JAVA_LS" ] && printf ', Java'), 약 $([ -n "$WANT_JAVA_LS" ] && echo 115 || echo 65)MB)" \
+  try_run "$(L '코드 자동완성 언어 서버' 'Code completion language servers') (Python, JS$([ -n "$WANT_JAVA_LS" ] && printf ', Java'), $(L 약 about) $([ -n "$WANT_JAVA_LS" ] && echo 115 || echo 65)MB)" \
     proot-distro login ubuntu --bind "$WORK:/mnt/pw" -- env WANT_JAVA_LS="$WANT_JAVA_LS" bash /mnt/pw/lsp-setup.sh
 fi
 fi  # ubuntu mode
 
 # ---- 5. bridge
-step 4/6 "Pocket 브리지 설치"
+step 4/6 "$(L 'Pocket 브리지 설치' 'Install the Pocket bridge')"
 rm -rf "$WORK/pb"; mkdir -p "$WORK/pb"
 # SHA256SUMS lists every bridge file with its hash; download each one and check them all.
-curl -fsSL --retry 3 -o "$WORK/pb/SHA256SUMS" "$BASE/pocket-bridge/SHA256SUMS" >>"$LOG" 2>&1 || fail "브리지 파일 목록 내려받기"
+curl -fsSL --retry 3 -o "$WORK/pb/SHA256SUMS" "$BASE/pocket-bridge/SHA256SUMS" >>"$LOG" 2>&1 || fail "$(L '브리지 파일 목록 내려받기' 'Bridge file list download')"
 for f in $(awk '{ sub(/^[*]/, "", $2); print $2 }' "$WORK/pb/SHA256SUMS"); do
-  case "$f" in /*|*..*) fail "브리지 파일 목록이 이상합니다 ($f)" ;; esac
+  case "$f" in /*|*..*) fail "$(L "브리지 파일 목록이 이상합니다 ($f)" "The bridge file list looks wrong ($f)")" ;; esac
   mkdir -p "$(dirname "$WORK/pb/$f")"
-  curl -fsSL --retry 3 -o "$WORK/pb/$f" "$BASE/pocket-bridge/$f" >>"$LOG" 2>&1 || fail "브리지 파일 내려받기 ($f)"
+  curl -fsSL --retry 3 -o "$WORK/pb/$f" "$BASE/pocket-bridge/$f" >>"$LOG" 2>&1 || fail "$(L "브리지 파일 내려받기 ($f)" "Bridge file download ($f)")"
 done
-(cd "$WORK/pb" && sha256sum -c --quiet SHA256SUMS) >>"$LOG" 2>&1 || fail "브리지 파일 확인 (내려받은 파일이 손상됨, 다시 실행해 주세요)"
-ok "브리지 파일 내려받음"
+(cd "$WORK/pb" && sha256sum -c --quiet SHA256SUMS) >>"$LOG" 2>&1 || fail "$(L '브리지 파일 확인 (내려받은 파일이 손상됨, 다시 실행해 주세요)' 'Bridge file check (a downloaded file is damaged; please run again)')"
+ok "$(L '브리지 파일 내려받음' 'Bridge files downloaded')"
 # Copies the bridge into $1 (the home where it runs: /root in Ubuntu, the Termux home).
 bridge_copy() { cat <<'BRIDGE_COPY'
 set -e
@@ -607,35 +650,41 @@ BRIDGE_COPY
 bridge_copy >"$WORK/bridge-copy.sh"
 pocket-bridge stop >>"$LOG" 2>&1 || true  # the running one may be the other mode's
 if [ "$MODE" = native ]; then
-  PB_BASE="$BASE" bash "$WORK/bridge-copy.sh" "$HOME" "$WORK/pb" >>"$LOG" 2>&1 || fail "브리지 파일 복사"
+  PB_BASE="$BASE" bash "$WORK/bridge-copy.sh" "$HOME" "$WORK/pb" >>"$LOG" 2>&1 || fail "$(L '브리지 파일 복사' 'Bridge file copy')"
 else
   cp "$WORK/bridge-copy.sh" "$WORK/pb/.bridge-copy.sh"
-  proot-distro login ubuntu --bind "$WORK/pb:/mnt/pb" -- env PB_BASE="$BASE" bash /mnt/pb/.bridge-copy.sh /root /mnt/pb >>"$LOG" 2>&1 || fail "브리지 파일 복사"
+  proot-distro login ubuntu --bind "$WORK/pb:/mnt/pb" -- env PB_BASE="$BASE" bash /mnt/pb/.bridge-copy.sh /root /mnt/pb >>"$LOG" 2>&1 || fail "$(L '브리지 파일 복사' 'Bridge file copy')"
 fi
 echo "$MODE" >"$MODE_FILE"
 cp "$WORK/pb/pocket-bridge.sh" "$PREFIX/bin/pocket-bridge"; chmod 755 "$PREFIX/bin/pocket-bridge"
-run "브리지 시작" pocket-bridge restart
+run "$(L '브리지 시작' 'Start the bridge')" pocket-bridge restart
 
 # ---- 6. phone storage, app, login (questions)
-step 5/6 "휴대폰 연결"
-if [ -d "$HOME/storage" ]; then ok "저장공간 권한 있음"
-elif ask "휴대폰 저장공간(사진, 다운로드 폴더 등)을 Claude가 읽고 쓰게 할까요?" y; then
-  echo "  잠시 후 뜨는 권한 창에서 [허용]을 눌러 주세요."
+step 5/6 "$(L '휴대폰 연결' 'Phone access')"
+if [ -d "$HOME/storage" ]; then ok "$(L '저장공간 권한 있음' 'Storage permission already granted')"
+elif ask "$(L '휴대폰 저장공간(사진, 다운로드 폴더 등)을 Claude가 읽고 쓰게 할까요?' 'Let Claude read and write phone storage (photos, Download folder, etc.)?')" y; then
+  echo "  $(L '잠시 후 뜨는 권한 창에서 [허용]을 눌러 주세요.' 'Tap [Allow] in the permission window that opens in a moment.')"
   termux-setup-storage >>"$LOG" 2>&1 || true
   # The bridge adds /sdcard as a root only if it can see it at start, so wait for the answer.
   n=0; while [ ! -d "$HOME/storage/shared" ] && [ $n -lt 60 ]; do pause 1; n=$((n + 1)); done
-  if [ -d "$HOME/storage/shared" ]; then ok "저장공간 권한 허용됨"; else echo "  권한이 허용되지 않았습니다. 나중에 Termux에서 termux-setup-storage 를 실행하면 됩니다."; fi
-  run "브리지 다시 시작" pocket-bridge restart
+  if [ -d "$HOME/storage/shared" ]; then ok "$(L '저장공간 권한 허용됨' 'Storage permission granted')"; else echo "  $(L '권한이 허용되지 않았습니다. 나중에 Termux에서 termux-setup-storage 를 실행하면 됩니다.' 'Permission not granted. You can run termux-setup-storage in Termux later.')"; fi
+  run "$(L '브리지 다시 시작' 'Restart the bridge')" pocket-bridge restart
 fi
 has_app() { pm list packages 2>/dev/null | grep -qx 'package:com.pocketclaude.app'; }
-if has_app && ! ask "FieldWind 앱이 이미 있습니다. 최신 버전으로 다시 설치할까요?" n; then ok "FieldWind 앱 설치되어 있음"
-elif has_app || ask "FieldWind 앱(APK)을 내려받아 설치할까요?" y; then
+if has_app && ! ask "$(L 'FieldWind 앱이 이미 있습니다. 최신 버전으로 다시 설치할까요?' 'The FieldWind app is already installed. Reinstall the latest version?')" n; then ok "$(L 'FieldWind 앱 설치되어 있음' 'FieldWind app installed')"
+elif has_app || ask "$(L 'FieldWind 앱(APK)을 내려받아 설치할까요?' 'Download and install the FieldWind app (APK)?')" y; then
   if curl -fsSL --retry 3 --speed-limit 1024 --speed-time 60 -o "$HOME/FieldWind.apk" "$BASE/FieldWind.apk" >>"$LOG" 2>&1; then
-    cat <<'EOF'
+    if [ -n "$EN" ]; then cat <<'EOF'
+  - If an 'unknown apps' window appears, tap [Settings], turn on 'Allow from this source' for Termux and come back.
+  - On the install screen tap [Install] ([Update] if the app is already there).
+  - If an 'Open with' window appears, choose [Package installer].
+EOF
+    else cat <<'EOF'
   - '출처를 알 수 없는 앱' 창이 뜨면 [설정] → 'Termux 허용'을 켜고 뒤로 오세요.
   - 설치 화면에서 [설치](이미 있으면 [업데이트])를 누르세요.
   - '다음으로 열기' 창이 뜨면 [패키지 설치 프로그램]을 고르세요.
 EOF
+    fi
     # Open the system installer directly: termux-open shows an 'Open with' chooser that lists
     # Termux itself, which is easy to pick by mistake. Fall back to termux-open.
     installer=$(pm list packages 2>/dev/null | grep -o 'com\.[a-z.]*\.packageinstaller$' | head -1)
@@ -645,23 +694,23 @@ EOF
         termux-open "$HOME/FieldWind.apk" >>"$LOG" 2>&1 || true
       fi
       # The installer screen is often closed after the 'unknown apps' setting is changed.
-      ask "  앱 설치를 마쳤나요? (n 이면 설치 화면을 다시 엽니다)" y && break
+      ask "  $(L '앱 설치를 마쳤나요? (n 이면 설치 화면을 다시 엽니다)' 'Finished installing the app? (n opens the install screen again)')" y && break
     done
-  else echo "  APK 내려받기 실패. 브라우저로 $BASE/FieldWind.apk 를 받아 설치하세요."; fi
+  else echo "  $(L "APK 내려받기 실패. 브라우저로 $BASE/FieldWind.apk 를 받아 설치하세요." "APK download failed. Download $BASE/FieldWind.apk in a browser and install it.")"; fi
 fi
 
-step 6/6 "Claude 로그인"
+step 6/6 "$(L 'Claude 로그인' 'Claude login')"
 # The app has its own sign-in screen (bridge 0.8): no need to paste codes into Termux.
-if { [ "$MODE" = native ] && [ -s "$HOME/.claude/.credentials.json" ]; } || { [ "$MODE" = ubuntu ] && ub test -s /root/.claude/.credentials.json; }; then ok "이미 로그인되어 있음"
+if { [ "$MODE" = native ] && [ -s "$HOME/.claude/.credentials.json" ]; } || { [ "$MODE" = ubuntu ] && ub test -s /root/.claude/.credentials.json; }; then ok "$(L '이미 로그인되어 있음' 'Already logged in')"
 else
-  echo "  FieldWind 앱을 열면 로그인 화면이 나옵니다. 앱에서 로그인하세요."
-  if [ "$MODE" = native ]; then echo "  (Termux에서 하려면:  claude auth login)"
-  else echo "  (Termux에서 하려면:  proot-distro login ubuntu -- claude auth login)"; fi
+  echo "  $(L 'FieldWind 앱을 열면 로그인 화면이 나옵니다. 앱에서 로그인하세요.' 'Open the FieldWind app: it shows a login screen. Log in there.')"
+  if [ "$MODE" = native ]; then echo "  ($(L 'Termux에서 하려면' 'To log in from Termux'):  claude auth login)"
+  else echo "  ($(L 'Termux에서 하려면' 'To log in from Termux'):  proot-distro login ubuntu -- claude auth login)"; fi
 fi
 
-printf '\n%s설치 완료!%s FieldWind 앱을 열어 사용하세요.\n' "$c_ok" "$c_off"
-echo "  - 브리지 관리: pocket-bridge start | stop | status"
-echo "  - 도구 추가/업데이트: 같은 설치 명령을 다시 실행"
-echo "  - 설치 기록: $LOG"
+printf '\n%s%s%s %s\n' "$c_ok" "$(L '설치 완료!' 'Install complete!')" "$c_off" "$(L 'FieldWind 앱을 열어 사용하세요.' 'Open the FieldWind app to start.')"
+echo "  - $(L '브리지 관리' 'Manage the bridge'): pocket-bridge start | stop | status"
+echo "  - $(L '도구 추가/업데이트: 같은 설치 명령을 다시 실행' 'Add tools / update: run the same install command again')"
+echo "  - $(L '설치 기록' 'Install log'): $LOG"
 }
 main "$@"

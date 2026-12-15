@@ -13,6 +13,11 @@ const LANG = (() => {
   return /^ko\b/i.test(l) ? 'ko' : 'en';
 })();
 document.documentElement.lang = LANG;
+// The Android app's own texts (notifications) follow the same choice ('' = automatic).
+try {
+  let pick = ''; try { pick = localStorage.getItem('pocketLang') || ''; } catch { /* private mode */ }
+  if (window.PocketNative && window.PocketNative.setLang) window.PocketNative.setLang(pick === 'ko' || pick === 'en' ? pick : '');
+} catch { /* older app */ }
 
 const I18N_EN = Object.create(null); // filled by i18n-en.js
 const i18nMissing = new Set(); // English mode: texts without English (for checking)

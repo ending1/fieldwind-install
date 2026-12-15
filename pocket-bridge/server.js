@@ -44,7 +44,7 @@ const Native = require('./lib/native');
 const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 
-const VERSION = '0.37.0';
+const VERSION = '0.37.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
