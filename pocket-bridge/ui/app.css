@@ -289,7 +289,7 @@ body.files-open #pane-right { transform: none; }
 #ed-bar .icon-btn { width: 36px; height: 34px; font-size: 18px; }
 #ed-bar .icon-btn:disabled { opacity: .35; }
 #ed-bar #btn-diff { margin-left: auto; }
-#ed-bar .btn, .viewer-sub .btn, .ed-note .btn { flex: none; white-space: nowrap; }
+#ed-bar .btn, .viewer-sub .btn, .ed-note .btn, .db-info .btn { flex: none; white-space: nowrap; }
 .ed-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12.5px; border-bottom: 1px solid var(--line); }
 .ed-note > span { flex: 1 1 160px; }
 .ed-note.warn { background: #4a3a1c; } .ed-note.info { background: #22343a; }
