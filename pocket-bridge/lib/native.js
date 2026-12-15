@@ -50,6 +50,31 @@ function ensureSettings(file = path.join(process.env.CLAUDE_CONFIG_DIR || path.j
   return { ok: true, changed: true, backup };
 }
 
+// $PREFIX/bin/claude follows lib/claude.sh, so bridge updates carry wrapper changes. Only a
+// wrapper this installed is replaced (it names FieldWind native mode), never a user's own.
+const WRAPPER_MARK = 'FieldWind native mode';
+function ensureWrapper(src = path.join(__dirname, 'claude.sh'), dest = path.join(TERMUX_PREFIX, 'bin', 'claude')) {
+  let want;
+  try { want = fs.readFileSync(src, 'utf8').replace(/\r\n/g, '\n'); } catch (e) { return { ok: false, why: 'no ' + src }; }
+  let have = null;
+  try { have = fs.readFileSync(dest, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') return { ok: false, why: e.message }; }
+  if (have === want) return { ok: true, changed: false };
+  if (have != null && !have.includes(WRAPPER_MARK)) return { ok: false, why: dest + ' is not the FieldWind wrapper; left alone' };
+  const tmp = `${dest}.pocket-tmp-${process.pid}`;
+  fs.writeFileSync(tmp, want, { mode: 0o755 });
+  fs.chmodSync(tmp, 0o755);
+  fs.renameSync(tmp, dest);
+  return { ok: true, changed: true };
+}
+
+// The wrapper's last start check (lib/claude.sh writes it): "<date> <time> ok|fallback|fail ...".
+function lastCheck() {
+  try {
+    const m = /^(\S+ \S+) (ok|fallback|fail) (\S+)(?: (\S+))?/.exec(fs.readFileSync(path.join(CLAUDE_HOME, 'check'), 'utf8'));
+    return m ? { at: m[1], result: m[2], version: m[3], now: m[4] || null } : null;
+  } catch { return null; }
+}
+
 // For the health check: is the native runtime there, and which Claude version is picked.
 function runtimeStatus() {
   const has = (p) => { try { fs.accessSync(p); return true; } catch { return false; } };
@@ -61,11 +86,17 @@ function runtimeStatus() {
     termuxExec: Boolean(termuxExecLib()),
     current,
     payload: current ? has(path.join(CLAUDE_HOME, 'versions', current)) : false,
+    check: lastCheck(),
   };
 }
 
 function init() {
   if (!NATIVE) return;
+  try {
+    const w = ensureWrapper();
+    if (!w.ok) log('native: claude wrapper not updated:', w.why);
+    else if (w.changed) log('native: claude wrapper updated from lib/claude.sh');
+  } catch (e) { log('native: claude wrapper not updated:', e.message); }
   const r = ensureSettings();
   if (!r.ok) log('native: Claude settings not updated:', r.why);
   else if (r.changed) log('native: Claude settings updated (LD_PRELOAD for commands, autoUpdates off)' + (r.backup ? '; old copy ' + r.backup : ''));
@@ -74,6 +105,8 @@ function init() {
 module.exports.CLAUDE_HOME = CLAUDE_HOME;
 module.exports.RUNTIME_DIR = RUNTIME_DIR;
 module.exports.ensureSettings = ensureSettings;
+module.exports.ensureWrapper = ensureWrapper;
+module.exports.lastCheck = lastCheck;
 module.exports.init = init;
 module.exports.runtimeStatus = runtimeStatus;
 module.exports.termuxExecLib = termuxExecLib;

@@ -340,8 +340,8 @@ install_native() {
   ok "실행기 설치 ($rt)"
   # The claude wrapper is one of the bridge files (checked against the same SHA256SUMS list).
   curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$BASE/pocket-bridge/SHA256SUMS" >>"$LOG" 2>&1 || fail "브리지 파일 목록 내려받기"
-  curl -fsSL --retry 3 -o "$WORK/claude.sh" "$BASE/pocket-bridge/native/claude.sh" >>"$LOG" 2>&1 || fail "claude 명령 내려받기"
-  [ "$(sha256sum "$WORK/claude.sh" | cut -d' ' -f1)" = "$(awk '$2 == "native/claude.sh" || $2 == "*native/claude.sh" { print $1 }' "$WORK/SHA256SUMS")" ] || fail "claude 명령 확인 (내려받은 파일이 다릅니다)"
+  curl -fsSL --retry 3 -o "$WORK/claude.sh" "$BASE/pocket-bridge/lib/claude.sh" >>"$LOG" 2>&1 || fail "claude 명령 내려받기"
+  [ "$(sha256sum "$WORK/claude.sh" | cut -d' ' -f1)" = "$(awk '$2 == "lib/claude.sh" || $2 == "*lib/claude.sh" { print $1 }' "$WORK/SHA256SUMS")" ] || fail "claude 명령 확인 (내려받은 파일이 다릅니다)"
   install -m 755 "$WORK/claude.sh" "$PREFIX/bin/claude"
   if [ "$(cat "$HOME/.local/share/pocket-claude/current" 2>/dev/null)" = "$CLAUDE_VERSION" ] && claude --version 2>/dev/null | grep -q "^$CLAUDE_VERSION "; then
     ok "Claude Code $CLAUDE_VERSION 이미 설치됨"
