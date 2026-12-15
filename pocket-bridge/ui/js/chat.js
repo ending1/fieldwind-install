@@ -258,6 +258,12 @@ function alwaysChoices(p) {
 function addPermCard(p) {
   if (state.permCards.has(p.requestId)) return;
   const answer = async (behavior, extra) => {
+    if (behavior === 'allow') {
+      const why = p.risk || (extra && extra.always ? '계속 허용 설정' : null);
+      const i = p.input || {};
+      const what = `${p.toolName}: ${String(i.command || i.file_path || i.notebook_path || i.url || '').slice(0, 280)}`;
+      if (!await confirmAllow(why, what)) return;
+    }
     for (const b of card.querySelectorAll('button')) b.disabled = true;
     try { await api('POST', `/api/sessions/${state.sessionId}/permissions/${encodeURIComponent(p.requestId)}`, { behavior, ...extra }); }
     catch (e) { toast('응답 실패: ' + e.message); for (const b of card.querySelectorAll('button')) b.disabled = false; }
@@ -286,7 +292,8 @@ function addPermCard(p) {
     h('span', { class: 'check' }, '✓'), h('div', { class: 'grow' }, h('div', { class: 'main' }, c.label), c.sub ? h('div', { class: 'sub' }, c.sub) : null))));
   if (choices.length) actions.append(h('button', { class: 'btn', onclick: () => list.classList.toggle('hidden') }, '계속 허용…'));
   actions.append(h('button', { class: 'btn danger', onclick: () => answer('deny') }, '거부'));
-  const card = h('div', { class: 'perm' }, h('h4', null, '승인 요청 · ' + p.toolName), h('div', { class: 'detail' }, permDetail(p)), actions, choices.length ? list : null);
+  const card = h('div', { class: 'perm' + (p.risk ? ' risky' : '') }, h('h4', null, '승인 요청 · ' + p.toolName), p.risk ? h('div', { class: 'risk' }, '⚠ ' + p.risk) : null,
+    h('div', { class: 'detail' }, permDetail(p)), actions, choices.length ? list : null);
   // Keyboard (wide screens): Y allows, N denies the oldest open request.
   // AskUserQuestion needs a choice first, so Y does not answer it.
   card.answer = answer; card.simple = p.toolName !== 'AskUserQuestion'; card.toolUseId = p.toolUseId;

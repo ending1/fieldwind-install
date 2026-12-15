@@ -29,6 +29,40 @@ if (!prefs.mode) prefs.mode = load('pocketMode') || 'manual';
 if (prefs.mode === 'bypassPermissions') prefs.mode = 'manual';
 function savePrefs() { store('pocketPrefs', JSON.stringify(prefs)); }
 
+// 승인 전 확인 (app 0.10.0+): Android's fingerprint / screen lock prompt before allowing a
+// risky request (the bridge marks those: lib/risk.js) or every request. The setting is kept
+// by the app, so the approval notifications follow it too.
+const nativeConfirm = Boolean(NATIVE && NATIVE.confirmUser && NATIVE.confirmMode);
+const CONFIRM_MODES = [
+  { id: 'risky', name: '위험한 승인만', desc: 'git push, rm -rf, 커밋, DB 삭제, 키·설정 파일 수정, 계속 허용 같은 승인 전에 확인' },
+  { id: 'all', name: '모든 승인', desc: '허용할 때마다 확인' },
+  { id: 'off', name: '끔', desc: '확인 없이 바로 허용' },
+];
+const CONFIRM_RANK = { off: 0, risky: 1, all: 2 };
+function confirmMode() { try { return (nativeConfirm && NATIVE.confirmMode()) || 'off'; } catch { return 'off'; } }
+const confirmWaits = new Map(); let confirmSeq = 0;
+window.pocketOnConfirm = (r) => { const f = r && confirmWaits.get(r.id); if (f) { confirmWaits.delete(r.id); f(r); } };
+// -> { result: 'ok' | 'cancel' | 'none' (no screen lock) | 'error' }
+function confirmUser(title, sub) {
+  if (!nativeConfirm) return Promise.resolve({ result: 'none' });
+  const id = 'c' + (++confirmSeq);
+  return new Promise((resolve) => { confirmWaits.set(id, resolve); NATIVE.confirmUser(id, title, sub || ''); });
+}
+function renderConfirmRow() {
+  $('#btn-confirm').hidden = !nativeConfirm;
+  if (nativeConfirm) $('#confirm-mini').textContent = (CONFIRM_MODES.find((m) => m.id === confirmMode()) || {}).name || '';
+}
+// For an allow: true to go ahead (confirmed, not needed, or nothing to confirm with).
+async function confirmAllow(why, what) {
+  const m = confirmMode();
+  if (!(m === 'all' || (m === 'risky' && why))) return true;
+  const r = await confirmUser(why ? '위험한 승인 · ' + why : '승인 확인', what);
+  if (r.result === 'ok') return true;
+  if (r.result === 'none') { toast('화면 잠금이 없어 확인 없이 허용합니다'); return true; }
+  toast('확인하지 않아 허용하지 않았습니다');
+  return false;
+}
+
 // Keep the screen on while Claude works or waits for an approval, so a request is
 // not missed with the screen off. The app sets the window flag; a browser uses the
 // Screen Wake Lock API when it has one.

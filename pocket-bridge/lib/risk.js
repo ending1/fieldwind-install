@@ -1,0 +1,47 @@
+// pocket-bridge: Which approval requests are risky (승인 전 확인).
+// The app asks for the fingerprint (or the screen lock) before allowing these when its
+// setting is "위험한 승인만". A reason in Korean, or null. Plain patterns, so it can miss
+// things and flag harmless ones: it decides when to ask, it does not block anything.
+'use strict';
+
+const BASH_RULES = [
+  [/\bgit\s+push\b[^;&|]*(\s--force\b|\s-f\b|\s--force-with-lease\b|\s\+\S)/, '강제 push (원격 기록을 덮어씀)'],
+  [/\bgit\s+push\b/, 'git push (원격 저장소 변경)'],
+  [/\bgit\s+(reset\s+--hard|clean\s+-\w*f|checkout\s+(--\s|\.\s*$)|restore\b|branch\s+-D|stash\s+(drop|clear)|filter-branch|rebase\b)/, '작업 내용을 버리거나 기록을 바꾸는 git 명령'],
+  [/\bsvn\s+(commit|ci|import|delete|del|remove|rm|copy|cp|move|mv|mkdir|lock|unlock|propset)\b[^;&|]*\b(svn|https?):\/\//, 'SVN 서버 변경'],
+  [/\bsvn\s+(commit|ci|import)\b/, 'SVN 커밋 (서버 변경)'],
+  [/\bsvn\s+revert\b/, 'SVN 변경 버리기'],
+  [/(^|[;&|(\s])(sudo|su|doas)\s/, '관리자 권한 실행'],
+  [/\brm\s+(-\w*[rRf]\w*|--recursive|--force)\b/, '파일·폴더 삭제 (rm -r/-f)'],
+  [/\b(find)\b[^;&|]*\s(-delete|-exec\s+rm)\b/, '찾은 파일 일괄 삭제'],
+  [/\b(curl|wget)\b[^;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/, '내려받은 스크립트를 바로 실행'],
+  [/\b(mkfs(\.\w+)?|fdisk|parted)\b|\bdd\s+[^;&|]*\bof=/, '디스크에 직접 쓰기'],
+  [/\b(chmod|chown)\s+(-\w*R\w*|--recursive)\b/, '권한·소유자 일괄 변경'],
+  [/\b(kill|pkill|killall)\b/, '프로세스 종료'],
+  [/\b(DROP|TRUNCATE)\s+(TABLE|DATABASE|SCHEMA|USER|INDEX|VIEW)\b|\bDELETE\s+FROM\s+(?![^;]*\bWHERE\b)|\bALTER\s+TABLE\b[^;]*\bDROP\b/i, 'DB 데이터·구조 삭제'],
+  [/\b(npm|pnpm|yarn)\s+publish\b|\bmvn\b[^;&|]*\bdeploy\b|\bgh\s+(release\s+(create|delete)|repo\s+(delete|create|edit)|pr\s+merge|secret)\b|\bdocker\s+push\b/, '외부로 배포·공개'],
+  [/\b(scp|sftp|rsync)\b|\bssh\s+\S/, '다른 서버에 접속·전송'],
+  [/\bcrontab\s+(-r|-e|\S+\.\w+)|\bcrontab\s*$/, '예약 작업 변경'],
+];
+
+// Files whose change can lock the user out, leak secrets, or change what runs later.
+const SENSITIVE = /(^|[\s/'"=])(\.ssh\/|\.gnupg\/|\.env(\.[\w-]+)?(?=$|[\s'"])|\.netrc|\.npmrc|\.pypirc|\.gitconfig|\.git\/(config|hooks\/)|\.bashrc|\.bash_profile|\.profile|\.zshrc|\.claude\/(settings[\w.-]*\.json|CLAUDE\.md)|\.claude\.json|\.pocket-bridge\/|\.termux\/|credentials|id_(rsa|ed25519|ecdsa)|\.(pem|key|p12|pfx|jks|keystore)(?=$|[\s'"]))/;
+const WRITES_IN_SHELL = /(>|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bchmod\b|\bln\b|\btruncate\b)/;
+
+function permRisk(toolName, input) {
+  const i = input && typeof input === 'object' ? input : {};
+  if (toolName === 'Bash') {
+    const cmd = String(i.command || '');
+    for (const [re, why] of BASH_RULES) if (re.test(cmd)) return why;
+    if (SENSITIVE.test(cmd) && WRITES_IN_SHELL.test(cmd)) return '민감한 설정·키 파일 변경';
+    return null;
+  }
+  if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(toolName)) {
+    const f = String(i.file_path || i.notebook_path || '');
+    if (SENSITIVE.test(f)) return '민감한 설정·키 파일 변경';
+    return null;
+  }
+  return null;
+}
+
+module.exports = { permRisk };

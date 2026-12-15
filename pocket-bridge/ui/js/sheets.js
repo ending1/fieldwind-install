@@ -131,6 +131,7 @@ function renderSheet() {
   else if (sheetKind === 'lspinfo') el.replaceChildren(...lspInfoSheet());
   else if (sheetKind === 'changes') el.replaceChildren(...changesSheet());
   else if (sheetKind === 'doctor') el.replaceChildren(...doctorSheet());
+  else if (sheetKind === 'confirm') el.replaceChildren(...confirmSheet());
   else if (sheetKind === 'sessmenu') el.replaceChildren(...sessMenuSheet());
   else if (sheetKind === 'handoff') el.replaceChildren(...handoffSheet());
   else if (sheetKind === 'debug') el.replaceChildren(...debugSheet());
@@ -181,6 +182,28 @@ function modelSheet() {
   return out;
 }
 
+// 승인 전 확인: making it less strict needs the prompt itself, or anyone could switch it off.
+function confirmSheet() {
+  const cur = confirmMode();
+  const out = [h('div', { class: 'sheet-title' }, '승인 전 지문 확인', h('span', { class: 'muted' }, '알림의 허용 버튼도 따름'))];
+  for (const m of CONFIRM_MODES) {
+    out.push(h('button', { class: 'opt-row' + (cur === m.id ? ' sel' : ''), onclick: async () => {
+      if (m.id === cur) return;
+      if (CONFIRM_RANK[m.id] < CONFIRM_RANK[cur]) {
+        const r = await confirmUser('승인 전 확인 설정 바꾸기', `'${m.name}'(으)로 바꿉니다`);
+        if (r.result !== 'ok' && r.result !== 'none') { toast('확인하지 않아 바꾸지 않았습니다'); return; }
+      }
+      NATIVE.setConfirmMode(m.id); renderConfirmRow(); renderSheet();
+    } }, h('span', { class: 'check' }, cur === m.id ? '✓' : ''),
+    h('div', { class: 'grow' }, h('div', { class: 'main' }, m.name), h('div', { class: 'sub' }, m.desc))));
+  }
+  let secure = true; try { secure = NATIVE.canConfirmUser(); } catch { /* old app */ }
+  out.push(h('div', { class: 'sheet-note' }, secure
+    ? '지문·얼굴이 없으면 화면 잠금 PIN·패턴으로 확인합니다. 거부는 확인 없이 됩니다.'
+    : '이 휴대폰에 화면 잠금이 없어 확인할 수 없습니다. 설정 > 잠금 화면에서 잠금을 켜면 동작합니다.'));
+  return out;
+}
+
 function modeSheet() {
   const cur = shown();
   const live = Boolean(state.sessionId && state.status !== 'exited');
@@ -188,7 +211,9 @@ function modeSheet() {
   for (const m of MODES) {
     if (m.userOnly && runAsNow() === 'root' && cur.permissionMode !== m.id) continue;
     out.push(h('button', { class: 'opt-row' + (cur.permissionMode === m.id ? ' sel' : ''), onclick: async () => {
-      if (cur.permissionMode !== m.id && await applySetting({ permissionMode: m.id })) renderSheet();
+      if (cur.permissionMode === m.id) return;
+      if (m.id === 'bypassPermissions' && !await confirmAllow('모든 권한 허용 모드로 바꾸기', '이후 명령을 묻지 않고 실행합니다')) return;
+      if (await applySetting({ permissionMode: m.id })) renderSheet();
     } }, h('span', { class: 'check' }, cur.permissionMode === m.id ? '✓' : ''),
     h('div', { class: 'grow' }, h('div', { class: 'main' }, m.name), h('div', { class: 'sub' }, m.desc))));
   }

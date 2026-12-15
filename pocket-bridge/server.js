@@ -41,8 +41,9 @@ const DocText = require('./lib/doctext');
 const Update = require('./lib/update');
 const Handoff = require('./lib/handoff');
 const Native = require('./lib/native');
+const { permRisk } = require('./lib/risk');
 
-const VERSION = '0.32.0';
+const VERSION = '0.33.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -330,6 +331,7 @@ class Session {
         const p = {
           requestId: m.request_id, toolName: r.tool_name, input: r.input,
           suggestions: r.permission_suggestions, toolUseId: r.tool_use_id, ts: Date.now(),
+          risk: permRisk(r.tool_name, r.input), // the app asks for the fingerprint first (승인 전 확인)
         };
         this.pending.set(m.request_id, p);
         this.push({ kind: 'permission_request', ...p });
@@ -682,7 +684,7 @@ function attention() {
       pending: [...s.pending.values()].map((p) => ({
         requestId: p.requestId, toolName: p.toolName, summary: permSummary(p).text, full: permSummary(p).full,
         description: p.input && typeof p.input.description === 'string' ? p.input.description.slice(0, 200) : null,
-        interactive: INTERACTIVE_TOOLS.has(p.toolName), ts: p.ts,
+        interactive: INTERACTIVE_TOOLS.has(p.toolName), ts: p.ts, risk: p.risk || null,
       })),
     })),
     debug: Debug.attention(), // a debugger that stops while the app is away

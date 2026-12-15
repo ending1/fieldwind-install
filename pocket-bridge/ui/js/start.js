@@ -74,6 +74,7 @@ async function checkBridgeVersion() {
     } else toast(msg + ' (입력 중인 글을 비우거나 앱으로 돌아오면 다시 확인합니다)');
   } catch { /* not answering: the stream's reconnect looks again */ } finally { state.versionChecking = false; }
 }
+$('#btn-confirm').onclick = () => { closeOverlays(); openSheet('confirm', $('#btn-confirm')); };
 $('#btn-keepon').onclick = () => {
   keepOn.enabled = !keepOn.enabled;
   store('pocketKeepOn', keepOn.enabled ? '1' : '0');
@@ -380,4 +381,5 @@ $('#btn-tabs').onclick = () => { if (!state.tabs.length) return; showViewer(); a
 
 renderChips();
 renderKeepOn();
+renderConfirmRow();
 start();
