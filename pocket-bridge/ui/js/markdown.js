@@ -220,10 +220,10 @@ function mdBlockNodes(blocks, tight) {
       const code = b.text;
       const acts = [];
       if (code.trim() && typeof copyText === 'function')
-        acts.push(h('button', { class: 'btn small', onclick: () => copyText(code) }, '복사'));
+        acts.push(h('button', { class: 'btn small', onclick: () => copyText(code) }, tr('복사')));
       // SQL from Claude goes to the query editor, never straight to the database.
       if (SQL_LANGS.test(b.lang) && code.trim() && typeof sqlFromChat === 'function')
-        acts.push(h('button', { class: 'btn small', onclick: () => sqlFromChat(code) }, '쿼리 편집기로'));
+        acts.push(h('button', { class: 'btn small', onclick: () => sqlFromChat(code) }, tr('쿼리 편집기로')));
       out.push(acts.length ? h('div', { class: 'code-wrap' }, pre, h('div', { class: 'code-acts' }, ...acts)) : pre);
     } else if (b.t === 'list') {
       const attrs = { class: 'md-list' };

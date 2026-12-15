@@ -27,7 +27,13 @@ function tr(ko, vars) {
   let s = ko;
   if (lang() === 'en' && EN[ko] != null) s = EN[ko];
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  if (vars && lang() === 'en') s = singular1(s);
   return s;
 }
+// English: "1 files" -> "1 file" after the numbers are filled in.
+function singular1(s) {
+  return s.replace(/(^|[^\d.,])1 ([A-Za-z]+)\b/g, (m, pre, w) => pre + '1 ' + (/(ss|x|ch|sh)es$/.test(w) ? w.slice(0, -2) : /ies$/.test(w) ? w.slice(0, -3) + 'y' : /[^s]s$/.test(w) ? w.slice(0, -1) : w));
+}
+
 
 module.exports = { lang, run, tr };

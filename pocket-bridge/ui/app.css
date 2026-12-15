@@ -230,7 +230,7 @@ body.drawer-open #drawer { transform: none; }
   box-shadow: 0 -6px 30px #000a; animation: up .18s ease; }
 @keyframes up { from { transform: translateY(30px); opacity: .4; } }
 #sheet::before { content: ""; display: block; width: 38px; height: 4px; border-radius: 2px; background: var(--panel3); margin: 2px auto 8px; }
-.sheet-title { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px 8px; font-weight: 600; }
+.sheet-title { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; row-gap: 2px; padding: 4px 8px 8px; font-weight: 600; }
 .sheet-title .muted { font-weight: 400; font-size: 12.5px; flex-shrink: 0; white-space: nowrap; margin-left: 8px; }
 .opt-row { width: 100%; display: flex; align-items: center; gap: 10px; padding: 11px 10px; border: 0; background: none;
   border-radius: 10px; text-align: left; }

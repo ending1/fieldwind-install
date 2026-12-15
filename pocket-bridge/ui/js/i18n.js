@@ -29,8 +29,14 @@ function tr(ko, vars) {
     if (en != null) s = en; else if (/[가-힣]/.test(ko)) i18nMissing.add(ko);
   }
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+  if (vars && LANG === 'en') s = singular1(s);
   return s;
 }
+// English: "1 files" -> "1 file" after the numbers are filled in.
+function singular1(s) {
+  return s.replace(/(^|[^\d.,])1 ([A-Za-z]+)\b/g, (m, pre, w) => pre + '1 ' + (/(ss|x|ch|sh)es$/.test(w) ? w.slice(0, -2) : /ies$/.test(w) ? w.slice(0, -3) + 'y' : /[^s]s$/.test(w) ? w.slice(0, -1) : w));
+}
+
 
 // The fixed text in index.html: text nodes and title / placeholder / aria-label.
 function translateStatic(root = document.body) {
