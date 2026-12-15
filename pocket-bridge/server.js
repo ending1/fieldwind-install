@@ -44,7 +44,7 @@ const Native = require('./lib/native');
 const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 
-const VERSION = '0.37.3';
+const VERSION = '0.37.4';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -213,7 +213,7 @@ class Session {
   fresh() { return !this.resumed && this.prompts.length === 0; }
 
   write(obj) {
-    if (!this.alive()) throw new HttpError(409, 'session has exited');
+    if (!this.alive()) throw new HttpError(409, 'session has exited', { exited: true });
     this.proc.stdin.write(JSON.stringify(obj) + '\n');
   }
 

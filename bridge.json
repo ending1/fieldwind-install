@@ -1,10 +1,10 @@
 {
   "format": 2,
-  "bridge": "0.37.3",
+  "bridge": "0.37.4",
   "dir": "pocket-bridge",
   "app": { "versionCode": 25, "versionName": "0.11.0", "file": "FieldWind.apk", "sha256": "b903dd34c864977a75f26f7d705841e32a0b5f1cf669bfd98291ef6e12b39634" },
   "files": {
-    "server.js": "f98a08f042b2338bd53c0ba7ca7f584dad3426157898d55d24cf76f6edb0f1f2",
+    "server.js": "84363a47e6502eaeb390c6b044f7f9818c733fd771f0d41baf275a32806a8e4c",
     "ctl.js": "4a113939eb7eaf2efc270a33b609335f7bf8a098e3f5d2e2fcf0d73663e5dc0d",
     "pocket-bridge.sh": "1a0b685f08ba84c17449839cbf9e09c0350cf61fd20dd56dd7659a50d14498ae",
     "lib/account.js": "12a074f38ab05bac37bc35da1602494d9034cd4f0af953a43c17db93cc942884",
@@ -35,7 +35,7 @@
     "ui/cm.js": "e45510781f1b0a847f8dabd5a0f69c5ac9a998c37fb4c9cce7443a1791f0e3d9",
     "ui/index.html": "8b9f29b42939c6174ce564f86a91edbd12eed05122c973371108705147b7c50d",
     "ui/js/base.js": "ab159c8ead7de4b8396078e4b147ef985ea625f825a536153f9ea4d138b878c7",
-    "ui/js/chat.js": "6a66fa864dfd5496fda5a8686f5e03a870b914f994970702d7a64bedce484a5b",
+    "ui/js/chat.js": "d24fdec941856e21e097d8a15fe7b39295fd1c767e93d62b45c51b70dcd0c3da",
     "ui/js/debug.js": "7f069afa195a534310482e63f9e79a8dbbe32dc97f08a887e4c6caf9d54752d6",
     "ui/js/editor.js": "88360bd807af7d014772345b89ba95355daf5818cfe56678e8bc621aeea77bf7",
     "ui/js/files.js": "176bb315ca9a65d39b2c40deed8a387c83f7f3ac7cf9e51384bff4ae243b19d0",

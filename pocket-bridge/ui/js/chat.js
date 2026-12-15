@@ -580,7 +580,7 @@ async function send() {
       catch (e) {
         // The bridge closed it meanwhile (idle while the app was in the background, or a
         // restart): open it again and send once more, instead of failing the message.
-        if (e.status !== 404) throw e;
+        if (e.status !== 404 && !(e.status === 409 && e.body && e.body.exited)) throw e;
         await resumeSession(state.sessionId, true);
         sys(tr('쉬는 동안 닫힌 대화를 다시 열었습니다'));
         await api('POST', `/api/sessions/${state.sessionId}/messages`, body);
