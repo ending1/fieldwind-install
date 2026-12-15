@@ -278,6 +278,25 @@ $('#btn-changes').onclick = (e) => { if (sheetKind === 'changes') { closeSheet()
 $('#sheet-scrim').onclick = closeSheet;
 window.addEventListener('resize', placeSheet);
 
+// An arrow key that cannot move the caret any further (empty box, start or end of
+// the text) must not move the focus: Android WebViews with a hardware keyboard
+// (DeX, Bluetooth) treat it as spatial navigation and jump to another button.
+// Tab still moves the focus on purpose.
+const ARROWS = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
+function keepsCaret(t) {
+  if (t.tagName === 'TEXTAREA') return true;
+  return t.tagName === 'INPUT' && /^(text|search|url|email|password|tel|number|)$/.test(t.type || '');
+}
+document.addEventListener('keydown', (e) => {
+  const dir = ARROWS[e.key];
+  if (!dir || e.defaultPrevented || e.isComposing || e.altKey || e.metaKey || !keepsCaret(e.target)) return;
+  const t = e.target; let a, b, len;
+  try { a = t.selectionStart; b = t.selectionEnd; len = t.value.length; } catch { return; } // number inputs have no selection
+  if (a == null) return;
+  const stuck = dir < 0 ? (e.shiftKey ? a === 0 : a === 0 && b === 0) : (e.shiftKey ? b === len : a === len && b === len);
+  if (stuck) e.preventDefault();
+});
+
 // Global shortcuts for keyboard + mouse use.
 //   Esc     close the sheet, then the file viewer
 //   Ctrl+B  sessions, Ctrl+E  files
