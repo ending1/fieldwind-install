@@ -43,7 +43,7 @@ const Handoff = require('./lib/handoff');
 const Native = require('./lib/native');
 const { permRisk } = require('./lib/risk');
 
-const VERSION = '0.33.0';
+const VERSION = '0.33.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 

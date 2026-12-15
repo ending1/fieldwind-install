@@ -59,7 +59,7 @@ async function confirmAllow(why, what) {
   const r = await confirmUser(why ? '위험한 승인 · ' + why : '승인 확인', what);
   if (r.result === 'ok') return true;
   if (r.result === 'none') { toast('화면 잠금이 없어 확인 없이 허용합니다'); return true; }
-  toast('확인하지 않아 허용하지 않았습니다');
+  toast(r.result === 'error' ? '확인 창을 띄우지 못했습니다' + (r.message ? ': ' + r.message : '') + '. 앱을 업데이트하거나 설정을 끄세요.' : '확인하지 않아 허용하지 않았습니다');
   return false;
 }
 
