@@ -43,7 +43,7 @@ const Handoff = require('./lib/handoff');
 const Native = require('./lib/native');
 const { permRisk } = require('./lib/risk');
 
-const VERSION = '0.33.1';
+const VERSION = '0.34.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -702,7 +702,28 @@ function closeHandoff() { if (handoff) { handoff.l.close(); handoff = null; } }
 
 // ---------------------------------------------------------------- router
 
+// DNS rebinding and other web pages: a page on some site can make the phone's browser send
+// requests to 127.0.0.1 under its own host name, or from its own origin. The token already
+// guards the API; this also keeps such pages away from the page, the health check and the
+// proof. Only this device's names (and POCKET_HOST when it is a name or address of its own).
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+const OPEN_BIND = new Set(['0.0.0.0', '::', '']);
+function hostAllowed(h) {
+  if (OPEN_BIND.has(CONFIG.host)) return true; // listening for other devices on purpose
+  if (!h) return false;
+  const name = h.replace(/:\d+$/, '').toLowerCase();
+  return LOCAL_HOSTS.has(name) || name === String(CONFIG.host).toLowerCase();
+}
+function originAllowed(o) {
+  if (o == null) return true; // same-origin GETs, the app's own HTTP calls, curl
+  try { const u = new URL(o); return (u.protocol === 'http:' || u.protocol === 'https:') && hostAllowed(u.host); } catch { return false; }
+}
+
 async function handle(req, res) {
+  if (!hostAllowed(req.headers.host) || !originAllowed(req.headers.origin)) {
+    log('refused: host', JSON.stringify(req.headers.host || ''), 'origin', JSON.stringify(req.headers.origin || ''));
+    return sendJson(res, 403, { error: 'this address is for the FieldWind app on this phone only' });
+  }
   const url = new URL(req.url, 'http://localhost');
   const parts = url.pathname.split('/').filter(Boolean); // e.g. ['api','sessions',id,'events']
   const method = req.method;
@@ -1097,6 +1118,7 @@ process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
 Native.init();
+require('./lib/guard').init(); // Claude may not read the bridge token or saved DB passwords
 initRoots().then(() => {
   if (!ROOTS.length) { log('no usable roots in', CONFIG.roots.join(':')); process.exit(1); }
   try { fs.mkdirSync(CONFIG.inbox, { recursive: true }); } catch (e) { log('inbox:', e.message); }

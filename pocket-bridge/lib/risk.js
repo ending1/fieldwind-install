@@ -5,6 +5,7 @@
 'use strict';
 
 const BASH_RULES = [
+  [/\.pocket-bridge\/(token|sql\/secrets\.json)\b/, '브리지 토큰·DB 비밀번호 파일 접근'],
   [/\bgit\s+push\b[^;&|]*(\s--force\b|\s-f\b|\s--force-with-lease\b|\s\+\S)/, '강제 push (원격 기록을 덮어씀)'],
   [/\bgit\s+push\b/, 'git push (원격 저장소 변경)'],
   [/\bgit\s+(reset\s+--hard|clean\s+-\w*f|checkout\s+(--\s|\.\s*$)|restore\b|branch\s+-D|stash\s+(drop|clear)|filter-branch|rebase\b)/, '작업 내용을 버리거나 기록을 바꾸는 git 명령'],
