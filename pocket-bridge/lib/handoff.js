@@ -21,6 +21,13 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 const http = require('http');
 const { spawn } = require('child_process');
+// Texts: inside the bridge, lib/i18n.js answers in the phone's language. On the PC this file runs
+// alone (pocket-handoff.js, no i18n.js beside it): Korean, with {name} filled.
+const tr = (() => {
+  try { return require('./i18n').tr; } catch {
+    return (ko, vars) => (vars ? ko.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : ko);
+  }
+})();
 
 const PORT = Number(process.env.POCKET_HANDOFF_PORT) || 8766;
 const LISTEN_MS = 10 * 60 * 1000;
@@ -82,7 +89,7 @@ function clearSentMark(id) { const s = readState(); if (s.sent[id]) { delete s.s
 // ---------------------------------------------------------------- finding sessions
 
 async function sessionFile(id, root) {
-  if (!UUID_RE.test(id)) fail('세션 ID 형식이 아닙니다: ' + id);
+  if (!UUID_RE.test(id)) fail(tr('세션 ID 형식이 아닙니다') + ': ' + id);
   if (root) {
     const f = path.join(projectsDir(), encodeDir(root), id + '.jsonl');
     if (fs.existsSync(f)) return f;
@@ -253,19 +260,19 @@ async function readFiles(top, rels, skipped) {
 const fileFp = (files) => files.map((f) => f.p + '\0' + sha(Buffer.from(f.b64, 'base64'))).sort().join('\n');
 
 async function packGit(v) {
-  if (!v.head) fail('커밋이 하나도 없는 git 저장소입니다. 먼저 한 번 커밋해 주세요.');
+  if (!v.head) fail(tr('커밋이 하나도 없는 git 저장소입니다. 먼저 한 번 커밋해 주세요.'));
   const out = { type: 'git', remote: v.remote, branch: v.branch, head: v.head, bundle: null, diff: '', files: [], skipped: [] };
   // Commits the other side may not have: those on no remote. Without remotes, the whole history.
   const ahead = Number(await gitOut(v.top, ['rev-list', '--count', 'HEAD', '--not', '--remotes'])) || 0;
   if (ahead > 0) {
     const tmp = path.join(os.tmpdir(), 'pocket-handoff-' + process.pid + '-' + Date.now() + '.bundle');
     const r = await git(v.top, ['bundle', 'create', tmp, 'HEAD', '--not', '--remotes']);
-    if (r.code !== 0) fail('git bundle을 만들지 못했습니다: ' + r.err);
+    if (r.code !== 0) fail(tr('git bundle을 만들지 못했습니다') + ': ' + r.err);
     try { out.bundle = (await fsp.readFile(tmp)).toString('base64'); } finally { fsp.unlink(tmp).catch(() => {}); }
     out.ahead = ahead;
   }
   const d = await git(v.top, ['diff', '--binary', 'HEAD']);
-  if (d.code !== 0) fail('git diff 실패: ' + d.err);
+  if (d.code !== 0) fail(tr('git diff 실패') + ': ' + d.err);
   out.diff = d.out.toString('base64');
   const u = await git(v.top, ['ls-files', '--others', '--exclude-standard', '-z']);
   const rels = u.out.toString('utf8').split('\0').filter(Boolean);
@@ -276,7 +283,7 @@ async function packGit(v) {
 
 async function svnStatus(top) {
   const r = await svn(top, ['status', '--xml']);
-  if (r.code !== 0) fail('svn status 실패: ' + r.err);
+  if (r.code !== 0) fail(tr('svn status 실패') + ': ' + r.err);
   const items = [];
   const re = /<entry\s+path="([^"]*)"\s*>\s*<wc-status\b([^>]*)>/g;
   let m;
@@ -338,9 +345,9 @@ async function pack(ids, opts = {}) {
   ids = Array.isArray(ids) ? ids : [ids];
   const id = ids[0];
   const file = await sessionFile(id, opts.root);
-  if (!file) fail('세션 기록을 찾지 못했습니다: ' + id);
+  if (!file) fail(tr('세션 기록을 찾지 못했습니다') + ': ' + id);
   const root = (await sessionCwd(file)) || opts.root;
-  if (!root) fail('세션이 실행된 폴더를 알 수 없습니다.');
+  if (!root) fail(tr('세션이 실행된 폴더를 알 수 없습니다.'));
 
   let vcs = { type: 'none' };
   if (fs.existsSync(root)) {
@@ -390,11 +397,11 @@ async function writeFiles(top, files) {
 }
 
 async function receiveGit(v, inc, sent, notes) {
-  if (v.type !== 'git') fail('받는 폴더가 git 저장소가 아닙니다. 보낸 쪽은 git 저장소였습니다 (' + (inc.remote || '원격 없음') + ').');
-  if (inc.remote && v.remote && normRemote(inc.remote) !== normRemote(v.remote)) fail('다른 저장소입니다.\n보낸 쪽: ' + inc.remote + '\n받는 쪽: ' + v.remote);
-  if (!inc.remote || !v.remote) notes.push('원격 저장소 주소가 없어 같은 저장소인지 확인하지 못했습니다.');
+  if (v.type !== 'git') fail(tr('받는 폴더가 git 저장소가 아닙니다. 보낸 쪽은 git 저장소였습니다 ({remote}).', { remote: inc.remote || tr('원격 없음') }));
+  if (inc.remote && v.remote && normRemote(inc.remote) !== normRemote(v.remote)) fail(tr('다른 저장소입니다.\n보낸 쪽: {from}\n받는 쪽: {to}', { from: inc.remote, to: v.remote }));
+  if (!inc.remote || !v.remote) notes.push(tr('원격 저장소 주소가 없어 같은 저장소인지 확인하지 못했습니다.'));
   const mineFp = await localFp(v);
-  if (mineFp && mineFp === inc.fp) { notes.push('소스는 이미 보낸 쪽과 같아서 그대로 두었습니다.'); return; }
+  if (mineFp && mineFp === inc.fp) { notes.push(tr('소스는 이미 보낸 쪽과 같아서 그대로 두었습니다.')); return; }
   // 1. Commits: the sender's HEAD must be here (its bundle, or a fetch from the remote).
   const have = async () => (await git(v.top, ['cat-file', '-e', inc.head + '^{commit}'])).code === 0;
   if (!(await have()) && inc.bundle) {
@@ -403,11 +410,11 @@ async function receiveGit(v, inc, sent, notes) {
     try {
       let r = await git(v.top, ['fetch', '-q', '--no-tags', tmp, 'HEAD']);
       if (r.code !== 0 && /prerequisite|missing|lacks/i.test(r.err)) { await git(v.top, ['fetch', '-q', '--all']); r = await git(v.top, ['fetch', '-q', '--no-tags', tmp, 'HEAD']); }
-      if (r.code !== 0) fail('보낸 쪽 커밋을 가져오지 못했습니다. 이 기기에서 먼저 git pull 해 주세요.\n' + r.err);
+      if (r.code !== 0) fail(tr('보낸 쪽 커밋을 가져오지 못했습니다. 이 기기에서 먼저 git pull 해 주세요.') + '\n' + r.err);
     } finally { fsp.unlink(tmp).catch(() => {}); }
   }
   if (!(await have())) { await git(v.top, ['fetch', '-q', '--all']); }
-  if (!(await have())) fail('보낸 쪽의 커밋 ' + inc.head.slice(0, 8) + '이 이 저장소에 없습니다. 먼저 git pull 해 주세요.');
+  if (!(await have())) fail(tr('보낸 쪽의 커밋 {commit}이 이 저장소에 없습니다. 먼저 git pull 해 주세요.', { commit: inc.head.slice(0, 8) }));
 
   // 2. This copy's own changes: set aside in git stash. If they are exactly what this device
   // sent earlier (the round trip), the other side has them, and the stash is dropped.
@@ -416,10 +423,10 @@ async function receiveGit(v, inc, sent, notes) {
   if (dirty) {
     const same = sent && sent.srcFp && mineFp === sent.srcFp;
     const r = await git(v.top, ['-c', 'user.name=FieldWind', '-c', 'user.email=pocket@localhost', 'stash', 'push', '-u', '-m', 'pocket-handoff: 받기 전 ' + new Date().toISOString()]);
-    if (r.code !== 0) fail('이 기기의 바뀐 파일을 git stash에 보관하지 못했습니다: ' + r.err);
+    if (r.code !== 0) fail(tr('이 기기의 바뀐 파일을 git stash에 보관하지 못했습니다') + ': ' + r.err);
     stashed = true;
-    if (same) { await git(v.top, ['stash', 'drop', '-q']); stashed = false; notes.push('이 기기에 남아 있던 변경은 보냈던 그대로여서 새로 받은 내용으로 바꿨습니다.'); }
-    else notes.push('이 기기에서 따로 바뀐 파일은 git stash에 보관했습니다 (git stash list로 확인).');
+    if (same) { await git(v.top, ['stash', 'drop', '-q']); stashed = false; notes.push(tr('이 기기에 남아 있던 변경은 보냈던 그대로여서 새로 받은 내용으로 바꿨습니다.')); }
+    else notes.push(tr('이 기기에서 따로 바뀐 파일은 git stash에 보관했습니다 (git stash list로 확인).'));
   }
   const restore = async () => { if (stashed) await git(v.top, ['stash', 'pop', '-q']); };
   try {
@@ -428,47 +435,47 @@ async function receiveGit(v, inc, sent, notes) {
     if (inc.branch && inc.branch !== cur) {
       const exists = (await git(v.top, ['rev-parse', '--verify', '-q', 'refs/heads/' + inc.branch])).code === 0;
       const r = exists ? await git(v.top, ['checkout', '-q', inc.branch]) : await git(v.top, ['checkout', '-q', '-b', inc.branch, inc.head]);
-      if (r.code !== 0) fail('브랜치 ' + inc.branch + '로 바꾸지 못했습니다: ' + r.err);
-      notes.push('브랜치를 ' + inc.branch + '로 바꿨습니다.');
+      if (r.code !== 0) fail(tr('브랜치 {branch}로 바꾸지 못했습니다', { branch: inc.branch }) + ': ' + r.err);
+      notes.push(tr('브랜치를 {branch}로 바꿨습니다.', { branch: inc.branch }));
     } else if (!inc.branch) {
       const r = await git(v.top, ['checkout', '-q', '--detach', inc.head]);
-      if (r.code !== 0) fail('커밋 ' + inc.head.slice(0, 8) + '로 옮기지 못했습니다: ' + r.err);
+      if (r.code !== 0) fail(tr('커밋 {commit}로 옮기지 못했습니다', { commit: inc.head.slice(0, 8) }) + ': ' + r.err);
     }
     const head = await gitOut(v.top, ['rev-parse', 'HEAD']);
     if (head !== inc.head) {
       if ((await git(v.top, ['merge-base', '--is-ancestor', head, inc.head])).code !== 0) {
-        fail('이 기기에 보낸 쪽에 없는 커밋이 있습니다 (' + head.slice(0, 8) + '). 두 기기의 커밋이 갈라져서 받지 않았습니다.');
+        fail(tr('이 기기에 보낸 쪽에 없는 커밋이 있습니다 ({commit}). 두 기기의 커밋이 갈라져서 받지 않았습니다.', { commit: head.slice(0, 8) }));
       }
       const r = await git(v.top, ['merge', '-q', '--ff-only', inc.head]);
-      if (r.code !== 0) fail('커밋을 받아오지 못했습니다: ' + r.err);
-      notes.push('커밋 ' + (inc.ahead || '') + '개를 받아 ' + inc.head.slice(0, 8) + '로 맞췄습니다.');
+      if (r.code !== 0) fail(tr('커밋을 받아오지 못했습니다') + ': ' + r.err);
+      notes.push(inc.ahead ? tr('커밋 {n}개를 받아 {commit}로 맞췄습니다.', { n: inc.ahead, commit: inc.head.slice(0, 8) }) : tr('커밋을 받아 {commit}로 맞췄습니다.', { commit: inc.head.slice(0, 8) }));
     }
     // 4. Uncommitted changes and new files.
     const diff = Buffer.from(inc.diff || '', 'base64');
     if (diff.length) {
       const r = await git(v.top, ['apply', '--binary', '--whitespace=nowarn'], { input: diff });
-      if (r.code !== 0) fail('바뀐 파일을 적용하지 못했습니다: ' + r.err);
+      if (r.code !== 0) fail(tr('바뀐 파일을 적용하지 못했습니다') + ': ' + r.err);
     }
     await writeFiles(v.top, inc.files || []);
   } catch (e) { await restore(); throw e; }
 }
 
 async function receiveSvn(v, inc, sent, notes) {
-  if (v.type !== 'svn') fail('받는 폴더가 SVN 작업 사본이 아닙니다. 보낸 쪽은 SVN이었습니다 (' + (inc.remote || '') + ').');
-  if (inc.remote && v.remote && normRemote(inc.remote) !== normRemote(v.remote)) fail('다른 SVN 경로입니다.\n보낸 쪽: ' + inc.remote + '\n받는 쪽: ' + v.remote);
+  if (v.type !== 'svn') fail(tr('받는 폴더가 SVN 작업 사본이 아닙니다. 보낸 쪽은 SVN이었습니다 ({remote}).', { remote: inc.remote || '' }));
+  if (inc.remote && v.remote && normRemote(inc.remote) !== normRemote(v.remote)) fail(tr('다른 SVN 경로입니다.\n보낸 쪽: {from}\n받는 쪽: {to}', { from: inc.remote, to: v.remote }));
   const mine = await packSvn(v);
-  if (mine.fp === inc.fp) { notes.push('소스는 이미 보낸 쪽과 같아서 그대로 두었습니다.'); return; }
+  if (mine.fp === inc.fp) { notes.push(tr('소스는 이미 보낸 쪽과 같아서 그대로 두었습니다.')); return; }
   const dirty = mine.files.length || mine.deleted.length;
   if (dirty) {
-    if (!(sent && sent.srcFp && mine.fp === sent.srcFp)) fail('이 작업 사본에 따로 바뀐 파일이 있어 받지 않았습니다. 먼저 커밋하거나 되돌려 주세요.');
+    if (!(sent && sent.srcFp && mine.fp === sent.srcFp)) fail(tr('이 작업 사본에 따로 바뀐 파일이 있어 받지 않았습니다. 먼저 커밋하거나 되돌려 주세요.'));
     // Exactly what this device sent: put the copy back to the repository state.
     await svn(v.top, ['revert', '-R', '-q', '.']);
-    notes.push('이 기기에 남아 있던 변경은 보냈던 그대로여서 새로 받은 내용으로 바꿨습니다.');
+    notes.push(tr('이 기기에 남아 있던 변경은 보냈던 그대로여서 새로 받은 내용으로 바꿨습니다.'));
   }
   if (inc.rev && v.rev && inc.rev !== v.rev) {
     const r = await svn(v.top, ['update', '-q', '-r', String(inc.rev)]);
-    if (r.code !== 0) fail('SVN 리비전 ' + inc.rev + '로 맞추지 못했습니다: ' + r.err);
-    notes.push('SVN 리비전을 ' + inc.rev + '로 맞췄습니다.');
+    if (r.code !== 0) fail(tr('SVN 리비전 {rev}로 맞추지 못했습니다', { rev: inc.rev }) + ': ' + r.err);
+    notes.push(tr('SVN 리비전을 {rev}로 맞췄습니다.', { rev: inc.rev }));
   }
   await writeFiles(v.top, inc.files || []);
   for (const p of inc.added || []) if (safeRel(p)) await svn(v.top, ['add', '-q', '--parents', '--force', p]);
@@ -481,11 +488,11 @@ async function receiveSvn(v, inc, sent, notes) {
 
 // Puts a received package in place. root: the folder to continue in on this device.
 async function unpack(pkg, root, opts = {}) {
-  if (!pkg || pkg.kind !== 'pocket-handoff' || pkg.v !== 1) fail('FieldWind 세션 꾸러미가 아닙니다.');
+  if (!pkg || pkg.kind !== 'pocket-handoff' || pkg.v !== 1) fail(tr('FieldWind 세션 꾸러미가 아닙니다.'));
   const id = pkg.sessionId;
-  if (!UUID_RE.test(id)) fail('잘못된 세션 ID입니다.');
+  if (!UUID_RE.test(id)) fail(tr('잘못된 세션 ID입니다.'));
   root = path.resolve(root);
-  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) fail('받을 폴더가 없습니다: ' + root);
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) fail(tr('받을 폴더가 없습니다') + ': ' + root);
   const state = readState();
   const sent = state.sent[id] || null;
   const notes = [];
@@ -498,8 +505,8 @@ async function unpack(pkg, root, opts = {}) {
   }
   if (inc.type === 'git') await receiveGit(v, inc, sent, notes);
   else if (inc.type === 'svn') await receiveSvn(v, inc, sent, notes);
-  else notes.push(inc.missing ? '보낸 쪽에서 세션 폴더를 찾지 못해 소스는 옮기지 않았습니다.' : '버전 관리를 쓰지 않는 폴더라 소스는 옮기지 않았습니다. 대화 기록만 받았습니다.');
-  if (inc.skipped && inc.skipped.length) notes.push('너무 커서 옮기지 않은 파일: ' + inc.skipped.slice(0, 5).join(', ') + (inc.skipped.length > 5 ? ' 외 ' + (inc.skipped.length - 5) + '개' : ''));
+  else notes.push(inc.missing ? tr('보낸 쪽에서 세션 폴더를 찾지 못해 소스는 옮기지 않았습니다.') : tr('버전 관리를 쓰지 않는 폴더라 소스는 옮기지 않았습니다. 대화 기록만 받았습니다.'));
+  if (inc.skipped && inc.skipped.length) notes.push(tr('너무 커서 옮기지 않은 파일:') + ' ' + inc.skipped.slice(0, 5).join(', ') + (inc.skipped.length > 5 ? ' ' + tr('외 {n}개', { n: inc.skipped.length - 5 }) : ''));
 
   // The transcripts, with their paths moved to this device.
   const file = await writeSession(id, pkg.session, pkg.from.root, root, state, notes, opts.asCli);
@@ -511,7 +518,7 @@ async function unpack(pkg, root, opts = {}) {
     if (m.session.mtime) { const t = new Date(Math.min(m.session.mtime, Date.now() - 1000)); await fsp.utimes(f, t, t).catch(() => {}); }
     extra++;
   }
-  if (extra) notes.unshift('세션 ' + (extra + 1) + '개를 받았습니다. 이어가기는 가장 최근 세션을 엽니다. 나머지는 최근 대화 목록에 있습니다.');
+  if (extra) notes.unshift(tr('세션 {n}개를 받았습니다. 이어가기는 가장 최근 세션을 엽니다. 나머지는 최근 대화 목록에 있습니다.', { n: extra + 1 }));
   const s2 = readState();
   for (const x of [pkg, ...(pkg.more || [])]) { delete s2.sent[x.sessionId]; s2.received[x.sessionId] = { from: pkg.from.host, at: Date.now() }; }
   writeState(s2);
@@ -539,7 +546,7 @@ async function writeSession(id, part, fromRoot, root, state, notes, asCli) {
       await fsp.mkdir(bdir, { recursive: true });
       const b = path.join(bdir, id + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.jsonl');
       await fsp.writeFile(b, cur);
-      notes.push('이 기기의 기존 대화 기록은 덮어쓰기 전에 백업했습니다: ' + b);
+      notes.push(tr('이 기기의 기존 대화 기록은 덮어쓰기 전에 백업했습니다:') + ' ' + b);
     }
     if (old !== file) await fsp.unlink(old).catch(() => {});
   }
@@ -584,10 +591,10 @@ function seal(key, buf) {
   return Buffer.concat([Buffer.from('PH1'), iv, c.getAuthTag(), ct]);
 }
 function open(key, buf) {
-  if (buf.length < 31 || buf.slice(0, 3).toString() !== 'PH1') fail('꾸러미 형식이 아닙니다.');
+  if (buf.length < 31 || buf.slice(0, 3).toString() !== 'PH1') fail(tr('꾸러미 형식이 아닙니다.'));
   const d = crypto.createDecipheriv('aes-256-gcm', key, buf.slice(3, 15));
   d.setAuthTag(buf.slice(15, 31));
-  try { return Buffer.concat([d.update(buf.slice(31)), d.final()]); } catch { fail('코드가 맞지 않아 꾸러미를 열지 못했습니다.'); }
+  try { return Buffer.concat([d.update(buf.slice(31)), d.final()]); } catch { fail(tr('코드가 맞지 않아 꾸러미를 열지 못했습니다.')); }
 }
 const toBytes = (pkg) => zlib.gzipSync(Buffer.from(JSON.stringify(pkg)), { level: 6 });
 const fromBytes = (buf) => JSON.parse(zlib.gunzipSync(buf, { maxOutputLength: 2 * 1024 * 1024 * 1024 }).toString('utf8'));
@@ -640,7 +647,7 @@ async function listen({ mode, pkg, onPackage, onSent, summary, port = PORT, host
     const want = Buffer.from(proofOf(key, c));
     const got = Buffer.from(p);
     if (got.length === want.length && crypto.timingSafeEqual(got, want)) return true;
-    if (++st.tries >= MAX_TRIES) { st.error = '코드가 여러 번 틀려 연결을 닫았습니다.'; close('error'); }
+    if (++st.tries >= MAX_TRIES) { st.error = tr('코드가 여러 번 틀려 연결을 닫았습니다.'); close('error'); }
     return false;
   };
   const json = (res, code2, o) => { res.writeHead(code2, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(o)); };
@@ -654,9 +661,9 @@ async function listen({ mode, pkg, onPackage, onSent, summary, port = PORT, host
         return json(res, 200, { app: 'pocket-handoff', v: 1, mode, salt, challenge: ch, summary: sealedSummary });
       }
       if (req.url !== '/package') return json(res, 404, { error: 'not found' });
-      if (st.state !== 'waiting') return json(res, 409, { error: '이미 처리 중이거나 끝났습니다.' });
-      if (!proved(req)) return json(res, 403, { error: '코드가 맞지 않습니다.' });
-      if (req.method === 'GET' && mode === 'github' && !gives) return json(res, 404, { error: '이 기기에는 GitHub 설정이 없습니다.' });
+      if (st.state !== 'waiting') return json(res, 409, { error: tr('이미 처리 중이거나 끝났습니다.') });
+      if (!proved(req)) return json(res, 403, { error: tr('코드가 맞지 않습니다.') });
+      if (req.method === 'GET' && mode === 'github' && !gives) return json(res, 404, { error: tr('이 기기에는 GitHub 설정이 없습니다.') });
       if (gives && req.method === 'GET') {
         st.state = 'working';
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': body.length });
@@ -671,7 +678,7 @@ async function listen({ mode, pkg, onPackage, onSent, summary, port = PORT, host
       if (takes && req.method === 'POST') {
         st.state = 'working';
         const chunks = []; let n = 0;
-        for await (const c of req) { n += c.length; if (n > MAX_PACKAGE) { st.state = 'waiting'; return json(res, 413, { error: '꾸러미가 너무 큽니다.' }); } chunks.push(c); }
+        for await (const c of req) { n += c.length; if (n > MAX_PACKAGE) { st.state = 'waiting'; return json(res, 413, { error: tr('꾸러미가 너무 큽니다.') }); } chunks.push(c); }
         try {
           const got = fromBytes(open(key, Buffer.concat(chunks)));
           st.result = await onPackage(got);
@@ -704,7 +711,7 @@ function request(method, url, { headers = {}, body = null, timeout = 15000 } = {
       res.on('data', (d) => { n += d.length; if (n > MAX_PACKAGE) req.destroy(new Error('too large')); else chunks.push(d); });
       res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks), type: res.headers['content-type'] || '' }));
     });
-    req.on('timeout', () => req.destroy(new Error('응답이 없습니다 (시간 초과)')));
+    req.on('timeout', () => req.destroy(new Error(tr('응답이 없습니다 (시간 초과)'))));
     req.on('error', reject);
     req.end(body || undefined);
   });
@@ -718,10 +725,10 @@ function baseUrl(addr) {
 async function hello(addr) {
   let r;
   try { r = await request('GET', baseUrl(addr) + '/hello', { timeout: 8000 }); } catch (e) {
-    fail('휴대폰(' + baseUrl(addr).slice(7) + ')에 연결하지 못했습니다: ' + e.message + '\n· 휴대폰과 PC가 같은 Wi-Fi에 있는지, 휴대폰의 받기/보내기 화면이 열려 있는지 확인하세요.');
+    fail(tr('휴대폰({addr})에 연결하지 못했습니다', { addr: baseUrl(addr).slice(7) }) + ': ' + e.message + '\n' + tr('· 휴대폰과 PC가 같은 Wi-Fi에 있는지, 휴대폰의 받기/보내기 화면이 열려 있는지 확인하세요.'));
   }
   let h; try { h = JSON.parse(r.body.toString('utf8')); } catch { h = null; }
-  if (!h || h.app !== 'pocket-handoff') fail('FieldWind 세션 주고받기 화면이 아닌 곳에 연결됐습니다.');
+  if (!h || h.app !== 'pocket-handoff') fail(tr('FieldWind 세션 주고받기 화면이 아닌 곳에 연결됐습니다.'));
   return h;
 }
 
@@ -764,7 +771,7 @@ const ghSummary = (c) => ({ kind: 'github', github: c ? { repo: c.repo, fp: ghFp
 // A setup from the other device: checked against GitHub (private, token works), then saved.
 async function ghAdopt(x) {
   if (!x || x.kind !== 'github' || !REPO_RE.test(x.repo || '') || typeof x.token !== 'string' || !x.token
-    || typeof x.key !== 'string' || Buffer.from(x.key, 'base64').length !== 32) fail('GitHub 설정 형식이 아닙니다.');
+    || typeof x.key !== 'string' || Buffer.from(x.key, 'base64').length !== 32) fail(tr('GitHub 설정 형식이 아닙니다.'));
   const c = { repo: x.repo, token: x.token, key: x.key };
   await ghCheck(c);
   ghSave(c);
@@ -792,7 +799,7 @@ function ghRequest(c, method, p, { body, raw } = {}) {
       },
     }, (res) => {
       const chunks = []; let n = 0;
-      res.on('data', (d) => { n += d.length; if (n > MAX_PACKAGE) req.destroy(new Error('응답이 너무 큽니다')); else chunks.push(d); });
+      res.on('data', (d) => { n += d.length; if (n > MAX_PACKAGE) req.destroy(new Error(tr('응답이 너무 큽니다'))); else chunks.push(d); });
       res.on('end', () => {
         const b = Buffer.concat(chunks);
         let j = null;
@@ -800,25 +807,26 @@ function ghRequest(c, method, p, { body, raw } = {}) {
         resolve({ status: res.statusCode, body: b, json: j });
       });
     });
-    req.on('timeout', () => req.destroy(new Error('응답이 없습니다 (시간 초과)')));
+    req.on('timeout', () => req.destroy(new Error(tr('응답이 없습니다 (시간 초과)'))));
     req.on('error', reject);
     req.end(data || undefined);
   });
 }
 async function gh(c, method, p, opts) {
-  try { return await ghRequest(c, method, p, opts); } catch (e) { fail('GitHub에 연결하지 못했습니다: ' + e.message); }
+  try { return await ghRequest(c, method, p, opts); } catch (e) { fail(tr('GitHub에 연결하지 못했습니다') + ': ' + e.message); }
 }
 function ghFail(r, what) {
   const m = r.json && r.json.message ? ': ' + r.json.message : '';
-  if (r.status === 401) fail('GitHub 토큰이 맞지 않거나 만료됐습니다. 토큰을 다시 넣어 주세요.');
-  if (r.status === 403 || r.status === 404) fail(what + ' 실패 (GitHub ' + r.status + m + ')\n· 저장소 이름이 맞는지, 토큰에 이 저장소의 Contents 읽기·쓰기 권한이 있는지 확인하세요.');
-  fail(what + ' 실패 (GitHub ' + r.status + m + ')');
+  if (r.status === 401) fail(tr('GitHub 토큰이 맞지 않거나 만료됐습니다. 토큰을 다시 넣어 주세요.'));
+  const msg = tr('{what} 실패 (GitHub {status}{detail})', { what, status: r.status, detail: m });
+  if (r.status === 403 || r.status === 404) fail(msg + '\n' + tr('· 저장소 이름이 맞는지, 토큰에 이 저장소의 Contents 읽기·쓰기 권한이 있는지 확인하세요.'));
+  fail(msg);
 }
 
 async function ghCheck(c) {
   const r = await gh(c, 'GET', '/repos/' + c.repo);
-  if (r.status !== 200 || !r.json) ghFail(r, '저장소 확인');
-  if (!r.json.private) fail('공개 저장소입니다. 대화 기록과 소스가 올라가므로 비공개(private) 저장소만 쓸 수 있습니다.');
+  if (r.status !== 200 || !r.json) ghFail(r, tr('저장소 확인'));
+  if (!r.json.private) fail(tr('공개 저장소입니다. 대화 기록과 소스가 올라가므로 비공개(private) 저장소만 쓸 수 있습니다.'));
   return r.json;
 }
 
@@ -827,21 +835,21 @@ async function ghSetup({ repo, token, code }) {
   let key = null;
   if (code) {
     const pc = parseSetupCode(code);
-    if (!pc) fail('설정 코드 형식이 아닙니다 (ph1:owner/repo:… 형식).');
-    if (repo && String(repo).trim() && String(repo).trim() !== pc.repo) fail('설정 코드의 저장소(' + pc.repo + ')와 입력한 저장소가 다릅니다.');
+    if (!pc) fail(tr('설정 코드 형식이 아닙니다 (ph1:owner/repo:… 형식).'));
+    if (repo && String(repo).trim() && String(repo).trim() !== pc.repo) fail(tr('설정 코드의 저장소({repo})와 입력한 저장소가 다릅니다.', { repo: pc.repo }));
     repo = pc.repo; key = pc.key;
   }
   repo = String(repo || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/+$/, '');
-  if (repo.includes('@')) fail('저장소 앞부분은 이메일이 아니라 GitHub 계정 이름입니다 (github.com/<계정 이름>/<저장소>). 저장소 이름만 적으면 토큰의 계정으로 채웁니다.');
+  if (repo.includes('@')) fail(tr('저장소 앞부분은 이메일이 아니라 GitHub 계정 이름입니다 (github.com/<계정 이름>/<저장소>). 저장소 이름만 적으면 토큰의 계정으로 채웁니다.'));
   token = String(token || '').trim() || (old && (old.repo === repo || !repo.includes('/')) ? old.token : '');
-  if (!token) fail('GitHub 토큰을 넣어 주세요.');
+  if (!token) fail(tr('GitHub 토큰을 넣어 주세요.'));
   if (/^[A-Za-z0-9._-]{1,100}$/.test(repo)) {
     // Only the repository name: the owner is whoever the token belongs to.
     const u = await gh({ token }, 'GET', '/user');
-    if (u.status !== 200 || !u.json || !u.json.login) ghFail(u, '토큰의 계정 확인');
+    if (u.status !== 200 || !u.json || !u.json.login) ghFail(u, tr('토큰의 계정 확인'));
     repo = u.json.login + '/' + repo;
   }
-  if (!REPO_RE.test(repo)) fail('저장소는 <계정 이름>/<저장소> 또는 저장소 이름만 적어 주세요 (예: pocket-sessions).');
+  if (!REPO_RE.test(repo)) fail(tr('저장소는 <계정 이름>/<저장소> 또는 저장소 이름만 적어 주세요 (예: pocket-sessions).'));
   if (!key) key = old && old.repo === repo ? old.key : crypto.randomBytes(32).toString('base64');
   const c = { repo, token, key };
   await ghCheck(c);
@@ -856,7 +864,7 @@ const ghPath = (c, name) => '/repos/' + c.repo + '/contents/' + GH_DIR + '/' + n
 async function ghEntries(c) {
   const r = await gh(c, 'GET', '/repos/' + c.repo + '/contents/' + GH_DIR);
   if (r.status === 404) return [];
-  if (r.status !== 200 || !Array.isArray(r.json)) ghFail(r, '목록 읽기');
+  if (r.status !== 200 || !Array.isArray(r.json)) ghFail(r, tr('목록 읽기'));
   return r.json;
 }
 async function ghSha(c, name) {
@@ -871,20 +879,20 @@ async function ghBlob(c, sha, what) {
 async function ghPut(c, name, buf, message) {
   const sha = await ghSha(c, name);
   const r = await gh(c, 'PUT', ghPath(c, name), { body: { message, content: buf.toString('base64'), ...(sha ? { sha } : {}) } });
-  if (r.status !== 200 && r.status !== 201) ghFail(r, '올리기');
+  if (r.status !== 200 && r.status !== 201) ghFail(r, tr('올리기'));
 }
 async function ghDelete(c, name, message) {
   const sha = await ghSha(c, name);
   if (!sha) return;
   const r = await gh(c, 'DELETE', ghPath(c, name), { body: { message, sha } });
-  if (r.status !== 200 && r.status !== 404) ghFail(r, '지우기');
+  if (r.status !== 200 && r.status !== 404) ghFail(r, tr('지우기'));
 }
 const ghKey = (c) => Buffer.from(c.key, 'base64');
 
 // Uploads a package; the meta file lets the other side list it without downloading it.
 async function ghPush(c, pkg) {
   const data = seal(ghKey(c), toBytes(pkg));
-  if (data.length > GH_MAX) fail('꾸러미가 ' + mb(data.length) + '로 너무 큽니다 (GitHub 방식은 90 MB까지). 같은 Wi-Fi 방식을 쓰세요.');
+  if (data.length > GH_MAX) fail(tr('꾸러미가 {size}로 너무 큽니다 (GitHub 방식은 90 MB까지). 같은 Wi-Fi 방식을 쓰세요.', { size: mb(data.length) }));
   const meta = { sessionId: pkg.sessionId, prompt: pkg.prompt, count: pkgCount(pkg), from: { host: pkg.from.host, platform: pkg.from.platform, folder: path.basename(String(pkg.from.root).replace(/\\/g, '/')) }, at: Date.now(), size: data.length, vcs: { type: pkg.vcs.type, remote: pkg.vcs.remote || null } };
   const msg = 'pocket-handoff ' + pkg.sessionId.slice(0, 8);
   await ghPut(c, pkg.sessionId + '.pkg', data, msg);
@@ -899,7 +907,7 @@ async function ghList(c) {
     const m = /^([0-9a-f-]{36})\.meta$/.exec(e.name || '');
     if (!m || !UUID_RE.test(m[1]) || !e.sha) continue;
     let body;
-    try { body = await ghBlob(c, e.sha, '목록 읽기'); } catch { continue; }
+    try { body = await ghBlob(c, e.sha, tr('목록 읽기')); } catch { continue; }
     try { out.push({ ...JSON.parse(open(ghKey(c), body).toString('utf8')), sessionId: m[1] }); } catch { out.push({ sessionId: m[1], unreadable: true }); }
   }
   out.sort((a, b) => (b.at || 0) - (a.at || 0));
@@ -907,12 +915,12 @@ async function ghList(c) {
 }
 
 async function ghFetch(c, id) {
-  if (!UUID_RE.test(id)) fail('잘못된 세션 ID입니다.');
+  if (!UUID_RE.test(id)) fail(tr('잘못된 세션 ID입니다.'));
   const sha = await ghSha(c, id + '.pkg');
-  if (!sha) fail('저장소에 이 세션이 없습니다 (이미 받았을 수 있습니다).');
-  const body = await ghBlob(c, sha, '내려받기');
+  if (!sha) fail(tr('저장소에 이 세션이 없습니다 (이미 받았을 수 있습니다).'));
+  const body = await ghBlob(c, sha, tr('내려받기'));
   let buf;
-  try { buf = open(ghKey(c), body); } catch { fail('이 기기의 설정 코드로 열 수 없는 꾸러미입니다. 두 기기의 설정 코드가 같은지 확인하세요.'); }
+  try { buf = open(ghKey(c), body); } catch { fail(tr('이 기기의 설정 코드로 열 수 없는 꾸러미입니다. 두 기기의 설정 코드가 같은지 확인하세요.')); }
   return fromBytes(buf);
 }
 
@@ -972,7 +980,7 @@ function ask(q) {
   });
 }
 
-const ago = (ms) => { const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? s + '초 전' : s < 3600 ? Math.round(s / 60) + '분 전' : s < 86400 ? Math.round(s / 3600) + '시간 전' : Math.round(s / 86400) + '일 전'; };
+const ago = (ms) => { const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? tr('{n}초 전', { n: s }) : s < 3600 ? tr('{n}분 전', { n: Math.round(s / 60) }) : s < 86400 ? tr('{n}시간 전', { n: Math.round(s / 3600) }) : tr('{n}일 전', { n: Math.round(s / 86400) }); };
 const mb = (n) => (n / 1024 / 1024).toFixed(1) + ' MB';
 
 // Which sessions to send: --session, --all, or a numbered list of this folder's sessions
@@ -980,17 +988,17 @@ const mb = (n) => (n / 1024 / 1024).toFixed(1) + ' MB';
 async function cliPick(o, root) {
   if (o.session) return { ids: [o.session], ask: true };
   const list = await listSessions(root);
-  if (!list.length) fail('이 폴더(' + root + ')에 Claude Code 세션이 없습니다. 프로젝트 폴더에서 실행하거나 --dir 로 지정하세요.');
+  if (!list.length) fail(tr('이 폴더({dir})에 Claude Code 세션이 없습니다. 프로젝트 폴더에서 실행하거나 --dir 로 지정하세요.', { dir: root }));
   if (o.all) return { ids: list.map((x) => x.id), ask: !o.yes };
   if (o.yes || list.length === 1) return { ids: [list[0].id], ask: !o.yes };
   const shown = list.slice(0, 15);
   const sent = readState().sent;
-  console.log('이 폴더의 세션 (' + root + '):');
-  shown.forEach((x, i) => console.log(String(i + 1).padStart(2) + ') ' + ago(x.mtime).padEnd(7) + mb(x.size).padStart(9) + '  ' + (sent[x.id] ? '[넘김] ' : '') + (x.prompt || '(내용 없음)')));
-  if (list.length > shown.length) console.log('    … 그 밖에 ' + (list.length - shown.length) + '개 (전체에 포함)');
+  console.log(tr('이 폴더의 세션 ({dir}):', { dir: root }));
+  shown.forEach((x, i) => console.log(String(i + 1).padStart(2) + ') ' + ago(x.mtime).padEnd(7) + mb(x.size).padStart(9) + '  ' + (sent[x.id] ? '[' + tr('넘김') + '] ' : '') + (x.prompt || tr('(내용 없음)'))));
+  if (list.length > shown.length) console.log('    … ' + tr('그 밖에 {n}개 (전체에 포함)', { n: list.length - shown.length }));
   const allN = shown.length + 1;
-  console.log(String(allN).padStart(2) + ') 세션 전체 (' + list.length + '개, ' + mb(list.reduce((a, x) => a + x.size, 0)) + ')');
-  const a = await ask('보낼 번호 [1]: ');
+  console.log(String(allN).padStart(2) + ') ' + tr('세션 전체 ({n}개, {size})', { n: list.length, size: mb(list.reduce((a, x) => a + x.size, 0)) }));
+  const a = await ask(tr('보낼 번호 [1]:') + ' ');
   const n = a === '' ? 1 : Number(a);
   if (n === allN) return { ids: list.map((x) => x.id), ask: false };
   if (!(Number.isInteger(n) && n >= 1 && n <= shown.length)) return null;
@@ -1000,29 +1008,29 @@ async function cliPick(o, root) {
 // Shows what goes, asks unless the pick was the answer, packs.
 async function cliPack(o, root, where) {
   const pick = await cliPick(o, root);
-  if (!pick) { console.log('취소했습니다.'); return null; }
+  if (!pick) { console.log(tr('취소했습니다.')); return null; }
   const id = pick.ids[0];
   const file = await sessionFile(id, root);
-  if (!file) fail('세션을 찾지 못했습니다: ' + id);
+  if (!file) fail(tr('세션을 찾지 못했습니다') + ': ' + id);
   const st = await fsp.stat(file);
   if (pick.ids.length > 1) {
-    console.log('보낼 세션: ' + pick.ids.length + '개 (이어가기는 가장 최근 세션: ' + ((await firstPrompt(file)) || id) + ')');
+    console.log(tr('보낼 세션: {n}개 (이어가기는 가장 최근 세션: {first})', { n: pick.ids.length, first: (await firstPrompt(file)) || id }));
   } else {
-    console.log('보낼 세션: ' + id);
-    console.log('  첫 요청: ' + ((await firstPrompt(file)) || '(없음)'));
-    console.log('  마지막 활동: ' + ago(st.mtimeMs) + ', 기록 ' + mb(st.size));
+    console.log(tr('보낼 세션:') + ' ' + id);
+    console.log('  ' + tr('첫 요청:') + ' ' + ((await firstPrompt(file)) || tr('(없음)')));
+    console.log('  ' + tr('마지막 활동: {ago}, 기록 {size}', { ago: ago(st.mtimeMs), size: mb(st.size) }));
   }
   const rec = readState().received[id];
   const justReceived = rec && Math.abs(rec.at - st.mtimeMs) < 10 * 1000;
-  if (!justReceived && Date.now() - st.mtimeMs < 60 * 1000) console.log('  ! 방금까지 쓰던 세션입니다. PC의 Claude Code에서 이 세션을 닫은 뒤 보내세요.');
-  if (pick.ask && !/^y(es)?$/i.test(await ask(where + ' 보낼까요? [y/N] '))) { console.log('취소했습니다.'); return null; }
-  console.log('꾸러미를 만드는 중…');
+  if (!justReceived && Date.now() - st.mtimeMs < 60 * 1000) console.log('  ! ' + tr('방금까지 쓰던 세션입니다. PC의 Claude Code에서 이 세션을 닫은 뒤 보내세요.'));
+  if (pick.ask && !/^y(es)?$/i.test(await ask(tr('{where} 보낼까요? [y/N]', { where }) + ' '))) { console.log(tr('취소했습니다.')); return null; }
+  console.log(tr('꾸러미를 만드는 중…'));
   const pkg = await pack(pick.ids, { root });
   const v = pkg.vcs;
-  if (v.type === 'git') console.log('  git: ' + (v.branch || '(detached)') + ' ' + v.head.slice(0, 8) + (v.ahead ? ', 원격에 없는 커밋 ' + v.ahead + '개' : '') + ', 커밋 안 한 변경 ' + (Buffer.from(v.diff, 'base64').length ? '있음' : '없음') + ', 새 파일 ' + v.files.length + '개');
-  else if (v.type === 'svn') console.log('  svn: r' + v.rev + ', 바뀐 파일 ' + v.files.length + '개, 지운 파일 ' + v.deleted.length + '개');
-  else console.log('  버전 관리 없음: 대화 기록만 보냅니다.');
-  if (v.skipped && v.skipped.length) console.log('  너무 커서 빼는 파일: ' + v.skipped.join(', '));
+  if (v.type === 'git') console.log('  git: ' + (v.branch || '(detached)') + ' ' + v.head.slice(0, 8) + (v.ahead ? ', ' + tr('원격에 없는 커밋 {n}개', { n: v.ahead }) : '') + ', ' + (Buffer.from(v.diff, 'base64').length ? tr('커밋 안 한 변경 있음') : tr('커밋 안 한 변경 없음')) + ', ' + tr('새 파일 {n}개', { n: v.files.length }));
+  else if (v.type === 'svn') console.log('  svn: r' + v.rev + ', ' + tr('바뀐 파일 {n}개, 지운 파일 {d}개', { n: v.files.length, d: v.deleted.length }));
+  else console.log('  ' + tr('버전 관리 없음: 대화 기록만 보냅니다.'));
+  if (v.skipped && v.skipped.length) console.log('  ' + tr('너무 커서 빼는 파일:') + ' ' + v.skipped.join(', '));
   return pkg;
 }
 
@@ -1030,67 +1038,67 @@ async function cliPack(o, root, where) {
 async function cliGithub(base, h, key, o) {
   const theirs = (h.summaryOpen || {}).github || null;
   const mine = ghConfig();
-  if (mine && theirs && theirs.repo === mine.repo && theirs.fp === ghFp(mine)) { console.log('이미 같은 GitHub 설정입니다: ' + mine.repo); return; }
-  if (!mine && !theirs) fail('두 기기 모두 GitHub 설정이 없습니다. 휴대폰에서 저장소와 토큰을 저장하거나, PC에서 먼저 만드세요:\n  node pocket-handoff.js setup new <저장소 이름>');
+  if (mine && theirs && theirs.repo === mine.repo && theirs.fp === ghFp(mine)) { console.log(tr('이미 같은 GitHub 설정입니다:') + ' ' + mine.repo); return; }
+  if (!mine && !theirs) fail(tr('두 기기 모두 GitHub 설정이 없습니다. 휴대폰에서 저장소와 토큰을 저장하거나, PC에서 먼저 만드세요:') + '\n  node pocket-handoff.js setup new <' + tr('저장소 이름') + '>');
   let dir = mine ? 'out' : 'in';
-  if (mine && broadToken(mine.token)) console.log('! PC의 ' + BROAD_WARN + '\n  보내기 전에 바꾸려면: node pocket-handoff.js setup new ' + mine.repo.split('/')[1] + ' --token <새 토큰>');
+  if (mine && broadToken(mine.token)) console.log('! ' + tr('PC의 {warn}', { warn: tr(BROAD_WARN) }) + '\n  ' + tr('보내기 전에 바꾸려면:') + ' node pocket-handoff.js setup new ' + mine.repo.split('/')[1] + ' --token <' + tr('새 토큰') + '>');
   if (mine && theirs) {
-    console.log('두 기기의 GitHub 설정이 다릅니다.\n  PC:     ' + mine.repo + '\n  휴대폰: ' + theirs.repo + (theirs.repo === mine.repo ? ' (암호 키가 다름)' : ''));
-    const a = o.yes ? '1' : await ask('1) PC 설정을 휴대폰으로  2) 휴대폰 설정을 PC로  (그 밖: 취소) [1]: ');
-    if (a === '' || a === '1') dir = 'out'; else if (a === '2') dir = 'in'; else { console.log('취소했습니다.'); return; }
+    console.log(tr('두 기기의 GitHub 설정이 다릅니다.') + '\n  PC:     ' + mine.repo + '\n  ' + tr('휴대폰:') + ' ' + theirs.repo + (theirs.repo === mine.repo ? ' ' + tr('(암호 키가 다름)') : ''));
+    const a = o.yes ? '1' : await ask(tr('1) PC 설정을 휴대폰으로  2) 휴대폰 설정을 PC로  (그 밖: 취소) [1]:') + ' ');
+    if (a === '' || a === '1') dir = 'out'; else if (a === '2') dir = 'in'; else { console.log(tr('취소했습니다.')); return; }
   } else if (!o.yes) {
-    const q = dir === 'out' ? '이 PC의 GitHub 설정(' + mine.repo + ', 토큰 포함)을 휴대폰에 보낼까요? [y/N] ' : '휴대폰의 GitHub 설정(' + theirs.repo + ', 토큰 포함)을 이 PC에 저장할까요? [y/N] ';
-    if (!/^y(es)?$/i.test(await ask(q))) { console.log('취소했습니다.'); return; }
+    const q = (dir === 'out' ? tr('이 PC의 GitHub 설정({repo}, 토큰 포함)을 휴대폰에 보낼까요? [y/N]', { repo: mine.repo }) : tr('휴대폰의 GitHub 설정({repo}, 토큰 포함)을 이 PC에 저장할까요? [y/N]', { repo: theirs.repo })) + ' ';
+    if (!/^y(es)?$/i.test(await ask(q))) { console.log(tr('취소했습니다.')); return; }
   }
-  if (dir === 'out' && broadToken(mine.token) && o.yes) console.log('  (--yes: 그대로 보냅니다)');
+  if (dir === 'out' && broadToken(mine.token) && o.yes) console.log('  ' + tr('(--yes: 그대로 보냅니다)'));
   const h2 = await hello(base.slice(7));
   const auth = { 'x-challenge': h2.challenge, 'x-proof': proofOf(key, h2.challenge) };
   if (dir === 'out') {
     const r = await request('POST', base + '/package', { headers: auth, body: seal(key, toBytes(ghShare(mine))), timeout: 60 * 1000 });
     let out; try { out = JSON.parse(r.body.toString('utf8')); } catch { out = {}; }
-    if (r.status !== 200) fail('휴대폰이 설정을 저장하지 못했습니다: ' + (out.error || r.status));
-    console.log('\n휴대폰에 GitHub 설정을 보냈습니다 (' + mine.repo + '). 이제 어디서든 GitHub 방식으로 주고받을 수 있습니다.');
+    if (r.status !== 200) fail(tr('휴대폰이 설정을 저장하지 못했습니다') + ': ' + (out.error || r.status));
+    console.log('\n' + tr('휴대폰에 GitHub 설정을 보냈습니다 ({repo}). 이제 어디서든 GitHub 방식으로 주고받을 수 있습니다.', { repo: mine.repo }));
   } else {
     const r = await request('GET', base + '/package', { headers: auth, timeout: 60 * 1000 });
-    if (r.status !== 200) { let e = {}; try { e = JSON.parse(r.body.toString('utf8')); } catch { /* binary */ } fail('받지 못했습니다: ' + (e.error || r.status)); }
+    if (r.status !== 200) { let e = {}; try { e = JSON.parse(r.body.toString('utf8')); } catch { /* binary */ } fail(tr('받지 못했습니다') + ': ' + (e.error || r.status)); }
     const c = await ghAdopt(fromBytes(open(key, r.body)));
-    console.log('\n휴대폰의 GitHub 설정을 저장했습니다 (' + c.repo + ', 비공개 저장소 확인). 이제 push / pull 을 쓸 수 있습니다.');
-    if (broadToken(c.token)) console.log('! ' + BROAD_WARN);
+    console.log('\n' + tr('휴대폰의 GitHub 설정을 저장했습니다 ({repo}, 비공개 저장소 확인). 이제 push / pull 을 쓸 수 있습니다.', { repo: c.repo }));
+    if (broadToken(c.token)) console.log('! ' + tr(BROAD_WARN));
   }
 }
 
 function printReceived(res) {
-  console.log('\n받았습니다.');
+  console.log('\n' + tr('받았습니다.'));
   for (const n of res.notes) console.log('  · ' + n);
-  console.log('\n이어서 작업하려면:');
-  console.log('  · Claude 데스크톱 앱: 이 폴더(' + res.root + ')로 새 세션을 열고 입력창에 /resume 을 입력해 고릅니다.');
-  console.log('  · 터미널: cd "' + res.root + '" 한 뒤 claude --resume ' + res.sessionId);
+  console.log('\n' + tr('이어서 작업하려면:'));
+  console.log('  · ' + tr('Claude 데스크톱 앱: 이 폴더({dir})로 새 세션을 열고 입력창에 /resume 을 입력해 고릅니다.', { dir: res.root }));
+  console.log('  · ' + tr('터미널: cd "{dir}" 한 뒤 claude --resume {id}', { dir: res.root, id: res.sessionId }));
 }
 
 async function cliSend(base, h, key, o, root) {
-  const pkg = await cliPack(o, root, '휴대폰으로');
+  const pkg = await cliPack(o, root, tr('휴대폰으로'));
   if (!pkg) return;
   const body = seal(key, toBytes(pkg));
-  console.log('보내는 중… (' + mb(body.length) + ')');
+  console.log(tr('보내는 중… ({size})', { size: mb(body.length) }));
   const h2 = await hello(base.slice(7));
   const r = await request('POST', base + '/package', { headers: { 'x-challenge': h2.challenge, 'x-proof': proofOf(key, h2.challenge) }, body, timeout: 10 * 60 * 1000 });
   let out; try { out = JSON.parse(r.body.toString('utf8')); } catch { out = {}; }
-  if (r.status !== 200) fail('휴대폰이 받지 못했습니다: ' + (out.error || r.status));
+  if (r.status !== 200) fail(tr('휴대폰이 받지 못했습니다') + ': ' + (out.error || r.status));
   markSent(pkg, 'phone');
-  console.log('\n보냈습니다' + (pkgCount(pkg) > 1 ? ' (세션 ' + pkgCount(pkg) + '개)' : '') + '. 휴대폰에서 이어서 작업하세요.');
+  console.log('\n' + (pkgCount(pkg) > 1 ? tr('보냈습니다 (세션 {n}개). 휴대폰에서 이어서 작업하세요.', { n: pkgCount(pkg) }) : tr('보냈습니다. 휴대폰에서 이어서 작업하세요.')));
   for (const n of (out.result && out.result.notes) || []) console.log('  · ' + n);
-  console.log('작업이 끝나면 휴대폰에서 "PC로 보내기"로 돌려받으세요. 그 전에 PC에서 이 세션을 이어가면 기록이 갈라집니다.');
+  console.log(tr('작업이 끝나면 휴대폰에서 "PC로 보내기"로 돌려받으세요. 그 전에 PC에서 이 세션을 이어가면 기록이 갈라집니다.'));
 }
 
 async function cliReceive(base, h, key, o, root) {
   const s = h.summaryOpen || {};
-  console.log('휴대폰이 보내는 세션: ' + (s.sessionId || '?'));
-  if (s.prompt) console.log('  첫 요청: ' + s.prompt);
-  console.log('  받을 폴더: ' + root);
-  if (!o.yes && !/^y(es)?$/i.test(await ask('이 폴더로 받을까요? [y/N] '))) { console.log('취소했습니다.'); return; }
+  console.log(tr('휴대폰이 보내는 세션:') + ' ' + (s.sessionId || '?'));
+  if (s.prompt) console.log('  ' + tr('첫 요청:') + ' ' + s.prompt);
+  console.log('  ' + tr('받을 폴더:') + ' ' + root);
+  if (!o.yes && !/^y(es)?$/i.test(await ask(tr('이 폴더로 받을까요? [y/N]') + ' '))) { console.log(tr('취소했습니다.')); return; }
   const h2 = await hello(base.slice(7));
   const r = await request('GET', base + '/package', { headers: { 'x-challenge': h2.challenge, 'x-proof': proofOf(key, h2.challenge) }, timeout: 10 * 60 * 1000 });
-  if (r.status !== 200) { let e = {}; try { e = JSON.parse(r.body.toString('utf8')); } catch { /* binary */ } fail('받지 못했습니다: ' + (e.error || r.status)); }
+  if (r.status !== 200) { let e = {}; try { e = JSON.parse(r.body.toString('utf8')); } catch { /* binary */ } fail(tr('받지 못했습니다') + ': ' + (e.error || r.status)); }
   printReceived(await unpack(fromBytes(open(key, r.body)), root, { asCli: true }));
 }
 
@@ -1098,65 +1106,65 @@ async function findToken(o) {
   if (o.token) return o.token;
   if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) return process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
   const r = await run('gh', ['auth', 'token']);
-  if (r.code === 0 && r.out.toString().trim()) { console.log('(GitHub CLI의 로그인 토큰을 씁니다)'); return r.out.toString().trim(); }
-  return ask('GitHub 토큰 (이 저장소의 Contents 읽기·쓰기 권한): ');
+  if (r.code === 0 && r.out.toString().trim()) { console.log(tr('(GitHub CLI의 로그인 토큰을 씁니다)')); return r.out.toString().trim(); }
+  return ask(tr('GitHub 토큰 (이 저장소의 Contents 읽기·쓰기 권한):') + ' ');
 }
 
 async function cliSetup(o) {
   const a = o._[1];
   if (!a) {
     const c = ghConfig();
-    if (!c) { console.log('GitHub 설정이 없습니다.\n  휴대폰에서 만든 설정 코드가 있으면: node pocket-handoff.js setup <설정 코드>\n  PC에서 먼저 만들려면:             node pocket-handoff.js setup new <owner/repo>'); return; }
-    console.log('저장소: ' + c.repo + '\n설정 코드 (휴대폰에 붙여 넣기):\n  ' + setupCode(c));
+    if (!c) { console.log(tr('GitHub 설정이 없습니다.\n  휴대폰에서 만든 설정 코드가 있으면: node pocket-handoff.js setup <설정 코드>\n  PC에서 먼저 만들려면:             node pocket-handoff.js setup new <owner/repo>')); return; }
+    console.log(tr('저장소:') + ' ' + c.repo + '\n' + tr('설정 코드 (휴대폰에 붙여 넣기):') + '\n  ' + setupCode(c));
     return;
   }
-  if (a === 'forget') { ghForget(); console.log('GitHub 설정을 지웠습니다.'); return; }
+  if (a === 'forget') { ghForget(); console.log(tr('GitHub 설정을 지웠습니다.')); return; }
   const isNew = a === 'new';
   const repo = isNew ? o._[2] : null;
-  if (isNew && !repo) fail('저장소를 적어 주세요: setup new <저장소 이름>');
-  if (!isNew && !parseSetupCode(a)) fail('설정 코드 형식이 아닙니다. 휴대폰의 GitHub 설정에 나온 ph1:… 코드를 그대로 붙여 넣으세요.');
+  if (isNew && !repo) fail(tr('저장소를 적어 주세요: setup new <저장소 이름>'));
+  if (!isNew && !parseSetupCode(a)) fail(tr('설정 코드 형식이 아닙니다. 휴대폰의 GitHub 설정에 나온 ph1:… 코드를 그대로 붙여 넣으세요.'));
   const token = await findToken(o);
   const c = await ghSetup({ repo, token, code: isNew ? null : a });
-  console.log('\n연결했습니다: ' + c.repo + ' (비공개 저장소 확인)');
-  if (broadToken(c.token)) console.log('! ' + BROAD_WARN + '\n  바꾸려면 같은 명령에 --token <새 토큰> 을 붙여 다시 실행하세요.');
-  if (isNew) console.log('휴대폰의 GitHub 설정에 이 설정 코드를 붙여 넣으세요:\n  ' + setupCode(c));
+  console.log('\n' + tr('연결했습니다: {repo} (비공개 저장소 확인)', { repo: c.repo }));
+  if (broadToken(c.token)) console.log('! ' + tr(BROAD_WARN) + '\n  ' + tr('바꾸려면 같은 명령에 --token <새 토큰> 을 붙여 다시 실행하세요.'));
+  if (isNew) console.log(tr('휴대폰의 GitHub 설정에 이 설정 코드를 붙여 넣으세요:') + '\n  ' + setupCode(c));
 }
 
 function needGh() {
   const c = ghConfig();
-  if (!c) fail('GitHub 설정이 없습니다. 먼저 node pocket-handoff.js setup <설정 코드> 를 실행하세요.');
+  if (!c) fail(tr('GitHub 설정이 없습니다. 먼저 node pocket-handoff.js setup <설정 코드> 를 실행하세요.'));
   return c;
 }
 
 async function cliPush(o, root) {
   const c = needGh();
-  const pkg = await cliPack(o, root, 'GitHub(' + c.repo + ')로');
+  const pkg = await cliPack(o, root, tr('GitHub({repo})로', { repo: c.repo }));
   if (!pkg) return;
-  console.log('올리는 중…');
+  console.log(tr('올리는 중…'));
   const r = await ghPush(c, pkg);
   markSent(pkg, 'phone');
-  console.log('\n올렸습니다 (' + (pkgCount(pkg) > 1 ? '세션 ' + pkgCount(pkg) + '개, ' : '') + mb(r.size) + '). 휴대폰에서 "PC에서 받기" > GitHub로 받으세요.');
-  console.log('그 전에 PC에서 이 세션을 이어가면 기록이 갈라집니다.');
+  console.log('\n' + (pkgCount(pkg) > 1 ? tr('올렸습니다 (세션 {n}개, {size}). 휴대폰에서 "PC에서 받기" > GitHub로 받으세요.', { n: pkgCount(pkg), size: mb(r.size) }) : tr('올렸습니다 ({size}). 휴대폰에서 "PC에서 받기" > GitHub로 받으세요.', { size: mb(r.size) })));
+  console.log(tr('그 전에 PC에서 이 세션을 이어가면 기록이 갈라집니다.'));
 }
 
 async function cliPull(o, root) {
   const c = needGh();
   const list = (await ghList(c)).filter((x) => !x.unreadable);
-  if (!list.length) { console.log('받을 세션이 없습니다 (' + c.repo + ').'); return; }
+  if (!list.length) { console.log(tr('받을 세션이 없습니다 ({repo}).', { repo: c.repo })); return; }
   let it;
   const want = o._[1];
   if (want) {
     it = list.find((x) => x.sessionId.startsWith(want));
-    if (!it) fail('그 ID로 올라온 세션이 없습니다: ' + want);
+    if (!it) fail(tr('그 ID로 올라온 세션이 없습니다') + ': ' + want);
   } else if (list.length === 1 || o.yes) it = list[0];
   else {
-    list.forEach((x, i) => console.log((i + 1) + ') ' + ago(x.at).padEnd(7) + ' ' + (x.from && x.from.host || '?') + ' · ' + (x.from && x.from.folder || '') + ' · ' + (x.count > 1 ? '세션 ' + x.count + '개 · ' : '') + (x.prompt || '')));
-    const n = Number(await ask('받을 번호: '));
+    list.forEach((x, i) => console.log((i + 1) + ') ' + ago(x.at).padEnd(7) + ' ' + (x.from && x.from.host || '?') + ' · ' + (x.from && x.from.folder || '') + ' · ' + (x.count > 1 ? tr('세션 {n}개', { n: x.count }) + ' · ' : '') + (x.prompt || '')));
+    const n = Number(await ask(tr('받을 번호:') + ' '));
     it = list[n - 1];
-    if (!it) { console.log('취소했습니다.'); return; }
+    if (!it) { console.log(tr('취소했습니다.')); return; }
   }
-  console.log('받을 세션: ' + it.sessionId + '\n  첫 요청: ' + (it.prompt || '') + '\n  보낸 곳: ' + ((it.from && it.from.host) || '?') + ', ' + ago(it.at) + '\n  받을 폴더: ' + root);
-  if (!o.yes && !/^y(es)?$/i.test(await ask('이 폴더로 받을까요? [y/N] '))) { console.log('취소했습니다.'); return; }
+  console.log(tr('받을 세션:') + ' ' + it.sessionId + '\n  ' + tr('첫 요청:') + ' ' + (it.prompt || '') + '\n  ' + tr('보낸 곳:') + ' ' + ((it.from && it.from.host) || '?') + ', ' + ago(it.at) + '\n  ' + tr('받을 폴더:') + ' ' + root);
+  if (!o.yes && !/^y(es)?$/i.test(await ask(tr('이 폴더로 받을까요? [y/N]') + ' '))) { console.log(tr('취소했습니다.')); return; }
   const pkg = await ghFetch(c, it.sessionId);
   const res = await unpack(pkg, root, { asCli: true });
   await ghRemove(c, it.sessionId);
@@ -1165,31 +1173,32 @@ async function cliPull(o, root) {
 
 async function main(argv) {
   const o = parseArgs(argv);
-  if (o.help || !o._.length) { console.log(USAGE); return; }
+  if (o.help || !o._.length) { console.log(tr(USAGE)); return; }
   const root = path.resolve(o.dir || process.cwd());
   const cmd = o._[0];
   if (cmd === 'list') {
     const list = await listSessions(root);
-    if (!list.length) { console.log('이 폴더(' + root + ')에 세션이 없습니다.'); return; }
+    if (!list.length) { console.log(tr('이 폴더({dir})에 세션이 없습니다.', { dir: root })); return; }
     const sent = readState().sent;
-    for (const s of list.slice(0, 15)) console.log(s.id + '  ' + ago(s.mtime).padEnd(7) + '  ' + (sent[s.id] ? '[휴대폰으로 넘김] ' : '') + (s.prompt || ''));
+    for (const s of list.slice(0, 15)) console.log(s.id + '  ' + ago(s.mtime).padEnd(7) + '  ' + (sent[s.id] ? '[' + tr('휴대폰으로 넘김') + '] ' : '') + (s.prompt || ''));
     return;
   }
   if (cmd === 'setup') return cliSetup(o);
   if (cmd === 'push') return cliPush(o, root);
   if (cmd === 'pull') return cliPull(o, root);
-  if (o._.length < 2) { console.log(USAGE); process.exitCode = 1; return; }
+  if (o._.length < 2) { console.log(tr(USAGE)); process.exitCode = 1; return; }
   const [addr, code] = o._;
-  if (normCode(code).length !== 8) fail('코드는 휴대폰 화면의 8글자입니다 (예: K7QM-4XPA).');
+  if (normCode(code).length !== 8) fail(tr('코드는 휴대폰 화면의 8글자입니다 (예: K7QM-4XPA).'));
   const base = baseUrl(addr);
   const h = await hello(addr);
   const key = deriveKey(code, h.salt);
   // A wrong code shows here, before anything is packed or sent.
-  try { h.summaryOpen = JSON.parse(open(key, Buffer.from(String(h.summary || ''), 'base64')).toString('utf8')); } catch { fail('코드가 맞지 않습니다. 휴대폰 화면의 코드를 다시 확인하세요.'); }
+  try { h.summaryOpen = JSON.parse(open(key, Buffer.from(String(h.summary || ''), 'base64')).toString('utf8')); } catch { fail(tr('코드가 맞지 않습니다. 휴대폰 화면의 코드를 다시 확인하세요.')); }
   if (h.mode === 'receive') await cliSend(base, h, key, o, root);
   else if (h.mode === 'send') await cliReceive(base, h, key, o, root);
   else if (h.mode === 'github') await cliGithub(base, h, key, o);
-  else fail('알 수 없는 모드: ' + h.mode + ' (휴대폰의 FieldWind가 더 새 버전입니다. pocket-handoff.js를 다시 받으세요.)');
+  else fail(tr('알 수 없는 모드: {mode} (휴대폰의 FieldWind가 더 새 버전입니다. pocket-handoff.js를 다시 받으세요.)', { mode: h.mode }))
+;
 }
 
 module.exports = {
