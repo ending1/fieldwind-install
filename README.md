@@ -15,6 +15,7 @@ Anthropic과 관계없는 비공식 개인 프로젝트입니다.
 
 - [FieldWind 소개: 구성, 차별점, 활용 사례](docs/FieldWind-intro.pdf) (12쪽): 휴대폰 안에서 어떻게 돌아가는지, 공식 Claude 앱과 다른 점, 실제 업무에서 쓰는 예, 휴대폰 성능으로 개발이 되는 이유
 - [FieldWind 사용자 가이드](docs/FieldWind-user-guide.pdf) (37쪽): 설치(기본·가벼운 모드 선택)부터 화면별 사용법, PC와 대화 주고받기, 문제 해결까지 화면 캡처와 함께
+- English: [FieldWind Introduction](docs/FieldWind-intro-en.pdf) (15 pages), [FieldWind User Guide](docs/FieldWind-user-guide-en.pdf) (52 pages). The app, the installer and these guides are in English when the phone's language is not Korean.
 
 ## 가장 쉬운 방법: 앱부터 설치
 
