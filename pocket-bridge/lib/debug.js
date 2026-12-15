@@ -15,6 +15,7 @@ const {
 } = require('./core');
 const Lsp = require('./lsp');
 const J = require('./debug-java');
+const { tr, lang: uiLang } = require('./i18n');
 
 // ---------------------------------------------------------------- debugger
 //
@@ -106,7 +107,7 @@ const cut = (s, n) => (typeof s !== 'string' ? '' : s.length > n ? s.slice(0, n)
 
 let pyCache = null; // { at, result }
 function checkPython() {
-  if (pyCache && Date.now() - pyCache.at < 60000) return Promise.resolve(pyCache.result);
+  if (pyCache && pyCache.lang === uiLang() && Date.now() - pyCache.at < 60000) return Promise.resolve(pyCache.result);
   return new Promise((resolve) => {
     const env = { ...process.env, PYTHONPATH: [PY_DIR, process.env.PYTHONPATH].filter(Boolean).join(':') };
     execFile('python3', ['-c', 'import sys, debugpy; print(sys.version.split()[0], debugpy.__version__)'], { env, timeout: 20000 }, (err, out, errOut) => {
@@ -114,10 +115,10 @@ function checkPython() {
       if (!err) {
         const [py, dbg] = String(out).trim().split(/\s+/);
         result = { installed: true, python: py, debugpy: dbg };
-      } else if (err.code === 'ENOENT') result = { installed: false, python: null, reason: 'python3 없음' };
-      else if (/No module named .?debugpy/.test(String(errOut))) result = { installed: false, python: true, reason: 'debugpy 없음' };
+      } else if (err.code === 'ENOENT') result = { installed: false, python: null, reason: tr('python3 없음') };
+      else if (/No module named .?debugpy/.test(String(errOut))) result = { installed: false, python: true, reason: tr('debugpy 없음') };
       else result = { installed: false, python: true, reason: cut(String(errOut || err.message).trim().split('\n').pop(), 200) };
-      pyCache = { at: Date.now(), result };
+      pyCache = { at: Date.now(), lang: uiLang(), result };
       resolve(result);
     });
   });
@@ -126,7 +127,7 @@ function checkPython() {
 // node on PATH runs the program (the bridge's own node runs js-debug).
 let nodeCache = null;
 function checkNode() {
-  if (nodeCache && Date.now() - nodeCache.at < 60000) return Promise.resolve(nodeCache.result);
+  if (nodeCache && nodeCache.lang === uiLang() && Date.now() - nodeCache.at < 60000) return Promise.resolve(nodeCache.result);
   return new Promise((resolve) => {
     execFile('node', ['-v'], { timeout: 20000 }, (err, out) => {
       const node = err ? null : String(out).trim();
@@ -135,10 +136,10 @@ function checkNode() {
       if (jsDebug && !fs.existsSync(JS_SERVER)) jsDebug = null;
       const major = node ? Number((/^v(\d+)/.exec(node) || [])[1]) : 0;
       const result = { installed: Boolean(node && jsDebug), node, jsDebug };
-      if (!node) result.reason = 'node 없음';
-      else if (!jsDebug) result.reason = 'js-debug 없음';
-      if (major > NODE_TRIED_MAX) result.warn = `node ${node}에서는 디버거가 붙지 않을 수 있습니다 (22까지 확인)`;
-      nodeCache = { at: Date.now(), result };
+      if (!node) result.reason = tr('node 없음');
+      else if (!jsDebug) result.reason = tr('js-debug 없음');
+      if (major > NODE_TRIED_MAX) result.warn = tr('node {v}에서는 디버거가 붙지 않을 수 있습니다 (22까지 확인)', { v: node });
+      nodeCache = { at: Date.now(), lang: uiLang(), result };
       resolve(result);
     });
   });
@@ -160,10 +161,10 @@ function checkJava() {
     installed: javals && plugin && fs.existsSync(javaStartJar()), javals, plugin: plugin ? J.JAVADEBUG.plugin : null,
     jdks: jdks.map((j) => ({ version: j.version, release: j.release, java: j.java })), default: def ? def.java : (jdks[0] ? jdks[0].java : null),
   };
-  if (!javals) result.reason = 'Java 코드 도우미(javals) 없음';
-  else if (!plugin) result.reason = 'java-debug 없음';
-  else if (!result.installed) result.reason = '시작 모듈을 다시 만들어야 함'; // a bridge update changed it; built at start
-  if (!jdks.length) result.reason = 'JDK 없음';
+  if (!javals) result.reason = tr('Java 코드 도우미(javals) 없음');
+  else if (!plugin) result.reason = tr('java-debug 없음');
+  else if (!result.installed) result.reason = tr('시작 모듈을 다시 만들어야 함'); // a bridge update changed it; built at start
+  if (!jdks.length) result.reason = tr('JDK 없음');
   return Promise.resolve(result);
 }
 
@@ -217,20 +218,20 @@ const run = (cmd, args, opts) => new Promise((resolve, reject) => execFile(cmd, 
 
 let installing = null; let installingLang = null;
 function install(lang) {
-  if (installing) return installingLang === lang ? installing : Promise.reject(new HttpError(409, '다른 디버거를 설치하는 중입니다. 끝난 뒤 다시 누르세요.'));
+  if (installing) return installingLang === lang ? installing : Promise.reject(new HttpError(409, tr('다른 디버거를 설치하는 중입니다. 끝난 뒤 다시 누르세요.')));
   installingLang = lang;
-  if (current && current.state !== 'ended') return Promise.reject(new HttpError(409, '디버깅 중에는 설치할 수 없습니다'));
+  if (current && current.state !== 'ended') return Promise.reject(new HttpError(409, tr('디버깅 중에는 설치할 수 없습니다')));
   installing = (async () => {
     if (lang === 'python') {
       const st = await checkPython();
-      if (st.python == null || st.python === false) throw new HttpError(409, 'python3가 없습니다. 개발 도구 관리에서 Python을 먼저 설치하세요.');
+      if (st.python == null || st.python === false) throw new HttpError(409, tr('python3가 없습니다. 개발 도구 관리에서 Python을 먼저 설치하세요.'));
       try {
         await fetchUnpack('debugpy', DEBUGPY, PY_DIR, (tmp, stage) => run('python3', ['-I', '-m', 'zipfile', '-e', tmp, stage]));
       } finally { pyCache = null; }
       return { python: await checkPython() };
     }
     if (lang === 'java') {
-      if (!Lsp.javaInstalled()) throw new HttpError(409, 'Java 코드 도우미(javals)가 없습니다. 개발 도구 관리에서 먼저 추가하세요 (Java 디버거가 그 안에서 돕니다).');
+      if (!Lsp.javaInstalled()) throw new HttpError(409, tr('Java 코드 도우미(javals)가 없습니다. 개발 도구 관리에서 먼저 추가하세요 (Java 디버거가 그 안에서 돕니다).'));
       const bin = path.dirname(Lsp.findJava21());
       if (!fs.existsSync(JAVA_PLUGIN)) {
         await fetchUnpack('java-debug', J.JAVADEBUG, JAVA_DIR, async (tmp, stage) => {
@@ -262,7 +263,7 @@ function install(lang) {
 // has changed it (the jar name carries a hash of the source).
 async function buildStart(dir) {
   const bin = path.dirname(Lsp.findJava21());
-  if (!fs.existsSync(path.join(bin, 'javac'))) throw new HttpError(409, `${bin}에 javac가 없습니다 (JDK가 아닌 JRE만 있음)`);
+  if (!fs.existsSync(path.join(bin, 'javac'))) throw new HttpError(409, tr('{dir}에 javac가 없습니다 (JDK가 아닌 JRE만 있음)', { dir: bin }));
   const plugins = path.join(Lsp.LSP_DIR, 'jdtls', 'plugins');
   const names = await fsp.readdir(plugins);
   const pick = (re) => { const f = names.find((n) => re.test(n)); if (!f) throw new Error('JDT LS jar missing: ' + re); return path.join(plugins, f); };
@@ -405,7 +406,7 @@ class Dap {
   request(command, args, ms = REQUEST_MS) {
     const seq = this.nextSeq++;
     return new Promise((resolve, reject) => {
-      if (!this.send({ seq, type: 'request', command, arguments: args || {} })) { reject(new HttpError(409, '디버거가 끝났습니다')); return; }
+      if (!this.send({ seq, type: 'request', command, arguments: args || {} })) { reject(new HttpError(409, tr('디버거가 끝났습니다'))); return; }
       const timer = setTimeout(() => { this.pending.delete(seq); reject(new HttpError(504, `debugger did not answer ${command}`)); }, ms);
       this.pending.set(seq, { resolve, reject, timer, command });
     });
@@ -425,7 +426,7 @@ class Dap {
 
   close() {
     this.open = false;
-    for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new HttpError(409, '디버거가 끝났습니다')); }
+    for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new HttpError(409, tr('디버거가 끝났습니다'))); }
     this.pending.clear();
   }
 }
@@ -588,10 +589,10 @@ class DebugSession {
     this.lsp = srv; srv.pins++;
     if (!c.cwd) c.cwd = srv.root;
     const mem = memAvailableMb();
-    if (mem != null && mem < JAVA_LOW_MEM_MB) this.output('console', `여유 메모리가 ${mem}MB입니다. Java 언어 서버(최대 1GB)와 프로그램이 함께 돌아 느리거나 멈출 수 있습니다.\n`);
-    if (!srv.serviceReady) this.output('console', 'Java 언어 서버가 프로젝트를 읽는 중입니다 (처음 여는 Maven 프로젝트는 몇 분 걸릴 수 있습니다)…\n');
+    if (mem != null && mem < JAVA_LOW_MEM_MB) this.output('console', tr('여유 메모리가 {mb}MB입니다. Java 언어 서버(최대 1GB)와 프로그램이 함께 돌아 느리거나 멈출 수 있습니다.', { mb: mem }) + '\n');
+    if (!srv.serviceReady) this.output('console', tr('Java 언어 서버가 프로젝트를 읽는 중입니다 (처음 여는 Maven 프로젝트는 몇 분 걸릴 수 있습니다)…') + '\n');
     if (!(await srv.waitServiceReady(JAVA_READY_MS))) {
-      throw new HttpError(504, srv.state === 'exited' ? 'Java 언어 서버가 멈췄습니다' : 'Java 언어 서버가 프로젝트를 다 읽지 못했습니다 (5분)');
+      throw new HttpError(504, srv.state === 'exited' ? tr('Java 언어 서버가 멈췄습니다') : tr('Java 언어 서버가 프로젝트를 다 읽지 못했습니다 (5분)'));
     }
     this.alive();
     srv.lastUsed = Date.now();
@@ -610,7 +611,7 @@ class DebugSession {
       const mains = (await exec('vscode.java.resolveMainClass', pathToFileURL(srv.root).href)) || [];
       const m = c.mainClass ? mains.find((x) => x.mainClass === c.mainClass) : mains.find((x) => x.filePath === c.program);
       if (!m) {
-        throw new HttpError(409, c.mainClass ? `${c.mainClass}를 찾지 못했습니다` : mains.length ? '이 파일에는 main 메서드가 없습니다. 실행할 클래스를 고르세요.' : '이 프로젝트에서 main 메서드가 있는 클래스를 찾지 못했습니다',
+        throw new HttpError(409, c.mainClass ? tr('{cls}를 찾지 못했습니다', { cls: c.mainClass }) : mains.length ? tr('이 파일에는 main 메서드가 없습니다. 실행할 클래스를 고르세요.') : tr('이 프로젝트에서 main 메서드가 있는 클래스를 찾지 못했습니다'),
           { mains: mains.slice(0, 50).map((x) => ({ mainClass: x.mainClass, projectName: x.projectName, filePath: x.filePath })) });
       }
       c.mainClass = m.mainClass;
@@ -626,7 +627,7 @@ class DebugSession {
         this.alive();
         built = await build();
       }
-      if (built !== 1 && !c.force) throw new HttpError(409, '컴파일 오류가 있습니다. 편집기의 빨간 표시를 확인하세요 (오류가 있어도 시작하려면 "그래도 시작").', { buildErrors: true });
+      if (built !== 1 && !c.force) throw new HttpError(409, tr('컴파일 오류가 있습니다. 편집기의 빨간 표시를 확인하세요 (오류가 있어도 시작하려면 "그래도 시작").'), { buildErrors: true });
       // JDK 8 has no module path: those jars go on the class path.
       const mods = c.jdkVersion >= 9 ? modulePaths || [] : [];
       const cp = [...(classPaths || []), ...(c.jdkVersion >= 9 ? [] : modulePaths || [])];
@@ -647,7 +648,7 @@ class DebugSession {
     this.root.socket.on('close', () => {
       if (this.ending || this.state === 'ended') return;
       const j = this.jvm;
-      this.ended(null, j && (j.exitCode != null || j.signalCode != null) ? null : 'Java 디버거 연결이 끊겼습니다');
+      this.ended(null, j && (j.exitCode != null || j.signalCode != null) ? null : tr('Java 디버거 연결이 끊겼습니다'));
     });
     this.caps = await this.root.request('initialize', { ...INIT_ARGS, adapterID: 'java' }, START_MS);
     this.alive();
@@ -658,7 +659,7 @@ class DebugSession {
       type: 'java', request: 'attach', name: 'FieldWind', hostName: host, port, timeout: 15000,
       ...(jvm ? { projectName: jvm.projectName } : {}),
     }, START_MS).catch((e) => {
-      throw c.attach ? new HttpError(502, `이 폰에서 ${host}:${port}에 연결할 수 없습니다 (${cut(e.message, 200)})`) : e;
+      throw c.attach ? new HttpError(502, tr('이 폰에서 {addr}에 연결할 수 없습니다', { addr: `${host}:${port}` }) + ` (${cut(e.message, 200)})`) : e;
     });
     await Promise.all([started, this.configured]);
     if (this.state === 'starting') this.setState('running');
@@ -681,7 +682,7 @@ class DebugSession {
   }
 
   alive() {
-    if (this.ending || this.state === 'ended') throw new HttpError(409, '디버깅을 끝냈습니다');
+    if (this.ending || this.state === 'ended') throw new HttpError(409, tr('디버깅을 끝냈습니다'));
   }
 
   spawnJvmNow(java, argv) {
@@ -697,7 +698,7 @@ class DebugSession {
     return new Promise((resolve, reject) => {
       let head = '';
       let over = false;
-      const timer = setTimeout(() => done(new Error('JVM이 디버그 포트를 열지 않았습니다')), START_MS);
+      const timer = setTimeout(() => done(new Error(tr('JVM이 디버그 포트를 열지 않았습니다'))), START_MS);
       const done = (e, port) => {
         if (over) return;
         over = true;
@@ -735,7 +736,7 @@ class DebugSession {
 
   request(command, args, ms) {
     const c = this.ctl || this.root;
-    if (!c) return Promise.reject(new HttpError(409, '아직 시작하는 중입니다'));
+    if (!c) return Promise.reject(new HttpError(409, tr('아직 시작하는 중입니다')));
     return c.request(command, args, ms);
   }
 
@@ -840,7 +841,7 @@ class DebugSession {
     const late = launched.then(() => new Promise((_r, reject) => {
       timer = setTimeout(async () => {
         const st = await checkNode().catch(() => ({}));
-        reject(new HttpError(500, `프로그램에 디버거가 붙지 않았습니다 (node ${st.node || '?'})` + (st.warn ? ` — ${st.warn}` : '')));
+        reject(new HttpError(500, tr('프로그램에 디버거가 붙지 않았습니다') + ` (node ${st.node || '?'})` + (st.warn ? ` — ${st.warn}` : '')));
       }, ATTACH_MS);
     }));
     late.catch(() => {});
@@ -898,9 +899,9 @@ class DebugSession {
     let frames = [];
     try { frames = await this.frames(this.threadId, 0, MAX_FRAMES); } catch (e) { log('debug: stackTrace failed', e.message); }
     if (this.state === 'ended') return;
-    const REASON = { breakpoint: '중단점', step: '한 줄 실행', entry: '시작', exception: '예외', pause: '일시 정지', 'function breakpoint': '중단점', goto: '이동' };
+    const REASON = { breakpoint: tr('중단점'), step: tr('한 줄 실행'), entry: tr('시작'), exception: tr('예외'), pause: tr('일시 정지'), 'function breakpoint': tr('중단점'), goto: tr('이동') };
     const what = b.text || b.description || '';
-    const text = b.reason === 'exception' ? '예외' + (what && !/^Paused on exception$/i.test(what) ? ' · ' + what : '')
+    const text = b.reason === 'exception' ? tr('예외') + (what && !/^Paused on exception$/i.test(what) ? ' · ' + what : '')
       : (b.reason && REASON[b.reason]) || what || b.reason || '';
     this.stop = { threadId: this.threadId, reason: b.reason || 'pause', text: cut(text, 300), frames };
     this.stops++;
@@ -923,15 +924,15 @@ class DebugSession {
     this.armIdle(); // no event: the page asks for stack and variables after each stop event
   }
 
-  needLive() { if (this.state === 'ended' || this.state === 'starting') throw new HttpError(409, this.state === 'ended' ? '디버깅이 끝났습니다' : '아직 시작하는 중입니다'); }
-  needStopped() { this.needLive(); if (this.state !== 'stopped' || !this.stop) throw new HttpError(409, '프로그램이 멈춰 있을 때만 됩니다'); }
+  needLive() { if (this.state === 'ended' || this.state === 'starting') throw new HttpError(409, this.state === 'ended' ? tr('디버깅이 끝났습니다') : tr('아직 시작하는 중입니다')); }
+  needStopped() { this.needLive(); if (this.state !== 'stopped' || !this.stop) throw new HttpError(409, tr('프로그램이 멈춰 있을 때만 됩니다')); }
 
   async command(cmd) {
     if (cmd === 'stop') { await this.terminate('stopped by user'); return this.summary(); }
     this.needLive();
     this.touchedAt = Date.now();
     if (cmd === 'pause') {
-      if (this.state !== 'running') throw new HttpError(409, '실행 중이 아닙니다');
+      if (this.state !== 'running') throw new HttpError(409, tr('실행 중이 아닙니다'));
       let tid = this.threadId;
       if (tid == null) { const r = await this.request('threads', {}); tid = r.threads && r.threads[0] ? r.threads[0].id : null; }
       if (tid == null) throw new HttpError(409, 'no thread');
@@ -1002,14 +1003,14 @@ class DebugSession {
     const frames = this.stop.frames;
     const top = frames[0];
     const lines = [];
-    lines.push(`디버거 상태 (${LANGS[this.cfg.lang]}) · ${this.cfg.attach ? `${this.cfg.attach.host}:${this.cfg.attach.port}에 연결` : this.cfg.mainClass || this.cfg.program}`);
-    lines.push(`멈춘 이유: ${this.stop.text || this.stop.reason}`);
-    if (top) lines.push(`위치: ${top.path || top.file}:${top.line}`);
-    lines.push('', '호출 스택:');
+    lines.push(tr('디버거 상태') + ` (${LANGS[this.cfg.lang]}) · ${this.cfg.attach ? tr('{addr}에 연결', { addr: `${this.cfg.attach.host}:${this.cfg.attach.port}` }) : this.cfg.mainClass || this.cfg.program}`);
+    lines.push(tr('멈춘 이유') + `: ${this.stop.text || this.stop.reason}`);
+    if (top) lines.push(tr('위치') + `: ${top.path || top.file}:${top.line}`);
+    lines.push('', tr('호출 스택') + ':');
     const own = frames.filter((f) => f.path); // not node's internals or other sources without a file
     for (const f of own.slice(0, 12)) lines.push(`  ${f.name}  (${f.path}:${f.line})`);
-    if (own.length > 12) lines.push(`  … ${own.length - 12}개 더`);
-    if (frames.length > own.length) lines.push(`  (내부 프레임 ${frames.length - own.length}개 생략)`);
+    if (own.length > 12) lines.push('  … ' + tr('{n}개 더', { n: own.length - 12 }));
+    if (frames.length > own.length) lines.push('  ' + tr('(내부 프레임 {n}개 생략)', { n: frames.length - own.length }));
     let masked = 0;
     if (top) {
       let scopes = [];
@@ -1025,7 +1026,7 @@ class DebugSession {
           if (shown !== cut(String(v.value), 300)) masked++;
           lines.push(`  ${cut(v.name, 100)} = ${shown}`);
         }
-        if (vars.length > 60) lines.push(`  … ${vars.length - 60}개 더`);
+        if (vars.length > 60) lines.push('  … ' + tr('{n}개 더', { n: vars.length - 60 }));
       }
     }
     let text = lines.join('\n');
@@ -1033,7 +1034,7 @@ class DebugSession {
     if (bytes > SNAPSHOT_MAX) {
       let b = Buffer.from(text, 'utf8').slice(0, SNAPSHOT_MAX - 40).toString('utf8');
       b = b.replace(/�+$/, '');
-      text = b.slice(0, b.lastIndexOf('\n') > 0 ? b.lastIndexOf('\n') : b.length) + '\n… (8KB에서 잘림)';
+      text = b.slice(0, b.lastIndexOf('\n') > 0 ? b.lastIndexOf('\n') : b.length) + '\n… ' + tr('(8KB에서 잘림)');
     }
     return { text, masked, truncated: bytes > SNAPSHOT_MAX };
   }
@@ -1095,7 +1096,7 @@ class DebugSession {
     }
     for (const c of [this.root, this.child]) if (c) c.close();
     if (this.lsp) { this.lsp.pins = Math.max(0, this.lsp.pins - 1); this.lsp.lastUsed = Date.now(); this.lsp = null; }
-    if (this.onConfigFail) this.onConfigFail(new HttpError(500, this.error || '디버거가 끝났습니다'));
+    if (this.onConfigFail) this.onConfigFail(new HttpError(500, this.error || tr('디버거가 끝났습니다')));
     this.stop = null;
     this.endedAt = Date.now();
     clearTimeout(this.idleTimer);
@@ -1142,13 +1143,13 @@ function cleanLines(lines) {
 let startLock = false;
 async function startSession(b) {
   if (!LANGS[b.lang]) throw new HttpError(400, 'lang must be python, node or java');
-  if (startLock) throw new HttpError(409, '디버거를 시작하는 중입니다');
+  if (startLock) throw new HttpError(409, tr('디버거를 시작하는 중입니다'));
   startLock = true;
   try { return await startLocked(b); } finally { startLock = false; }
 }
 async function startLocked(b) {
   if (current && current.state !== 'ended') {
-    if (!b.replace) throw new HttpError(409, '이미 디버깅 중입니다', { busy: current.summary() });
+    if (!b.replace) throw new HttpError(409, tr('이미 디버깅 중입니다'), { busy: current.summary() });
     await current.terminate('replaced');
   }
   const program = await safePath(b.program);
@@ -1160,10 +1161,10 @@ async function startLocked(b) {
   if (!Array.isArray(args) || args.length > MAX_ARGS || args.some((a) => typeof a !== 'string' || a.length > 4096 || a.includes('\0'))) throw new HttpError(400, 'bad args');
   if (b.lang === 'python') {
     const st = await checkPython();
-    if (!st.installed) throw new HttpError(409, `Python 디버거를 쓸 수 없습니다: ${st.reason}`, { missing: 'python', status: st });
+    if (!st.installed) throw new HttpError(409, tr('Python 디버거를 쓸 수 없습니다') + `: ${st.reason}`, { missing: 'python', status: st });
   } else if (b.lang === 'node') {
     const st = await checkNode();
-    if (!st.installed) throw new HttpError(409, `JavaScript 디버거를 쓸 수 없습니다: ${st.reason}`, { missing: 'node', status: st });
+    if (!st.installed) throw new HttpError(409, tr('JavaScript 디버거를 쓸 수 없습니다') + `: ${st.reason}`, { missing: 'node', status: st });
   }
   const java = b.lang === 'java' ? await javaConfig(b, program) : {};
   const bps = await cleanBreakpointList(b.breakpoints);
@@ -1175,7 +1176,7 @@ async function startLocked(b) {
     s.error = s.error || cut(e.message, 500);
     await s.terminate(s.error);
     if (e.status === 409 && e.extra) throw new HttpError(409, e.message, e.extra); // a choice for the app (Java main class, build errors)
-    throw new HttpError(e.status === 400 ? 400 : 500, '디버깅을 시작하지 못했습니다: ' + s.error);
+    throw new HttpError(e.status === 400 ? 400 : 500, tr('디버깅을 시작하지 못했습니다') + ': ' + s.error);
   }
   return s.summary();
 }
@@ -1183,37 +1184,37 @@ async function startLocked(b) {
 // Java's extra settings: which JDK runs the program (or a JVM to attach to), main
 // class, JVM options.
 async function javaConfig(b, program) {
-  if (!/\.java$/i.test(program)) throw new HttpError(400, 'Java 디버깅은 .java 파일에서 시작합니다');
+  if (!/\.java$/i.test(program)) throw new HttpError(400, tr('Java 디버깅은 .java 파일에서 시작합니다'));
   let st = await checkJava();
   if (st.javals && st.plugin && !st.installed) { await buildStart(JAVA_DIR); st = await checkJava(); } // after a bridge update
-  if (!st.installed) throw new HttpError(409, `Java 디버거를 쓸 수 없습니다: ${st.reason}`, { missing: 'java', status: st });
+  if (!st.installed) throw new HttpError(409, tr('Java 디버거를 쓸 수 없습니다') + `: ${st.reason}`, { missing: 'java', status: st });
   const out = { force: Boolean(b.force) };
   if (b.attach != null) {
     const a = b.attach;
     const host = a && typeof a.host === 'string' ? a.host.trim() : '';
     const port = Number(a && a.port);
-    if (!/^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$|^\[?[0-9A-Fa-f:]{2,45}\]?$/.test(host)) throw new HttpError(400, '호스트가 올바르지 않습니다');
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, '포트는 1~65535입니다');
+    if (!/^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$|^\[?[0-9A-Fa-f:]{2,45}\]?$/.test(host)) throw new HttpError(400, tr('호스트가 올바르지 않습니다'));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, tr('포트는 1~65535입니다'));
     out.attach = { host: host.replace(/^\[|\]$/g, ''), port };
     return out;
   }
-  if (!st.jdks.length) throw new HttpError(409, 'JDK가 없습니다. 개발 도구 관리에서 JDK 21이나 25를 추가하세요.');
+  if (!st.jdks.length) throw new HttpError(409, tr('JDK가 없습니다. 개발 도구 관리에서 JDK 21이나 25를 추가하세요.'));
   const jdk = b.jdk ? st.jdks.find((j) => j.java === b.jdk) : st.jdks.find((j) => j.java === st.default) || st.jdks[0];
-  if (!jdk) throw new HttpError(400, '그 JDK가 없습니다');
+  if (!jdk) throw new HttpError(400, tr('그 JDK가 없습니다'));
   out.jdk = jdk.java; out.jdkVersion = jdk.version;
   if (b.mainClass != null && b.mainClass !== '') {
-    if (typeof b.mainClass !== 'string' || !/^[\w$]+(\.[\w$]+)*$/.test(b.mainClass) || b.mainClass.length > 300) throw new HttpError(400, 'main 클래스 이름이 올바르지 않습니다');
+    if (typeof b.mainClass !== 'string' || !/^[\w$]+(\.[\w$]+)*$/.test(b.mainClass) || b.mainClass.length > 300) throw new HttpError(400, tr('main 클래스 이름이 올바르지 않습니다'));
     out.mainClass = b.mainClass;
   }
   if (b.vmArgs != null && b.vmArgs !== '') {
-    if (typeof b.vmArgs !== 'string' || b.vmArgs.length > 2000 || b.vmArgs.includes('\0')) throw new HttpError(400, 'JVM 옵션이 올바르지 않습니다');
+    if (typeof b.vmArgs !== 'string' || b.vmArgs.length > 2000 || b.vmArgs.includes('\0')) throw new HttpError(400, tr('JVM 옵션이 올바르지 않습니다'));
     out.vmArgs = b.vmArgs;
   }
   return out;
 }
 
 function getSession(id) {
-  if (!current || current.id !== id) throw new HttpError(404, '디버그 세션이 없습니다 (브리지가 다시 시작되었거나 끝난 지 오래되었습니다)');
+  if (!current || current.id !== id) throw new HttpError(404, tr('디버그 세션이 없습니다 (브리지가 다시 시작되었거나 끝난 지 오래되었습니다)'));
   return current;
 }
 

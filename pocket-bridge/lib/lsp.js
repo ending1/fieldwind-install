@@ -9,6 +9,7 @@ const { spawn } = require('child_process');
 const {
   CONFIG, HttpError, JVM_DIRS, ROOTS, inRoots, log, safePath
 } = require('./core');
+const { tr } = require('./i18n');
 
 // ---------------------------------------------------------------- language servers
 // Code completion, explanations (hover) and error marks in the editor come from the
@@ -538,14 +539,14 @@ async function handleLsp(method, name, b) {
 // The Java server of a file's project, for the debugger: started if needed, restarted
 // if it was started before the debugger's bundles were installed. Not yet ready.
 async function javaServerFor(file) {
-  if (!LSP_LANGS.java.installed()) throw new HttpError(409, 'Java 언어 서버가 없습니다. 개발 도구 관리에서 Java 코드 도우미(javals)를 먼저 설치하세요.', { missing: 'javals' });
+  if (!LSP_LANGS.java.installed()) throw new HttpError(409, tr('Java 언어 서버가 없습니다. 개발 도구 관리에서 Java 코드 도우미(javals)를 먼저 설치하세요.'), { missing: 'javals' });
   const root = await lspRootFor('java', file);
-  if (!root) throw new HttpError(400, 'Java 프로젝트 폴더를 찾지 못했습니다 (홈 폴더 바로 아래 파일은 프로젝트 폴더에 넣으세요)');
+  if (!root) throw new HttpError(400, tr('Java 프로젝트 폴더를 찾지 못했습니다 (홈 폴더 바로 아래 파일은 프로젝트 폴더에 넣으세요)'));
   const key = 'java\0' + root;
   const want = javaBundles();
   let srv = lspServers.get(key);
   if (srv && want.some((b) => !srv.bundles.includes(b))) {
-    if (srv.pins) throw new HttpError(409, '이 프로젝트의 Java 언어 서버를 다른 디버그 세션이 쓰고 있습니다');
+    if (srv.pins) throw new HttpError(409, tr('이 프로젝트의 Java 언어 서버를 다른 디버그 세션이 쓰고 있습니다'));
     log('lsp: restarting for the debugger', root);
     const old = srv.proc;
     srv.stop();
@@ -555,8 +556,8 @@ async function javaServerFor(file) {
     }
   }
   const r = await lspFor(file, { force: true });
-  if (r.busy) throw new HttpError(409, '다른 프로젝트를 디버깅하고 있습니다. 그 디버깅을 끝낸 뒤 시작하세요.');
-  if (!r.srv) throw new HttpError(409, 'Java 언어 서버를 시작하지 못했습니다');
+  if (r.busy) throw new HttpError(409, tr('다른 프로젝트를 디버깅하고 있습니다. 그 디버깅을 끝낸 뒤 시작하세요.'));
+  if (!r.srv) throw new HttpError(409, tr('Java 언어 서버를 시작하지 못했습니다'));
   return r.srv;
 }
 

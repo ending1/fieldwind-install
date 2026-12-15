@@ -10,6 +10,7 @@ const {
   CONFIG, HttpError, log, safePath
 } = require('./core');
 const Files = require('./files');
+const { tr } = require('./i18n');
 
 // ---------------------------------------------------------------- changes (file checkpoints)
 // Claude Code keeps a copy of every file before its Edit/Write tools change it
@@ -148,7 +149,7 @@ async function revertFile(s, file) {
       trashed = await toTrash(real);
     }
     s.lastChanges.delete(file);
-    s.noteRewind(`${file} → 세션 시작 전 상태${buf ? '' : ' (이 세션에서 만든 파일이라 치움)'}`);
+    s.noteRewind(file + ' → ' + tr('세션 시작 전 상태') + (buf ? '' : ' (' + tr('이 세션에서 만든 파일이라 치움') + ')'));
     s.push({ kind: 'file_reverted', path: file, removed: !buf, trash: trashed });
     log('session', s.id, 'reverted', file, trashed ? '-> ' + trashed : '');
     return { ok: true, path: file, removed: !buf, trash: trashed };
@@ -169,7 +170,7 @@ async function rewindTo(s, id, dryRun) {
   if (!r.canRewind) throw new HttpError(409, r.error || 'rewind failed', { canRewind: false });
   const files = dry.filesChanged || [];
   const p = promptIds(s).find((x) => x.id === id);
-  if (files.length) s.noteRewind(`"${p ? p.text.slice(0, 60) : id}" 요청 직전 상태로 파일 ${files.length}개 (${files.slice(0, 10).join(', ')}${files.length > 10 ? ' …' : ''})`);
+  if (files.length) s.noteRewind(tr('"{req}" 요청 직전 상태로 파일 {n}개', { req: p ? p.text.slice(0, 60) : id, n: files.length }) + ` (${files.slice(0, 10).join(', ')}${files.length > 10 ? ' …' : ''})`);
   s.lastChanges = null;
   s.push({ kind: 'files_rewound', to: id, files: files.slice(0, 200), insertions: dry.insertions || 0, deletions: dry.deletions || 0 });
   log('session', s.id, 'rewound files to', id, files.length);

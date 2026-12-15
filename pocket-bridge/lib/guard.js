@@ -60,6 +60,10 @@ function ensureDeny(file, rules = denyRules(), owner = null) {
 }
 
 function init() {
+  // A test bridge with its own state folder and the user's own Claude settings: its rules
+  // would only name temporary files, and pile up in the user's settings. Not for those.
+  const defaultState = path.join(os.homedir(), '.pocket-bridge');
+  if (!process.env.CLAUDE_CONFIG_DIR && path.resolve(CONFIG.stateDir) !== defaultState) return;
   for (const t of settingsTargets()) {
     try {
       const r = ensureDeny(t.file, denyRules(), t.uid != null ? t : null);

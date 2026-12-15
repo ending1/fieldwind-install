@@ -10,6 +10,7 @@ const { spawn, execFile } = require('child_process');
 const {
   CONFIG, HttpError, log, safePath
 } = require('./core');
+const { tr } = require('./i18n');
 const PINS = require('./sql-drivers');
 const JDBC = require('./sql-jdbc');
 const { listJdks } = require('./debug-java');
@@ -87,7 +88,7 @@ function scanSql(sql, kind) {
   while (i < s.length) {
     const c = s[i]; const n = s[i + 1];
     // MySQL needs a space (or control character) after '--': '1--1' is 1 - -1. Elsewhere '--' starts a comment.
-    if (c === '-' && n === '-' && isGeneric && i + 2 < s.length && !/[\s\x00-\x1f]/.test(s[i + 2])) ambiguous = ambiguous || "'--' 바로 뒤에 공백이 없는 것";
+    if (c === '-' && n === '-' && isGeneric && i + 2 < s.length && !/[\s\x00-\x1f]/.test(s[i + 2])) ambiguous = ambiguous || tr("'--' 바로 뒤에 공백이 없는 것");
     if (c === '-' && n === '-' && (!(isMy || isGeneric) || i + 2 >= s.length || /[\s\x00-\x1f]/.test(s[i + 2]))) { const e = s.indexOf('\n', i); i = e < 0 ? s.length : e + 1; continue; }
     if (isMy && c === '#') { const e = s.indexOf('\n', i); i = e < 0 ? s.length : e + 1; continue; }
     if (inExec && c === '*' && n === '/') { inExec = false; i += 2; continue; }
@@ -98,7 +99,7 @@ function scanSql(sql, kind) {
       // PostgreSQL nests /* /* */ */; elsewhere the first */ ends it (generic: refused when nested).
       let j = i + 2; let depth = 1;
       while (j < s.length && depth) {
-        if (s[j] === '/' && s[j + 1] === '*') { if (isPg) depth++; else if (isGeneric) ambiguous = ambiguous || '주석 안의 /*'; j += 2; continue; }
+        if (s[j] === '/' && s[j + 1] === '*') { if (isPg) depth++; else if (isGeneric) ambiguous = ambiguous || tr('주석 안의 /*'); j += 2; continue; }
         if (s[j] === '*' && s[j + 1] === '/') { depth--; j += 2; continue; }
         j++;
       }
@@ -119,19 +120,19 @@ function scanSql(sql, kind) {
     if (qc === "'" || qc === '"' || qc === '`') {
       let j = i + 1;
       while (j < s.length) {
-        if (s[j] === '\\' && isGeneric && qc !== '`') ambiguous = ambiguous || '따옴표 안의 \\';
+        if (s[j] === '\\' && isGeneric && qc !== '`') ambiguous = ambiguous || tr('따옴표 안의 \\');
         if (s[j] === '\\' && ((isMy && qc !== '`') || (pgE && qc === "'"))) { j += 2; continue; }
         if (s[j] === qc) { if (s[j + 1] === qc) { j += 2; continue; } break; }
         j++;
       }
       i = j + 1; continue;
     }
-    if (isGeneric && c === '$') { const re = /\$[^$\s;'"]*\$/y; re.lastIndex = i; if (re.test(s)) ambiguous = ambiguous || '$$ 따옴표'; }
+    if (isGeneric && c === '$') { const re = /\$[^$\s;'"]*\$/y; re.lastIndex = i; if (re.test(s)) ambiguous = ambiguous || tr('$$ 따옴표'); }
     if (isGeneric && c === '[') {
       // SQL Server [names] ("]]" is a "]" inside): a quote, ';' or comment inside reads two ways.
       let j = i + 1;
       while (j < s.length && s[j] !== ']') j++;
-      if (s[j + 1] === ']' || /['";]|--|\/\*/.test(s.slice(i, j))) ambiguous = ambiguous || '[ ] 안의 따옴표나 ;';
+      if (s[j + 1] === ']' || /['";]|--|\/\*/.test(s.slice(i, j))) ambiguous = ambiguous || tr('[ ] 안의 따옴표나 ;');
     }
     if (c === '$' && isPg && !ID.test(s[i - 1] || '')) {
       const re = /\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/y; re.lastIndex = i;
@@ -171,13 +172,13 @@ const PLAN_LINES = 2000;
 // ANALYZE runs the statement: plain queries only (MariaDB's ANALYZE TABLE t is maintenance
 // that commits, so TABLE/VALUES are left out everywhere).
 const ANALYZABLE = new Set(['SELECT', 'WITH']);
-const undoFailed = () => Object.assign(new Error('실행 계획을 되돌리지 못했습니다'), { planUndoFailed: true });
+const undoFailed = () => Object.assign(new Error(tr('실행 계획을 되돌리지 못했습니다')), { planUndoFailed: true });
 const DDL_FIRST = new Set(['CREATE', 'ALTER', 'DROP', 'TRUNCATE', 'RENAME', 'GRANT', 'REVOKE', 'COMMENT', 'ANALYZE', 'PURGE', 'FLASHBACK']);
 
 // -> { sql, write, ddl, first }
 function classify(sql, kind, cursor) {
-  if (typeof sql !== 'string' || !sql.trim()) throw new HttpError(400, '실행할 문장이 없습니다');
-  if (sql.length > SQL_MAX) throw new HttpError(413, '문장이 너무 깁니다 (256KB)');
+  if (typeof sql !== 'string' || !sql.trim()) throw new HttpError(400, tr('실행할 문장이 없습니다'));
+  if (sql.length > SQL_MAX) throw new HttpError(413, tr('문장이 너무 깁니다 (256KB)'));
   let sc = scanSql(sql, kind);
   // The editor sent all its text and where the cursor is: the statement the cursor is in
   // (or the one just before it, when it sits after a ';').
@@ -188,13 +189,13 @@ function classify(sql, kind, cursor) {
     const one = classify(sql.slice(a, b), kind);
     return { ...one, from: a, to: b };
   }
-  if (sc.statements.length === 0) throw new HttpError(400, '실행할 문장이 없습니다 (주석만 있음)');
-  if (sc.statements.length > 1) throw new HttpError(400, `한 번에 한 문장만 실행합니다 (${sc.statements.length}개 있음). 실행할 문장을 선택하거나 커서를 그 문장에 두세요.`);
+  if (sc.statements.length === 0) throw new HttpError(400, tr('실행할 문장이 없습니다 (주석만 있음)'));
+  if (sc.statements.length > 1) throw new HttpError(400, tr('한 번에 한 문장만 실행합니다 ({n}개 있음). 실행할 문장을 선택하거나 커서를 그 문장에 두세요.', { n: sc.statements.length }));
   const words = sc.words.map((w) => w.replace(/\($/, ''));
   const first = words[0] || '';
-  if (sc.ambiguous) throw new HttpError(400, `이 DB에서는 ${sc.ambiguous}을(를) 어떻게 읽는지 알 수 없어 실행하지 않습니다. 그 부분을 바꿔 쓰세요.`);
+  if (sc.ambiguous) throw new HttpError(400, tr('이 DB에서는 {what}을(를) 어떻게 읽는지 알 수 없어 실행하지 않습니다. 그 부분을 바꿔 쓰세요.', { what: sc.ambiguous }));
   if (!sc.block && (TX_FIRST.has(first) || (first === 'SET' && kind !== 'oracle' && (words[1] === 'TRANSACTION' || words.includes('AUTOCOMMIT'))) || (first === 'SET' && words[1] === 'SESSION' && /^(AUTOCOMMIT|CHARACTERISTICS)$/.test(words[2] || '')))) {
-    throw new HttpError(400, '커밋·롤백·트랜잭션 시작은 문장 대신 실행 막대의 커밋/롤백 버튼으로 하세요.');
+    throw new HttpError(400, tr('커밋·롤백·트랜잭션 시작은 문장 대신 실행 막대의 커밋/롤백 버튼으로 하세요.'));
   }
   const plain = sc.words.filter((w) => !w.endsWith('(')).map((w) => w); // REPLACE(...) is a function
   let write = sc.block || !READ_FIRST.has(first) || plain.some((w) => WRITE_ANY.has(w));
@@ -239,39 +240,39 @@ const HOST_RE = /^[A-Za-z0-9._:\[\]-]{1,253}$/;
 const NAME_RE = /^[^\0\r\n]{1,128}$/;
 async function cleanSpec(b, old) {
   const kind = b.kind;
-  if (!KINDS.includes(kind)) throw new HttpError(400, 'DB 종류를 고르세요');
+  if (!KINDS.includes(kind)) throw new HttpError(400, tr('DB 종류를 고르세요'));
   const name = String(b.name || '').trim();
-  if (!name || name.length > 60 || /[\0\r\n]/.test(name)) throw new HttpError(400, '이름은 1~60자');
+  if (!name || name.length > 60 || /[\0\r\n]/.test(name)) throw new HttpError(400, tr('이름은 1~60자'));
   const spec = { id: old ? old.id : crypto.randomBytes(6).toString('hex'), name, kind, readOnly: b.readOnly !== false, savePassword: Boolean(b.savePassword) };
   if (kind === 'sqlite') {
     spec.file = (await safePath(String(b.file || ''), { mustExist: spec.readOnly }));
   } else if (kind === 'jdbc') {
     const url = String(b.url || '').trim();
-    if (!/^jdbc:[a-z0-9]+:/i.test(url) || url.length > 1000 || /[\0\r\n]/.test(url)) throw new HttpError(400, 'JDBC URL은 jdbc:로 시작합니다 (예: jdbc:tibero:thin:@host:8629:db)');
+    if (!/^jdbc:[a-z0-9]+:/i.test(url) || url.length > 1000 || /[\0\r\n]/.test(url)) throw new HttpError(400, tr('JDBC URL은 jdbc:로 시작합니다 (예: {v})', { v: 'jdbc:tibero:thin:@host:8629:db' }));
     // A password in the URL would be saved, shown and answered in clear: it goes in the password field.
-    if (/password\s*=|[?&;:]pwd\s*=|:\/\/[^/@?;]*:[^/@?;]*@|:thin:[^@/:]+\/[^@]+@/i.test(url)) throw new HttpError(400, 'JDBC URL에 비밀번호를 넣지 마세요. 사용자와 비밀번호 칸에 따로 넣으세요.');
+    if (/password\s*=|[?&;:]pwd\s*=|:\/\/[^/@?;]*:[^/@?;]*@|:thin:[^@/:]+\/[^@]+@/i.test(url)) throw new HttpError(400, tr('JDBC URL에 비밀번호를 넣지 마세요. 사용자와 비밀번호 칸에 따로 넣으세요.'));
     spec.url = url;
-    if (b.driverClass) { if (!/^[\w.$]{1,200}$/.test(b.driverClass)) throw new HttpError(400, '드라이버 클래스 이름이 이상합니다'); spec.driverClass = b.driverClass; }
+    if (b.driverClass) { if (!/^[\w.$]{1,200}$/.test(b.driverClass)) throw new HttpError(400, tr('드라이버 클래스 이름이 이상합니다')); spec.driverClass = b.driverClass; }
   } else {
     const host = String(b.host || '').trim();
-    if (!HOST_RE.test(host)) throw new HttpError(400, '호스트를 확인하세요');
+    if (!HOST_RE.test(host)) throw new HttpError(400, tr('호스트를 확인하세요'));
     const port = b.port == null || b.port === '' ? DEFAULT_PORT[kind] : Number(b.port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, '포트는 1~65535');
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, tr('포트는 1~65535'));
     Object.assign(spec, { host, port });
     const db = String(b.database || '').trim();
-    if (db && !NAME_RE.test(db)) throw new HttpError(400, 'DB 이름을 확인하세요');
-    if (kind === 'oracle' && !db) throw new HttpError(400, 'Oracle은 서비스 이름(또는 SID)이 필요합니다');
+    if (db && !NAME_RE.test(db)) throw new HttpError(400, tr('DB 이름을 확인하세요'));
+    if (kind === 'oracle' && !db) throw new HttpError(400, tr('Oracle은 서비스 이름(또는 SID)이 필요합니다'));
     spec.database = db;
     if (kind === 'oracle') { spec.via = b.via === 'jdbc' ? 'jdbc' : 'thin'; spec.sid = Boolean(b.sid); }
     if (kind === 'postgres' || kind === 'mysql') spec.ssl = ['off', 'verify', 'noverify'].includes(b.ssl) ? b.ssl : 'off';
   }
   if (kind !== 'sqlite') {
     const user = String(b.user || '').trim();
-    if (user && !NAME_RE.test(user)) throw new HttpError(400, '사용자 이름을 확인하세요');
+    if (user && !NAME_RE.test(user)) throw new HttpError(400, tr('사용자 이름을 확인하세요'));
     spec.user = user;
   }
   if (kind === 'jdbc' || (kind === 'oracle' && spec.via === 'jdbc')) {
-    if (b.jdk) { if (!listJdks().some((j) => j.java === b.jdk)) throw new HttpError(400, '그 JDK가 없습니다'); spec.jdk = b.jdk; }
+    if (b.jdk) { if (!listJdks().some((j) => j.java === b.jdk)) throw new HttpError(400, tr('그 JDK가 없습니다')); spec.jdk = b.jdk; }
   }
   return spec;
 }
@@ -305,7 +306,7 @@ function requireDriver(name) {
   if (loaded.has(name)) return loaded.get(name);
   // Checked before loading, and the checked bytes are what is compiled (not the file again).
   const body = driverBody(name);
-  if (!body) throw new HttpError(409, `${name} 드라이버가 아직 없습니다`, { missingDriver: name });
+  if (!body) throw new HttpError(409, tr('{name} 드라이버가 아직 없습니다', { name }), { missingDriver: name });
   const Module = require('module');
   const file = driverFile(name);
   const m = new Module(file, module);
@@ -317,24 +318,24 @@ function requireDriver(name) {
 
 let installingDriver = null;
 async function installDriver(name) {
-  if (!PINS[name]) throw new HttpError(400, '모르는 드라이버');
+  if (!PINS[name]) throw new HttpError(400, tr('모르는 드라이버'));
   if (driverInstalled(name)) return { installed: true };
-  if (installingDriver) throw new HttpError(409, '다른 드라이버를 받는 중입니다');
+  if (installingDriver) throw new HttpError(409, tr('다른 드라이버를 받는 중입니다'));
   installingDriver = name;
   try {
     const base = require('./update').updateBase();
     let r;
-    try { r = await fetch(`${base}/${PINS[name].file}`, { signal: AbortSignal.timeout(60000) }); } catch (e) { throw new HttpError(502, `드라이버를 받지 못했습니다 (${e.cause?.code || e.name}). 인터넷 연결을 확인하세요.`); }
-    if (!r.ok) throw new HttpError(502, `드라이버를 받지 못했습니다 (HTTP ${r.status})`);
+    try { r = await fetch(`${base}/${PINS[name].file}`, { signal: AbortSignal.timeout(60000) }); } catch (e) { throw new HttpError(502, tr('드라이버를 받지 못했습니다 ({why}). 인터넷 연결을 확인하세요.', { why: e.cause?.code || e.name })); }
+    if (!r.ok) throw new HttpError(502, tr('드라이버를 받지 못했습니다 ({why})', { why: 'HTTP ' + r.status }));
     // Read no more than the pinned size.
     const chunks = []; let got = 0;
     for await (const ch of r.body) {
       got += ch.length;
-      if (got > PINS[name].bytes) throw new HttpError(502, '받은 드라이버가 예상보다 큽니다');
+      if (got > PINS[name].bytes) throw new HttpError(502, tr('받은 드라이버가 예상보다 큽니다'));
       chunks.push(Buffer.from(ch));
     }
     const body = Buffer.concat(chunks);
-    if (body.length !== PINS[name].bytes || crypto.createHash('sha256').update(body).digest('hex') !== PINS[name].sha256) throw new HttpError(502, '받은 드라이버의 체크섬이 맞지 않습니다');
+    if (body.length !== PINS[name].bytes || crypto.createHash('sha256').update(body).digest('hex') !== PINS[name].sha256) throw new HttpError(502, tr('받은 드라이버의 체크섬이 맞지 않습니다'));
     await fsp.mkdir(DRIVER_DIR, { recursive: true, mode: 0o755 });
     const tmp = driverFile(name) + '.tmp';
     await fsp.writeFile(tmp, body, { mode: 0o644 });
@@ -385,7 +386,7 @@ function limitRows(rows, max) {
 function dbError(e, conn) {
   if (e instanceof HttpError) return e;
   let m = String(e && e.message || e).trim();
-  if (/NJS-138/.test(m)) m = 'Oracle 11g 이하는 Thin 드라이버로 접속할 수 없습니다. 접속 설정에서 연결 방법을 "JDBC"로 바꾸세요 (ojdbc jar 필요).';
+  if (/NJS-138/.test(m)) m = tr('Oracle 11g 이하는 Thin 드라이버로 접속할 수 없습니다. 접속 설정에서 연결 방법을 "JDBC"로 바꾸세요 (ojdbc jar 필요).');
   const extra = {};
   if (e && e.code) extra.code = String(e.code);
   if (e && e.position) extra.position = Number(e.position);
@@ -454,7 +455,7 @@ function pgAdapter(spec) {
     // COMMIT of a failed transaction answers ROLLBACK, without an error.
     async commit() {
       const r = await client.query('COMMIT');
-      if (r.command !== 'COMMIT') throw Object.assign(new Error('트랜잭션 안의 문장이 실패해 있어 커밋되지 않고 롤백되었습니다'), { txGone: true });
+      if (r.command !== 'COMMIT') throw Object.assign(new Error(tr('트랜잭션 안의 문장이 실패해 있어 커밋되지 않고 롤백되었습니다')), { txGone: true });
     },
     rollback: () => client.query('ROLLBACK'),
     ddlCommits: false,
@@ -689,17 +690,17 @@ function sqliteAdapter(spec) {
     child.on('error', (e) => { reject(e); failAll(e); });
     child.on('exit', () => {
       const lines = err.trim().split('\n').filter(Boolean);
-      const e = new Error(lines.filter((l) => /error/i.test(l)).pop() || lines.pop() || 'SQLite 프로세스가 끝났습니다');
+      const e = new Error(lines.filter((l) => /error/i.test(l)).pop() || lines.pop() || tr('SQLite 프로세스가 끝났습니다'));
       reject(e); if (p === child) failAll(e);
     });
   });
   const call = (m) => new Promise((resolve, reject) => {
-    if (!p || p.exitCode != null || !p.connected) { reject(new Error('SQLite 프로세스가 끝났습니다')); return; }
+    if (!p || p.exitCode != null || !p.connected) { reject(new Error(tr('SQLite 프로세스가 끝났습니다'))); return; }
     const id = ++seq; pending.set(id, { resolve, reject }); p.send({ ...m, id });
   });
   return {
     async open() {
-      if (!sqliteAvailable()) throw new HttpError(409, `SQLite는 Node 22.13 이상이 필요합니다 (지금 ${process.version})`);
+      if (!sqliteAvailable()) throw new HttpError(409, tr('SQLite는 Node 22.13 이상이 필요합니다 (지금 {node}).', { node: process.version }));
       await start();
       const v = await call({ sql: 'SELECT sqlite_version()', read: true, max: 1 });
       return { product: 'SQLite', version: String(v.rows[0][0]) };
@@ -715,7 +716,7 @@ function sqliteAdapter(spec) {
     async cancel() {
       const old = p;
       if (!old) return;
-      failAll(new Error('취소했습니다'));
+      failAll(new Error(tr('취소했습니다')));
       old.kill('SIGKILL');
       await start();
     },
@@ -754,7 +755,7 @@ function buildHelper() {
   helperBuild = (async () => {
     const jdks = listJdks(require('./lsp').findJava21());
     const jdk = jdks.find((j) => fs.existsSync(path.join(path.dirname(j.java), 'javac')));
-    if (!jdk) throw new HttpError(409, 'JDBC 도우미를 만들 javac가 없습니다. 개발 도구 관리에서 JDK 21이나 25를 추가하세요.');
+    if (!jdk) throw new HttpError(409, tr('JDBC 도우미를 만들 javac가 없습니다. 개발 도구 관리에서 JDK 21이나 25를 추가하세요.'));
     const javac = path.join(path.dirname(jdk.java), 'javac');
     const work = `${HELPER_DIR}.build-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
     try {
@@ -764,7 +765,7 @@ function buildHelper() {
       await fsp.writeFile(src, JDBC.JAVA);
       const args = jdk.version >= 9 ? ['--release', '8'] : ['-source', '8', '-target', '8'];
       await new Promise((resolve, reject) => execFile(javac, [...args, '-nowarn', '-encoding', 'UTF-8', '-d', path.join(work, 'out'), src], { timeout: 120000 },
-        (e, _o, err) => (e ? reject(new HttpError(500, 'JDBC 도우미 빌드 실패: ' + String(err || e.message).slice(0, 300))) : resolve())));
+        (e, _o, err) => (e ? reject(new HttpError(500, tr('JDBC 도우미 빌드 실패') + ': ' + String(err || e.message).slice(0, 300))) : resolve())));
       await fsp.rm(HELPER_DIR, { recursive: true, force: true });
       await fsp.rename(path.join(work, 'out'), HELPER_DIR);
       for (const f of await fsp.readdir(SQL_DIR)) if (/^helper-[0-9a-f]+$/.test(f) && path.join(SQL_DIR, f) !== HELPER_DIR) await fsp.rm(path.join(SQL_DIR, f), { recursive: true, force: true });
@@ -797,9 +798,9 @@ function jdbcAdapter(spec) {
     return send(m, ms);
   };
   const send = (m, ms) => new Promise((resolve, reject) => {
-    if (!proc || proc.exitCode != null) { reject(new Error('JDBC 도우미가 끝났습니다')); return; }
+    if (!proc || proc.exitCode != null) { reject(new Error(tr('JDBC 도우미가 끝났습니다'))); return; }
     const id = ++seq;
-    const t = setTimeout(() => { pending.delete(id); reject(new Error('JDBC 도우미가 답하지 않습니다')); kill(); }, ms || QUERY_MS + 20000);
+    const t = setTimeout(() => { pending.delete(id); reject(new Error(tr('JDBC 도우미가 답하지 않습니다'))); kill(); }, ms || QUERY_MS + 20000);
     pending.set(id, { resolve: (r) => { clearTimeout(t); resolve(r); }, reject: (e) => { clearTimeout(t); reject(e); } });
     proc.stdin.write(JSON.stringify({ ...m, id }) + '\n');
   });
@@ -809,10 +810,10 @@ function jdbcAdapter(spec) {
     throw Object.assign(new Error(r.error || 'JDBC error'), { code: r.code ? String(r.code) : undefined, sqlState: r.sqlState || undefined });
   };
   const start = async () => {
-      if (!jdbcJars().length) throw new HttpError(409, `JDBC 드라이버 jar가 없습니다. ${JDBC_DIR} 에 넣으세요 (예: Oracle 11g는 ojdbc6.jar).`, { missingJar: true, jarDir: JDBC_DIR });
+      if (!jdbcJars().length) throw new HttpError(409, tr('JDBC 드라이버 jar가 없습니다. {dir} 에 넣으세요 (예: Oracle 11g는 ojdbc6.jar).', { dir: JDBC_DIR }), { missingJar: true, jarDir: JDBC_DIR });
       await buildHelper();
       const jdk = pickJdk(spec);
-      if (!jdk) throw new HttpError(409, 'JDK가 없습니다');
+      if (!jdk) throw new HttpError(409, tr('JDK가 없습니다'));
       proc = spawn(jdk.java, ['-Xmx160m', '-Djava.awt.headless=true', '-cp', HELPER_DIR, 'pocketcode.sql.Helper'], { stdio: ['pipe', 'pipe', 'pipe'], env: childEnv({ HOME: os.homedir(), LANG: 'C.UTF-8' }) });
       proc.stdin.on('error', () => {});
       proc.stdout.setEncoding('utf8');
@@ -827,7 +828,7 @@ function jdbcAdapter(spec) {
         }
       });
       proc.stderr.on('data', (d) => { errTail = (errTail + d).slice(-1000); });
-      proc.on('exit', () => { if (opened) lost = true; for (const p of pending.values()) p.reject(new Error('JDBC 도우미가 끝났습니다' + (errTail ? ': ' + errTail.trim().split('\n').pop() : ''))); pending.clear(); });
+      proc.on('exit', () => { if (opened) lost = true; for (const p of pending.values()) p.reject(new Error(tr('JDBC 도우미가 끝났습니다') + (errTail ? ': ' + errTail.trim().split('\n').pop() : ''))); pending.clear(); });
       proc.on('error', (e) => { for (const p of pending.values()) p.reject(e); pending.clear(); });
       const r = answer(await send({ op: 'open', url, user: spec.user || '', password: pass, readOnly: spec.readOnly, oracle: isOracle || /^jdbc:oracle:/i.test(url), tibero: /^jdbc:tibero:/i.test(url), jarDir: JDBC_DIR, driverClass: spec.driverClass || null }, 40000));
       return { product: r.product, version: r.version, driver: r.driver, jdk: jdk.release };
@@ -925,18 +926,18 @@ class Conn {
   // transaction with it, though the next request connects again.
   checkLost() {
     if (!(this.a.takeLost && this.a.takeLost()) || !this.inTx) return false;
-    this.setTx(false); this.note = 'JDBC 도우미가 끝나 진행 중이던 변경이 롤백되었습니다';
+    this.setTx(false); this.note = tr('JDBC 도우미가 끝나 진행 중이던 변경이 롤백되었습니다');
     return true;
   }
   ddlBlocked(c) {
     // Oracle and MySQL commit what is pending before DDL, even when the DDL then fails.
-    if (c.ddl && this.a.ddlCommits && this.inTx) throw new HttpError(409, '커밋하지 않은 변경이 있습니다. 이 DB는 구조 변경(DDL) 때 그 변경을 함께 커밋하므로, 먼저 커밋이나 롤백을 하세요.');
+    if (c.ddl && this.a.ddlCommits && this.inTx) throw new HttpError(409, tr('커밋하지 않은 변경이 있습니다. 이 DB는 구조 변경(DDL) 때 그 변경을 함께 커밋하므로, 먼저 커밋이나 롤백을 하세요.'));
   }
   summary() {
     return { readOnly: this.spec.readOnly, busy: Boolean(this.busy), inTx: this.inTx, txLeftMs: this.txLeft(), info: this.info, note: this.note };
   }
   async lock(fn) {
-    if (this.busy) throw new HttpError(409, '앞의 문장이 아직 실행 중입니다. 끝나거나 취소한 뒤 다시 하세요.');
+    if (this.busy) throw new HttpError(409, tr('앞의 문장이 아직 실행 중입니다. 끝나거나 취소한 뒤 다시 하세요.'));
     this.busy = (async () => fn())();
     try { return await this.busy; } finally { this.busy = null; this.lastUsed = Date.now(); }
   }
@@ -945,7 +946,7 @@ class Conn {
     const at = Number.isInteger(b.cursor) ? { from: c.from, to: c.to } : {};
     const max = Math.min(Math.max(Number(b.maxRows) || ROWS_DEFAULT, 1), ROWS_MAX);
     if (c.write) {
-      if (this.spec.readOnly) throw new HttpError(403, `읽기 전용 접속입니다. ${c.first || '이 문장'}은(는) 실행하지 않습니다 (조회 문장만). 쓰려면 접속 설정에서 읽기 전용을 끄세요.`, { readOnly: true, ...at });
+      if (this.spec.readOnly) throw new HttpError(403, tr('읽기 전용 접속입니다. {what}은(는) 실행하지 않습니다 (조회 문장만). 쓰려면 접속 설정에서 읽기 전용을 끄세요.', { what: c.first || tr('이 문장') }), { readOnly: true, ...at });
       return this.askConfirm(c, max, at);
     }
     try {
@@ -980,13 +981,13 @@ class Conn {
     const c = classify(b.sql, scanKind(this.spec), cursor);
     const at = cursor != null ? { from: c.from, to: c.to } : {};
     const pk = this.planKind();
-    if (!pk) throw new HttpError(400, '이 DB는 실행 계획 보기를 지원하지 않습니다', at);
-    if (!EXPLAINABLE.has(c.first) || c.ddl || /^\s*(BEGIN|DECLARE)\b/i.test(c.sql)) throw new HttpError(400, '실행 계획은 SELECT·INSERT·UPDATE·DELETE·MERGE 문장만 볼 수 있습니다', at);
+    if (!pk) throw new HttpError(400, tr('이 DB는 실행 계획 보기를 지원하지 않습니다'), at);
+    if (!EXPLAINABLE.has(c.first) || c.ddl || /^\s*(BEGIN|DECLARE)\b/i.test(c.sql)) throw new HttpError(400, tr('실행 계획은 SELECT·INSERT·UPDATE·DELETE·MERGE 문장만 볼 수 있습니다'), at);
     const analyze = Boolean(b.analyze);
-    if (analyze && (c.write || !ANALYZABLE.has(c.first))) throw new HttpError(400, '실제로 실행해 보는 계획은 SELECT·WITH 조회 문장만 됩니다', at);
-    if (analyze && !pk.analyze) throw new HttpError(400, '이 DB에서는 실제 실행 계획을 볼 수 없습니다', at);
+    if (analyze && (c.write || !ANALYZABLE.has(c.first))) throw new HttpError(400, tr('실제로 실행해 보는 계획은 SELECT·WITH 조회 문장만 됩니다'), at);
+    if (analyze && !pk.analyze) throw new HttpError(400, tr('이 DB에서는 실제 실행 계획을 볼 수 없습니다'), at);
     // In an open transaction a read is not wrapped in a read-only one: no ANALYZE there.
-    if (analyze && this.inTx) throw new HttpError(409, '트랜잭션이 열려 있는 동안에는 실제 실행 계획을 볼 수 없습니다. 커밋이나 롤백한 뒤에 하세요', at);
+    if (analyze && this.inTx) throw new HttpError(409, tr('트랜잭션이 열려 있는 동안에는 실제 실행 계획을 볼 수 없습니다. 커밋이나 롤백한 뒤에 하세요'), at);
     const text = c.sql.replace(/;\s*$/, '');
     const out = await this.lock(async () => {
       this.checkLost();
@@ -1032,11 +1033,11 @@ class Conn {
         return { format: 'table', columns: (r.columns || []).map((x) => x.name), rows: rows.map((row) => row.map((v) => (v == null ? null : String(v)))), ms };
       } catch (e) {
         if (e && e.planUndoFailed) {
-          this.drop('실행 계획을 되돌리지 못해 접속을 닫았습니다. 커밋하지 않은 변경은 서버가 세션을 정리할 때 롤백됩니다.');
-          throw new HttpError(502, '실행 계획을 되돌리지 못해 접속을 닫았습니다', { closed: true, ...at });
+          this.drop(tr('실행 계획을 되돌리지 못해 접속을 닫았습니다. 커밋하지 않은 변경은 서버가 세션을 정리할 때 롤백됩니다.'));
+          throw new HttpError(502, tr('실행 계획을 되돌리지 못해 접속을 닫았습니다'), { closed: true, ...at });
         }
-        if (this.timedOut) throw new HttpError(408, `${QUERY_MS / 1000}초가 넘어 취소했습니다`);
-        if (this.cancelled) throw new HttpError(409, '취소했습니다');
+        if (this.timedOut) throw new HttpError(408, tr('{n}초가 넘어 취소했습니다', { n: QUERY_MS / 1000 }));
+        if (this.cancelled) throw new HttpError(409, tr('취소했습니다'));
         const err = dbError(e, this);
         if (at.from != null) err.extra = { ...(err.extra || {}), ...at };
         throw err;
@@ -1068,7 +1069,7 @@ class Conn {
   }
   async confirm(b) {
     const t = this.confirms.get(String(b.token || ''));
-    if (!t || Date.now() - t.at > CONFIRM_MS) throw new HttpError(409, '확인이 만료되었습니다. 다시 실행하세요.');
+    if (!t || Date.now() - t.at > CONFIRM_MS) throw new HttpError(409, tr('확인이 만료되었습니다. 다시 실행하세요.'));
     this.confirms.delete(String(b.token));
     return this.lock(async () => {
       this.checkLost();
@@ -1084,10 +1085,10 @@ class Conn {
         if (fresh) {
           // Not rolled back: a later START TRANSACTION (MySQL) would commit it. Give the connection up.
           let ok = true; await this.a.rollback().catch(() => { ok = false; }); this.setTx(false);
-          if (!ok) this.drop('롤백하지 못해 접속을 닫았습니다');
+          if (!ok) this.drop(tr('롤백하지 못해 접속을 닫았습니다'));
         } else if (this.inTx && this.a.undoSavepoint) await this.a.undoSavepoint().catch(() => {});
         const code = String((e && e.extra && e.extra.code) || (e && (e.code || e.errno)) || '');
-        if (this.inTx && (code === 'ER_LOCK_DEADLOCK' || (code === '1213' && scanKind(this.spec) === 'mysql'))) { this.setTx(false); this.note = '교착 상태(deadlock)로 DB가 트랜잭션 전체를 롤백했습니다'; }
+        if (this.inTx && (code === 'ER_LOCK_DEADLOCK' || (code === '1213' && scanKind(this.spec) === 'mysql'))) { this.setTx(false); this.note = tr('교착 상태(deadlock)로 DB가 트랜잭션 전체를 롤백했습니다'); }
         throw e;
       }
       if (!fresh && this.inTx && this.a.releaseSavepoint) await this.a.releaseSavepoint().catch(() => {});
@@ -1113,8 +1114,8 @@ class Conn {
       }
       return { ...r, rowCount: r.rows ? r.rows.length : undefined, ms: Date.now() - t0, inTx: this.inTx, txLeftMs: this.txLeft() };
     } catch (e) {
-      if (this.timedOut) throw new HttpError(408, `${QUERY_MS / 1000}초가 넘어 취소했습니다`);
-      if (this.cancelled) throw new HttpError(409, '취소했습니다');
+      if (this.timedOut) throw new HttpError(408, tr('{n}초가 넘어 취소했습니다', { n: QUERY_MS / 1000 }));
+      if (this.cancelled) throw new HttpError(409, tr('취소했습니다'));
       throw dbError(e, this);
     } finally { clearTimeout(timer); }
   }
@@ -1122,7 +1123,7 @@ class Conn {
     if (!this.busy) return { cancelled: false };
     this.cancelled = true;
     const r = await this.a.cancel().catch(() => ({}));
-    if ((this.a.cancelLosesTx || (r && r.lost)) && this.inTx) { this.setTx(false); this.note = '취소하면서 진행 중이던 변경이 롤백되었습니다'; }
+    if ((this.a.cancelLosesTx || (r && r.lost)) && this.inTx) { this.setTx(false); this.note = tr('취소하면서 진행 중이던 변경이 롤백되었습니다'); }
     return { cancelled: true };
   }
   txLeft() { return this.inTx && this.txEndsAt ? Math.max(0, this.txEndsAt - Date.now()) : null; }
@@ -1139,12 +1140,12 @@ class Conn {
       if (this.closed || !this.inTx) return;
       if (this.busy) { this.rollbackLater(2000, tries); return; } // a statement runs: wait, it does not count
       this.lock(() => this.a.rollback()).then(() => {
-        this.setTx(false); this.note = `${Math.round(TX_MS / 60000)}분 동안 커밋하지 않아 롤백했습니다`; log('sql: rolled back after', TX_MS / 1000, 's', this.spec.id);
+        this.setTx(false); this.note = tr('{n}분 동안 커밋하지 않아 롤백했습니다', { n: Math.round(TX_MS / 60000) }); log('sql: rolled back after', TX_MS / 1000, 's', this.spec.id);
       }).catch(() => {
         if (tries < 10) { this.rollbackLater(5000, tries + 1); return; }
         // Rollback keeps failing: the connection is closed, so nothing can commit it later
         // (MySQL's next START TRANSACTION would). The server rolls the session back.
-        this.drop('롤백하지 못해 접속을 닫았습니다. 커밋하지 않은 변경은 서버가 세션을 정리할 때 롤백됩니다.');
+        this.drop(tr('롤백하지 못해 접속을 닫았습니다. 커밋하지 않은 변경은 서버가 세션을 정리할 때 롤백됩니다.'));
       });
     }, ms);
     this.txTimer.unref();
@@ -1153,7 +1154,7 @@ class Conn {
     if (!this.inTx) return { inTx: false };
     await this.lock(async () => {
       if (this.checkLost()) {
-        if (how === 'commit') throw new HttpError(409, 'JDBC 도우미가 끝나 변경이 이미 롤백되었습니다. 커밋하지 못했습니다.');
+        if (how === 'commit') throw new HttpError(409, tr('JDBC 도우미가 끝나 변경이 이미 롤백되었습니다. 커밋하지 못했습니다.'));
         return;
       }
       try { await (how === 'commit' ? this.a.commit() : this.a.rollback()); } catch (e) {
@@ -1198,10 +1199,10 @@ function openConn(spec, b) {
   return p;
 }
 async function openConn1(spec, b) {
-  if (openConns.size + opening.size >= MAX_OPEN) throw new HttpError(409, `동시에 열 수 있는 접속은 ${MAX_OPEN}개입니다. 다른 접속을 닫으세요.`);
+  if (openConns.size + opening.size >= MAX_OPEN) throw new HttpError(409, tr('동시에 열 수 있는 접속은 {n}개입니다. 다른 접속을 닫으세요.', { n: MAX_OPEN }));
   const pw = typeof b.password === 'string' ? b.password : (secrets.get(spec.id) ?? null);
-  if (pw == null && spec.kind !== 'sqlite' && !b.noPassword) throw new HttpError(401, '비밀번호를 입력하세요', { needPassword: true });
-  if (typeof b.password === 'string' && b.password.length > 1000) throw new HttpError(400, '비밀번호가 너무 깁니다');
+  if (pw == null && spec.kind !== 'sqlite' && !b.noPassword) throw new HttpError(401, tr('비밀번호를 입력하세요'), { needPassword: true });
+  if (typeof b.password === 'string' && b.password.length > 1000) throw new HttpError(400, tr('비밀번호가 너무 깁니다'));
   const c = new Conn(spec);
   try {
     c.info = await c.a.open(pw);
@@ -1209,9 +1210,9 @@ async function openConn1(spec, b) {
     await Promise.resolve(c.a.close()).catch(() => {});
     if (e instanceof HttpError) throw e;
     const m = /NJS-138/.test(String(e.message)) ? dbError(e).message : String(e.message || e);
-    throw new HttpError(502, '접속하지 못했습니다: ' + m.slice(0, 500), { code: e.code ? String(e.code) : (e.errorNum ? 'ORA-' + String(e.errorNum).padStart(5, '0') : undefined) });
+    throw new HttpError(502, tr('접속하지 못했습니다') + ': ' + m.slice(0, 500), { code: e.code ? String(e.code) : (e.errorNum ? 'ORA-' + String(e.errorNum).padStart(5, '0') : undefined) });
   }
-  if (openConns.size >= MAX_OPEN) { c.close(); throw new HttpError(409, '동시에 열 수 있는 접속 수를 넘었습니다'); }
+  if (openConns.size >= MAX_OPEN) { c.close(); throw new HttpError(409, tr('동시에 열 수 있는 접속 수를 넘었습니다')); }
   openConns.set(spec.id, c); dropNotes.delete(spec.id);
   // "Save" ticked: the password that just worked is kept.
   if (spec.savePassword && typeof b.password === 'string' && secrets.get(spec.id) !== b.password) { secrets.set(spec.id, b.password); saveStore(); }
@@ -1222,13 +1223,13 @@ async function openConn1(spec, b) {
 function getSpec(id) {
   loadStore();
   const s = conns.get(id);
-  if (!s) throw new HttpError(404, '그런 접속이 없습니다');
+  if (!s) throw new HttpError(404, tr('그런 접속이 없습니다'));
   return s;
 }
 const dropNotes = new Map(); // id -> why the bridge closed it (said once)
 function getOpen(id) {
   const c = openConns.get(id);
-  if (!c) { const note = dropNotes.get(id); dropNotes.delete(id); throw new HttpError(409, note || '접속이 열려 있지 않습니다', { closed: true, ...(note ? { note } : {}) }); }
+  if (!c) { const note = dropNotes.get(id); dropNotes.delete(id); throw new HttpError(409, note || tr('접속이 열려 있지 않습니다'), { closed: true, ...(note ? { note } : {}) }); }
   return c;
 }
 
@@ -1253,7 +1254,7 @@ async function handle(method, parts, b) {
   if (a === 'connections') {
     if (method === 'POST' && !op) {
       const old = b.id ? getSpec(String(b.id)) : null;
-      if (old && openConns.has(old.id)) throw new HttpError(409, '열려 있는 접속은 닫은 뒤 고치세요');
+      if (old && openConns.has(old.id)) throw new HttpError(409, tr('열려 있는 접속은 닫은 뒤 고치세요'));
       const spec = await cleanSpec(b, old);
       conns.set(spec.id, spec);
       const target = (x) => JSON.stringify([x.kind, x.host, x.port, x.database, x.sid, x.via, x.url, x.user, x.file]);

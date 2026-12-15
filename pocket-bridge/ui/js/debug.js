@@ -60,7 +60,7 @@ async function sendBreakpoints(p) {
   try {
     const r = await api('POST', `/api/debug/${dbg.s.id}/breakpoints`, { path: p, lines: bpLinesFor(p) });
     markBreakpoints(p, r.items);
-  } catch (e) { if (e.status !== 404 && e.status !== 409) toast('중단점: ' + e.message); }
+  } catch (e) { if (e.status !== 404 && e.status !== 409) toast(tr('중단점') + ': ' + e.message); }
 }
 // Hollow dots where the debugger could not place a breakpoint.
 function markBreakpoints(p, items) {
@@ -121,7 +121,7 @@ function dbgResolve(base, p) {
 
 let dbgStartFile = null;
 function openDebugStart(t) {
-  if (!t || !debuggable(t.path)) { toast('Python(.py), JavaScript(.js), TypeScript(.ts), Java(.java) 파일을 디버깅할 수 있습니다'); return; }
+  if (!t || !debuggable(t.path)) { toast(tr('Python(.py), JavaScript(.js), TypeScript(.ts), Java(.java) 파일을 디버깅할 수 있습니다')); return; }
   dbgStartFile = t.path; dbg.startNote = null; dbg.startMains = null; dbg.buildErrors = false; dbg.javaMode = null; dbg.javaDraft = null;
   if (!dbg.status) refreshDebugStatus();
   openSheet('dbgstart');
@@ -138,51 +138,51 @@ function dbgStartSheet() {
   const isTs = /\.(ts|mts|cts)$/i.test(p);
   const cfg = dbgConfigFor(p) || { args: '', cwd: '', stopOnEntry: false, run: '' };
   const t = tabFor(p);
-  const out = [h('div', { class: 'sheet-title' }, '디버그 실행', h('span', { class: 'muted' }, isTs ? 'TypeScript' : lang === 'node' ? 'JavaScript' : 'Python'))];
+  const out = [h('div', { class: 'sheet-title' }, tr('디버그 실행'), h('span', { class: 'muted' }, isTs ? 'TypeScript' : lang === 'node' ? 'JavaScript' : 'Python'))];
   out.push(h('div', { class: 'sheet-note dbg-file' }, p));
   const st = dbg.status;
   const ls = st && !st.error ? st[lang] : null;
-  if (!st) out.push(h('div', { class: 'sheet-note' }, '디버거 확인 중…'));
-  else if (st.error) out.push(h('div', { class: 'sheet-note' }, '확인하지 못했습니다: ' + st.error));
-  else if (!ls) out.push(h('div', { class: 'sheet-note' }, '브리지가 이 언어의 디버거를 모릅니다. 브리지를 업데이트하세요.'));
+  if (!st) out.push(h('div', { class: 'sheet-note' }, tr('디버거 확인 중…')));
+  else if (st.error) out.push(h('div', { class: 'sheet-note' }, tr('확인하지 못했습니다') + ': ' + st.error));
+  else if (!ls) out.push(h('div', { class: 'sheet-note' }, tr('브리지가 이 언어의 디버거를 모릅니다. 브리지를 업데이트하세요.')));
   else if (!ls.installed) {
     if (lang === 'python' && !ls.python) {
-      out.push(h('div', { class: 'sheet-note' }, 'Python이 설치되어 있지 않습니다. 왼쪽 메뉴 > 개발 도구 관리에서 Python을 먼저 추가하세요.'));
+      out.push(h('div', { class: 'sheet-note' }, tr('Python이 설치되어 있지 않습니다. 왼쪽 메뉴 > 개발 도구 관리에서 Python을 먼저 추가하세요.')));
       return out;
     }
     if (lang === 'node' && !ls.node) {
-      out.push(h('div', { class: 'sheet-note' }, 'node가 PATH에 없습니다. 왼쪽 메뉴 > 개발 도구 관리에서 Node.js를 먼저 추가하세요.'));
+      out.push(h('div', { class: 'sheet-note' }, tr('node가 PATH에 없습니다. 왼쪽 메뉴 > 개발 도구 관리에서 Node.js를 먼저 추가하세요.')));
       return out;
     }
-    out.push(h('div', { class: 'sheet-note' }, lang === 'python' ? `Python 디버거(debugpy ${st.debugpy})가 아직 없습니다. 한 번만 받으면 됩니다 (약 5MB).`
-      : `JavaScript 디버거(VS Code js-debug ${st.jsDebug})가 아직 없습니다. 한 번만 받으면 됩니다 (약 1.2MB).`));
+    out.push(h('div', { class: 'sheet-note' }, lang === 'python' ? tr('Python 디버거(debugpy {v})가 아직 없습니다. 한 번만 받으면 됩니다 (약 5MB).', { v: st.debugpy })
+      : tr('JavaScript 디버거(VS Code js-debug {v})가 아직 없습니다. 한 번만 받으면 됩니다 (약 1.2MB).', { v: st.jsDebug })));
     if (ls.warn) out.push(h('div', { class: 'sheet-note warn-text' }, ls.warn));
     out.push(h('div', { class: 'dbg-actions' }, h('button', {
       class: 'btn primary', disabled: dbg.installing, onclick: async () => {
         dbg.installing = true; renderSheet();
-        try { const r = await api('POST', '/api/debug/install', { lang }); dbg.status = { ...dbg.status, ...r }; toast(`${DBG_LANG_NAME[lang]} 디버거를 설치했습니다`); }
-        catch (e) { toast('설치 실패: ' + e.message); }
+        try { const r = await api('POST', '/api/debug/install', { lang }); dbg.status = { ...dbg.status, ...r }; toast(tr('{name} 디버거를 설치했습니다', { name: DBG_LANG_NAME[lang] })); }
+        catch (e) { toast(tr('설치 실패') + ': ' + e.message); }
         dbg.installing = false; if (sheetKind === 'dbgstart') renderSheet();
       },
-    }, dbg.installing ? '받는 중…' : '디버거 받기')));
+    }, dbg.installing ? tr('받는 중…') : tr('디버거 받기'))));
     return out;
   }
   if (ls.warn) out.push(h('div', { class: 'sheet-note warn-text' }, ls.warn));
   const input = (ph, v) => h('input', { type: 'text', class: 'sheet-input', placeholder: ph, value: v || '', autocapitalize: 'off', spellcheck: 'false' });
-  const run = isTs ? input('예: out/main.js (비우면 이 .ts를 node가 바로 실행)', cfg.run) : null;
-  const args = input('인자 (예: --verbose input.txt)', cfg.args);
-  const cwd = input('작업 폴더 (비우면 파일이 있는 폴더)', cfg.cwd);
+  const run = isTs ? input(tr('예: out/main.js (비우면 이 .ts를 node가 바로 실행)'), cfg.run) : null;
+  const args = input(tr('인자 (예: --verbose input.txt)'), cfg.args);
+  const cwd = input(tr('작업 폴더 (비우면 파일이 있는 폴더)'), cfg.cwd);
   const entry = h('input', { type: 'checkbox' }); entry.checked = Boolean(cfg.stopOnEntry);
   if (isTs) {
-    out.push(h('div', { class: 'sheet-label' }, '실행할 파일'), run,
-      h('div', { class: 'sheet-note' }, 'tsc --sourceMap으로 만든 .js를 적으면 이 .ts의 중단점에서 멈춥니다. 비우면 node가 .ts를 직접 실행합니다 (node 22.18 이상, enum 등 일부 문법 제외).'));
+    out.push(h('div', { class: 'sheet-label' }, tr('실행할 파일')), run,
+      h('div', { class: 'sheet-note' }, tr('tsc --sourceMap으로 만든 .js를 적으면 이 .ts의 중단점에서 멈춥니다. 비우면 node가 .ts를 직접 실행합니다 (node 22.18 이상, enum 등 일부 문법 제외).')));
   }
-  out.push(h('div', { class: 'sheet-label' }, '인자'), args, h('div', { class: 'sheet-label' }, '작업 폴더'), cwd,
-    h('label', { class: 'dbg-check' }, entry, '첫 줄에서 멈추기'));
+  out.push(h('div', { class: 'sheet-label' }, tr('인자')), args, h('div', { class: 'sheet-label' }, tr('작업 폴더')), cwd,
+    h('label', { class: 'dbg-check' }, entry, tr('첫 줄에서 멈추기')));
   const n = bpLinesFor(p).length;
-  out.push(h('div', { class: 'sheet-note' }, n ? `이 파일의 중단점 ${n}개` : '중단점이 없습니다. 줄 번호를 누르면 중단점이 생깁니다(없으면 끝까지 실행).'));
-  if (t && t.dirty) out.push(h('div', { class: 'sheet-note warn-text' }, '저장하지 않은 편집이 있습니다. 디버거는 저장된 파일을 실행합니다.'));
-  if (dbgLive()) out.push(h('div', { class: 'sheet-note' }, '지금 디버깅 중인 프로그램은 끝내고 새로 시작합니다.'));
+  out.push(h('div', { class: 'sheet-note' }, n ? tr('이 파일의 중단점 {n}개', { n }) : tr('중단점이 없습니다. 줄 번호를 누르면 중단점이 생깁니다(없으면 끝까지 실행).')));
+  if (t && t.dirty) out.push(h('div', { class: 'sheet-note warn-text' }, tr('저장하지 않은 편집이 있습니다. 디버거는 저장된 파일을 실행합니다.')));
+  if (dbgLive()) out.push(h('div', { class: 'sheet-note' }, tr('지금 디버깅 중인 프로그램은 끝내고 새로 시작합니다.')));
   if (dbg.startNote) out.push(h('div', { class: 'sheet-note warn-text' }, dbg.startNote));
   out.push(h('div', { class: 'dbg-actions' }, h('button', {
     class: 'btn primary', disabled: dbg.busy, onclick: () => {
@@ -190,7 +190,7 @@ function dbgStartSheet() {
       dbgConfigSave(p, c);
       startDebug(p, c);
     },
-  }, dbg.busy ? '시작하는 중…' : '▶ 디버그 시작')));
+  }, dbg.busy ? tr('시작하는 중…') : '▶ ' + tr('디버그 시작'))));
   return out;
 }
 
@@ -199,28 +199,28 @@ function dbgStartSheet() {
 function dbgJavaStartSheet(p) {
   const cfg = dbg.javaDraft || dbgConfigFor(p) || { mode: 'run', args: '', cwd: '', stopOnEntry: false, mainClass: '', jdk: '', vmArgs: '', host: '127.0.0.1', port: '5005' };
   const t = tabFor(p);
-  const out = [h('div', { class: 'sheet-title' }, '디버그 실행', h('span', { class: 'muted' }, 'Java'))];
+  const out = [h('div', { class: 'sheet-title' }, tr('디버그 실행'), h('span', { class: 'muted' }, 'Java'))];
   out.push(h('div', { class: 'sheet-note dbg-file' }, p));
   const st = dbg.status;
   const ls = st && !st.error ? st.java : null;
-  if (!st) { out.push(h('div', { class: 'sheet-note' }, '디버거 확인 중…')); return out; }
-  if (st.error) { out.push(h('div', { class: 'sheet-note' }, '확인하지 못했습니다: ' + st.error)); return out; }
-  if (!ls) { out.push(h('div', { class: 'sheet-note' }, '브리지가 Java 디버거를 모릅니다. 브리지를 업데이트하세요.')); return out; }
+  if (!st) { out.push(h('div', { class: 'sheet-note' }, tr('디버거 확인 중…'))); return out; }
+  if (st.error) { out.push(h('div', { class: 'sheet-note' }, tr('확인하지 못했습니다') + ': ' + st.error)); return out; }
+  if (!ls) { out.push(h('div', { class: 'sheet-note' }, tr('브리지가 Java 디버거를 모릅니다. 브리지를 업데이트하세요.'))); return out; }
   if (!ls.javals) {
-    out.push(h('div', { class: 'sheet-note' }, 'Java 디버거는 Java 코드 도우미(언어 서버) 안에서 돕니다. 왼쪽 메뉴 > 개발 도구 관리에서 "Java 코드 도우미"를 먼저 추가하세요.'));
+    out.push(h('div', { class: 'sheet-note' }, tr('Java 디버거는 Java 코드 도우미(언어 서버) 안에서 돕니다. 왼쪽 메뉴 > 개발 도구 관리에서 "Java 코드 도우미"를 먼저 추가하세요.')));
     return out;
   }
-  if (!ls.jdks || !ls.jdks.length) { out.push(h('div', { class: 'sheet-note' }, 'JDK가 없습니다. 개발 도구 관리에서 JDK 21이나 25를 추가하세요.')); return out; }
+  if (!ls.jdks || !ls.jdks.length) { out.push(h('div', { class: 'sheet-note' }, tr('JDK가 없습니다. 개발 도구 관리에서 JDK 21이나 25를 추가하세요.'))); return out; }
   if (!ls.installed && !ls.plugin) {
-    out.push(h('div', { class: 'sheet-note' }, `Java 디버거(Microsoft java-debug ${st.javaDebug})가 아직 없습니다. 한 번만 받으면 됩니다 (약 3.5MB).`));
+    out.push(h('div', { class: 'sheet-note' }, tr('Java 디버거(Microsoft java-debug {v})가 아직 없습니다. 한 번만 받으면 됩니다 (약 3.5MB).', { v: st.javaDebug })));
     out.push(h('div', { class: 'dbg-actions' }, h('button', {
       class: 'btn primary', disabled: dbg.installing, onclick: async () => {
         dbg.installing = true; renderSheet();
-        try { const r = await api('POST', '/api/debug/install', { lang: 'java' }); dbg.status = { ...dbg.status, ...r }; toast('Java 디버거를 설치했습니다'); }
-        catch (e) { toast('설치 실패: ' + e.message); }
+        try { const r = await api('POST', '/api/debug/install', { lang: 'java' }); dbg.status = { ...dbg.status, ...r }; toast(tr('Java 디버거를 설치했습니다')); }
+        catch (e) { toast(tr('설치 실패') + ': ' + e.message); }
         dbg.installing = false; if (sheetKind === 'dbgstart') renderSheet();
       },
-    }, dbg.installing ? '받는 중…' : '디버거 받기')));
+    }, dbg.installing ? tr('받는 중…') : tr('디버거 받기'))));
     return out;
   }
   const input = (ph, v, type) => h('input', { type: type || 'text', class: 'sheet-input', placeholder: ph, value: v || '', autocapitalize: 'off', spellcheck: 'false' });
@@ -228,19 +228,19 @@ function dbgJavaStartSheet(p) {
   // What was typed stays when switching between the two.
   const setMode = (m) => { if (read) dbg.javaDraft = read(); dbg.javaMode = m; dbg.startNote = null; renderSheet(); };
   out.push(h('div', { class: 'seg' },
-    h('button', { class: mode === 'run' ? 'sel' : '', onclick: () => setMode('run') }, '실행'),
-    h('button', { class: mode === 'attach' ? 'sel' : '', onclick: () => setMode('attach') }, '포트로 붙기')));
+    h('button', { class: mode === 'run' ? 'sel' : '', onclick: () => setMode('run') }, tr('실행')),
+    h('button', { class: mode === 'attach' ? 'sel' : '', onclick: () => setMode('attach') }, tr('포트로 붙기'))));
   let read;
   if (mode === 'attach') {
-    const host = input('호스트 (예: 127.0.0.1, 192.168.0.10)', cfg.host || '127.0.0.1');
-    const port = input('포트 (예: 5005)', cfg.port || '5005', 'number');
-    out.push(h('div', { class: 'sheet-label' }, '호스트'), host, h('div', { class: 'sheet-label' }, '포트'), port,
-      h('div', { class: 'sheet-note' }, '디버거를 기다리는 JVM에 붙습니다. 이 폰의 JVM은 이렇게 띄워 둡니다: java -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005 … (다른 컴퓨터의 JVM이면 address=*:5005, JDK 8은 address=5005). 소스는 이 프로젝트에서 클래스 이름으로 찾습니다. 연결을 끊어도 그 JVM은 계속 돌아갑니다.'),
-      h('div', { class: 'sheet-note warn-text' }, '중단점에 멈추면 그 서버의 해당 스레드가 멈춥니다. 운영 서버에는 쓰지 마세요. 127.0.0.1로 연 디버그 포트도 폰의 다른 앱은 접속할 수 있으니, 다 쓰면 그 JVM을 끝내세요.'));
+    const host = input(tr('호스트 (예: 127.0.0.1, 192.168.0.10)'), cfg.host || '127.0.0.1');
+    const port = input(tr('포트 (예: 5005)'), cfg.port || '5005', 'number');
+    out.push(h('div', { class: 'sheet-label' }, tr('호스트')), host, h('div', { class: 'sheet-label' }, tr('포트')), port,
+      h('div', { class: 'sheet-note' }, tr('디버거를 기다리는 JVM에 붙습니다. 이 폰의 JVM은 이렇게 띄워 둡니다: java -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005 … (다른 컴퓨터의 JVM이면 address=*:5005, JDK 8은 address=5005). 소스는 이 프로젝트에서 클래스 이름으로 찾습니다. 연결을 끊어도 그 JVM은 계속 돌아갑니다.')),
+      h('div', { class: 'sheet-note warn-text' }, tr('중단점에 멈추면 그 서버의 해당 스레드가 멈춥니다. 운영 서버에는 쓰지 마세요. 127.0.0.1로 연 디버그 포트도 폰의 다른 앱은 접속할 수 있으니, 다 쓰면 그 JVM을 끝내세요.')));
     read = () => ({ ...cfg, mode, host: host.value.trim(), port: port.value.trim() });
   } else {
     const jdkSel = h('select', { class: 'sheet-input' }, ...ls.jdks.map((j) => {
-      const o = h('option', { value: j.java }, `JDK ${j.version}${j.java === ls.default ? ' (기본)' : ''}${j.release !== String(j.version) ? ' · ' + j.release : ''}`);
+      const o = h('option', { value: j.java }, `JDK ${j.version}${j.java === ls.default ? ' (' + tr('기본') + ')' : ''}${j.release !== String(j.version) ? ' · ' + j.release : ''}`);
       if (j.java === (cfg.jdk && ls.jdks.some((x) => x.java === cfg.jdk) ? cfg.jdk : ls.default)) o.selected = true;
       return o;
     }));
@@ -249,26 +249,26 @@ function dbgJavaStartSheet(p) {
       main = h('select', { class: 'sheet-input' }, ...dbg.startMains.map((m) => {
         const o = h('option', { value: m.mainClass }, m.mainClass); if (m.mainClass === cfg.mainClass) o.selected = true; return o;
       }));
-    } else main = input('비우면 이 파일의 클래스 (예: com.example.Main)', cfg.mainClass);
-    const args = input('인자 (예: --verbose input.txt)', cfg.args);
-    const vm = input('JVM 옵션 (예: -Xmx256m -Dprofile=dev)', cfg.vmArgs);
-    const cwd = input('작업 폴더 (비우면 프로젝트 폴더)', cfg.cwd);
+    } else main = input(tr('비우면 이 파일의 클래스 (예: com.example.Main)'), cfg.mainClass);
+    const args = input(tr('인자 (예: --verbose input.txt)'), cfg.args);
+    const vm = input(tr('JVM 옵션 (예: -Xmx256m -Dprofile=dev)'), cfg.vmArgs);
+    const cwd = input(tr('작업 폴더 (비우면 프로젝트 폴더)'), cfg.cwd);
     const entry = h('input', { type: 'checkbox' }); entry.checked = Boolean(cfg.stopOnEntry);
-    out.push(h('div', { class: 'sheet-label' }, 'main 클래스'), main, h('div', { class: 'sheet-label' }, 'JDK'), jdkSel,
-      h('div', { class: 'sheet-label' }, '인자'), args, h('div', { class: 'sheet-label' }, 'JVM 옵션'), vm,
-      h('div', { class: 'sheet-label' }, '작업 폴더'), cwd, h('label', { class: 'dbg-check' }, entry, 'main 첫 줄에서 멈추기'));
-    if (t && t.dirty) out.push(h('div', { class: 'sheet-note warn-text' }, '저장하지 않은 편집이 있습니다. 디버거는 저장된 파일을 빌드해 실행합니다.'));
+    out.push(h('div', { class: 'sheet-label' }, tr('main 클래스')), main, h('div', { class: 'sheet-label' }, 'JDK'), jdkSel,
+      h('div', { class: 'sheet-label' }, tr('인자')), args, h('div', { class: 'sheet-label' }, tr('JVM 옵션')), vm,
+      h('div', { class: 'sheet-label' }, tr('작업 폴더')), cwd, h('label', { class: 'dbg-check' }, entry, tr('main 첫 줄에서 멈추기')));
+    if (t && t.dirty) out.push(h('div', { class: 'sheet-note warn-text' }, tr('저장하지 않은 편집이 있습니다. 디버거는 저장된 파일을 빌드해 실행합니다.')));
     read = () => ({ ...cfg, mode, mainClass: main.value.trim(), jdk: jdkSel.value, args: args.value.trim(), vmArgs: vm.value.trim(), cwd: cwd.value.trim(), stopOnEntry: entry.checked });
   }
   const n = bpAll().filter((b) => /\.java$/i.test(b.path)).reduce((a, b) => a + b.lines.length, 0);
-  out.push(h('div', { class: 'sheet-note' }, n ? `Java 파일의 중단점 ${n}개` : '중단점이 없습니다. 줄 번호를 누르면 중단점이 생깁니다.'));
-  out.push(h('div', { class: 'sheet-note' }, 'Java 언어 서버가 프로젝트를 처음 읽을 때는 시작에 몇 분 걸릴 수 있습니다 (Maven 플러그인 내려받기 포함).'));
-  if (dbgLive()) out.push(h('div', { class: 'sheet-note' }, '지금 디버깅 중인 프로그램은 끝내고 새로 시작합니다.'));
+  out.push(h('div', { class: 'sheet-note' }, n ? tr('Java 파일의 중단점 {n}개', { n }) : tr('중단점이 없습니다. 줄 번호를 누르면 중단점이 생깁니다.')));
+  out.push(h('div', { class: 'sheet-note' }, tr('Java 언어 서버가 프로젝트를 처음 읽을 때는 시작에 몇 분 걸릴 수 있습니다 (Maven 플러그인 내려받기 포함).')));
+  if (dbgLive()) out.push(h('div', { class: 'sheet-note' }, tr('지금 디버깅 중인 프로그램은 끝내고 새로 시작합니다.')));
   if (dbg.startNote) out.push(h('div', { class: 'sheet-note warn-text' }, dbg.startNote));
   const go = (force) => { const c = read(); dbgConfigSave(p, c); startDebugJava(p, c, force); };
   out.push(h('div', { class: 'dbg-actions' },
-    h('button', { class: 'btn primary', disabled: dbg.busy, onclick: () => go(false) }, dbg.busy ? (mode === 'attach' ? '연결하는 중…' : '시작하는 중…') : mode === 'attach' ? '▶ 붙기' : '▶ 디버그 시작'),
-    dbg.buildErrors && mode === 'run' ? h('button', { class: 'btn', disabled: dbg.busy, onclick: () => go(true) }, '그래도 시작') : null));
+    h('button', { class: 'btn primary', disabled: dbg.busy, onclick: () => go(false) }, dbg.busy ? (mode === 'attach' ? tr('연결하는 중…') : tr('시작하는 중…')) : mode === 'attach' ? '▶ ' + tr('붙기') : '▶ ' + tr('디버그 시작')),
+    dbg.buildErrors && mode === 'run' ? h('button', { class: 'btn', disabled: dbg.busy, onclick: () => go(true) }, tr('그래도 시작')) : null));
   return out;
 }
 
@@ -365,7 +365,7 @@ async function openDebugStream() {
 }
 
 function debugGone() {
-  if (dbg.s && dbg.s.state !== 'ended') { dbg.s = { ...dbg.s, state: 'ended', error: '브리지가 다시 시작되어 디버깅이 끝났습니다' }; clearExecLines(); }
+  if (dbg.s && dbg.s.state !== 'ended') { dbg.s = { ...dbg.s, state: 'ended', error: tr('브리지가 다시 시작되어 디버깅이 끝났습니다') }; clearExecLines(); }
   renderDebugBar();
   if (sheetKind === 'debug') renderSheet();
 }
@@ -386,7 +386,7 @@ function onDebugState(s) {
     clearExecLines();
     if (s.state === 'ended') {
       if (dbg.es) { dbg.es.close(); dbg.es = null; }
-      if (was && was !== 'ended' && !s.byUser) toast(s.error ? '디버깅 끝: ' + s.error : `프로그램이 끝났습니다${s.exitCode != null ? ' (코드 ' + s.exitCode + ')' : ''}`);
+      if (was && was !== 'ended' && !s.byUser) toast(s.error ? tr('디버깅 끝') + ': ' + s.error : tr('프로그램이 끝났습니다') + (s.exitCode != null ? ' (' + tr('코드 {n}', { n: s.exitCode }) + ')' : ''));
     }
   }
   renderDebugBar();
@@ -407,7 +407,7 @@ async function loadStack() {
     const mine = dbg.frames.find((f) => f.path && f.hint !== 'subtle' && f.hint !== 'label') || dbg.frames[0];
     dbg.frameId = mine ? mine.id : null;
     if (dbg.frameId != null) await loadScopes(dbg.frameId);
-  } catch (e) { if (e.status !== 409) toast('호출 스택: ' + e.message); }
+  } catch (e) { if (e.status !== 409) toast(tr('호출 스택') + ': ' + e.message); }
 }
 
 async function loadScopes(frameId) {
@@ -418,7 +418,7 @@ async function loadScopes(frameId) {
     dbg.scopes = r.scopes || [];
     const first = dbg.scopes.find((s) => !s.expensive);
     await Promise.all([first ? (dbg.open.add(first.ref), loadVars(first.ref)) : null, evalWatches(frameId)]);
-  } catch (e) { if (e.status !== 409) toast('변수: ' + e.message); }
+  } catch (e) { if (e.status !== 409) toast(tr('변수') + ': ' + e.message); }
 }
 
 // ---- watch expressions (kept in the page, per language) and the debug console
@@ -459,26 +459,26 @@ async function runConsole(expr) {
 
 let dbgSnap = null; // { text, masked, truncated } | { error } | null while loading
 function openDebugSnapshot() {
-  if (!dbg.s || dbg.s.state !== 'stopped') { toast('프로그램이 멈춰 있을 때 첨부할 수 있습니다'); return; }
+  if (!dbg.s || dbg.s.state !== 'stopped') { toast(tr('프로그램이 멈춰 있을 때 첨부할 수 있습니다')); return; }
   dbgSnap = null;
   openSheet('dbgsnap');
   api('GET', `/api/debug/${dbg.s.id}/snapshot`).then((r) => { dbgSnap = r; }, (e) => { dbgSnap = { error: e.message }; })
     .then(() => { if (sheetKind === 'dbgsnap') renderSheet(); });
 }
 function dbgSnapSheet() {
-  const out = [h('div', { class: 'sheet-title' }, '디버그 상태 첨부', h('span', { class: 'muted' }, '보내기 전에 확인하세요'))];
-  if (!dbgSnap) { out.push(h('div', { class: 'sheet-note' }, '불러오는 중…')); return out; }
+  const out = [h('div', { class: 'sheet-title' }, tr('디버그 상태 첨부'), h('span', { class: 'muted' }, tr('보내기 전에 확인하세요')))];
+  if (!dbgSnap) { out.push(h('div', { class: 'sheet-note' }, tr('불러오는 중…'))); return out; }
   if (dbgSnap.error) { out.push(h('div', { class: 'sheet-note warn-text' }, dbgSnap.error)); return out; }
-  out.push(h('div', { class: 'sheet-note' }, `멈춘 위치, 호출 스택, 지역 변수입니다. 입력창에 넣은 뒤 고치거나 지울 수 있습니다.${dbgSnap.masked ? ` 비밀번호·토큰·키로 보이는 값 ${dbgSnap.masked}개는 ***로 가렸습니다.` : ''}${dbgSnap.truncated ? ' 8KB를 넘는 부분은 잘랐습니다.' : ''}`));
+  out.push(h('div', { class: 'sheet-note' }, tr('멈춘 위치, 호출 스택, 지역 변수입니다. 입력창에 넣은 뒤 고치거나 지울 수 있습니다.') + (dbgSnap.masked ? ' ' + tr('비밀번호·토큰·키로 보이는 값 {n}개는 ***로 가렸습니다.', { n: dbgSnap.masked }) : '') + (dbgSnap.truncated ? ' ' + tr('8KB를 넘는 부분은 잘랐습니다.') : '')));
   out.push(h('pre', { class: 'dbg-out dbg-snap' }, dbgSnap.text));
   out.push(h('div', { class: 'dbg-actions' },
-    h('button', { class: 'btn', onclick: () => closeSheet() }, '취소'),
+    h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')),
     h('button', {
       class: 'btn primary', onclick: () => {
         const text = dbgSnap.text; closeSheet();
         insertText('\n```\n' + text + '\n```\n');
       },
-    }, '입력창에 넣기')));
+    }, tr('입력창에 넣기'))));
   return out;
 }
 
@@ -486,7 +486,7 @@ async function loadVars(ref) {
   if (dbg.vars.has(ref)) return;
   dbg.vars.set(ref, 'loading');
   try { dbg.vars.set(ref, await api('GET', `/api/debug/${dbg.s.id}/vars?${q({ ref })}`)); }
-  catch (e) { dbg.vars.delete(ref); if (e.status !== 409) toast('변수: ' + e.message); }
+  catch (e) { dbg.vars.delete(ref); if (e.status !== 409) toast(tr('변수') + ': ' + e.message); }
 }
 
 // Opens the file and line of the shown frame and marks it.
@@ -520,83 +520,83 @@ function renderDebugBar() {
   bar.classList.toggle('hidden', !s);
   if (!s) { bar.replaceChildren(); return; }
   const stopped = s.state === 'stopped'; const running = s.state === 'running' || s.state === 'starting';
-  const where = stopped && s.stop ? `${s.stop.text || '멈춤'} · ${baseName(s.stop.path || '')}${s.stop.line ? ':' + s.stop.line : ''}` : '';
-  const text = s.state === 'starting' ? '시작하는 중…' : running ? '실행 중' : stopped ? where
-    : s.byUser ? (s.attach ? '연결 끊음' : '중지함') : s.error ? '끝남 · ' + s.error : `끝남${s.exitCode != null ? ' · 코드 ' + s.exitCode : ''}`;
+  const where = stopped && s.stop ? `${s.stop.text || tr('멈춤')} · ${baseName(s.stop.path || '')}${s.stop.line ? ':' + s.stop.line : ''}` : '';
+  const text = s.state === 'starting' ? tr('시작하는 중…') : running ? tr('실행 중') : stopped ? where
+    : s.byUser ? (s.attach ? tr('연결 끊음') : tr('중지함')) : s.error ? tr('끝남') + ' · ' + s.error : tr('끝남') + (s.exitCode != null ? ' · ' + tr('코드 {n}', { n: s.exitCode }) : '');
   const btn = (label, title, fn, on) => h('button', { class: 'icon-btn', title, disabled: !on, onclick: fn }, label);
   bar.className = 'dbg-bar ' + s.state;
   bar.replaceChildren(
-    h('button', { class: 'dbg-status', title: '변수 · 호출 스택 · 출력', onclick: () => openSheet('debug') },
+    h('button', { class: 'dbg-status', title: tr('변수 · 호출 스택 · 출력'), onclick: () => openSheet('debug') },
       h('span', { class: 'dbg-dot' }), h('span', { class: 'dbg-text' }, text)),
     ...(s.state === 'ended'
-      ? [h('button', { class: 'btn small', onclick: () => { const t = tabFor(s.program); if (t) activateTab(t); dbgStartFile = s.program; refreshDebugStatus(); openSheet('dbgstart'); } }, '다시 실행'),
-        h('button', { class: 'icon-btn', title: '디버그 막대 닫기', onclick: () => { if (dbg.es) { dbg.es.close(); dbg.es = null; } clearTimeout(dbg.retry); dbg.s = null; renderDebugBar(); if (sheetKind === 'debug') closeSheet(); } }, '×')]
-      : [btn('▶', '계속 (F5)', () => debugCommand('continue'), stopped),
-        btn('⤼', '한 줄씩 (F10)', () => debugCommand('next'), stopped),
-        btn('⤓', '안으로 (F11)', () => debugCommand('stepIn'), stopped),
-        btn('⤒', '밖으로 (Shift+F11)', () => debugCommand('stepOut'), stopped),
-        btn('⏸', '일시 정지', () => debugCommand('pause'), s.state === 'running'),
-        btn('■', s.attach ? '연결 끊기 (프로그램은 계속 돎)' : '중지 (Shift+F5)', () => debugCommand('stop'), true)]));
+      ? [h('button', { class: 'btn small', onclick: () => { const t = tabFor(s.program); if (t) activateTab(t); dbgStartFile = s.program; refreshDebugStatus(); openSheet('dbgstart'); } }, tr('다시 실행')),
+        h('button', { class: 'icon-btn', title: tr('디버그 막대 닫기'), onclick: () => { if (dbg.es) { dbg.es.close(); dbg.es = null; } clearTimeout(dbg.retry); dbg.s = null; renderDebugBar(); if (sheetKind === 'debug') closeSheet(); } }, '×')]
+      : [btn('▶', tr('계속 (F5)'), () => debugCommand('continue'), stopped),
+        btn('⤼', tr('한 줄씩 (F10)'), () => debugCommand('next'), stopped),
+        btn('⤓', tr('안으로 (F11)'), () => debugCommand('stepIn'), stopped),
+        btn('⤒', tr('밖으로 (Shift+F11)'), () => debugCommand('stepOut'), stopped),
+        btn('⏸', tr('일시 정지'), () => debugCommand('pause'), s.state === 'running'),
+        btn('■', s.attach ? tr('연결 끊기 (프로그램은 계속 돎)') : tr('중지 (Shift+F5)'), () => debugCommand('stop'), true)]));
 }
 
 // ---- the debug sheet: variables / call stack / output
 
 function debugSheet() {
   const s = dbg.s;
-  if (!s) return [h('div', { class: 'sheet-note' }, '디버깅 중인 프로그램이 없습니다')];
+  if (!s) return [h('div', { class: 'sheet-note' }, tr('디버깅 중인 프로그램이 없습니다'))];
   const stopped = s.state === 'stopped';
   const seg = (id, label) => h('button', { class: dbg.tab === id ? 'sel' : '', onclick: () => { dbg.tab = id; renderSheet(); } }, label);
   const steps = s.state === 'ended' ? null : h('div', { class: 'dbg-steps' },
     ...[['▶', 'continue'], ['⤼', 'next'], ['⤓', 'stepIn'], ['⤒', 'stepOut']].map(([l, c]) => h('button', { class: 'btn small', disabled: !stopped, onclick: () => debugCommand(c) }, l)),
     h('button', { class: 'btn small', onclick: () => debugCommand('stop') }, '■'));
   const what = s.attach ? s.attach : s.mainClass || baseName(s.program);
-  const out = [h('div', { class: 'sheet-title' }, h('span', null, '디버그 ', h('span', { class: 'muted' }, what)),
-    stopped ? h('button', { class: 'btn small', title: '멈춘 위치·스택·변수를 채팅 입력창에', onclick: () => openDebugSnapshot() }, '채팅에 첨부') : null), steps,
-    h('div', { class: 'seg dbg-seg' }, seg('vars', '변수'), seg('console', '콘솔'), seg('stack', '호출 스택'), seg('out', `출력${dbg.out.length ? ' ·' : ''}`))];
+  const out = [h('div', { class: 'sheet-title' }, h('span', null, tr('디버그') + ' ', h('span', { class: 'muted' }, what)),
+    stopped ? h('button', { class: 'btn small', title: tr('멈춘 위치·스택·변수를 채팅 입력창에'), onclick: () => openDebugSnapshot() }, tr('채팅에 첨부')) : null), steps,
+    h('div', { class: 'seg dbg-seg' }, seg('vars', tr('변수')), seg('console', tr('콘솔')), seg('stack', tr('호출 스택')), seg('out', tr('출력') + (dbg.out.length ? ' ·' : '')))];
   if (dbg.tab === 'out') {
     const pre = h('pre', { class: 'dbg-out' }, ...dbg.out.map((o) => h('span', { class: 'o-' + o.category }, o.text)));
-    if (!dbg.out.length) pre.append(h('span', { class: 'o-console' }, '(아직 출력이 없습니다)'));
+    if (!dbg.out.length) pre.append(h('span', { class: 'o-console' }, tr('(아직 출력이 없습니다)')));
     out.push(pre);
     requestAnimationFrame(() => { pre.scrollTop = pre.scrollHeight; });
     return out.filter(Boolean);
   }
-  if (!stopped) { out.push(h('div', { class: 'sheet-note' }, s.state === 'ended' ? '디버깅이 끝났습니다.' : '프로그램이 멈추면(중단점, 일시 정지) 보입니다.')); return out.filter(Boolean); }
+  if (!stopped) { out.push(h('div', { class: 'sheet-note' }, s.state === 'ended' ? tr('디버깅이 끝났습니다.') : tr('프로그램이 멈추면(중단점, 일시 정지) 보입니다.'))); return out.filter(Boolean); }
   if (dbg.tab === 'stack') {
-    if (!dbg.frames.length) out.push(h('div', { class: 'sheet-note' }, '불러오는 중…'));
+    if (!dbg.frames.length) out.push(h('div', { class: 'sheet-note' }, tr('불러오는 중…')));
     for (const f of dbg.frames) {
       out.push(h('button', {
         class: 'opt-row' + (f.id === dbg.frameId ? ' sel' : ''), onclick: async () => {
           dbg.frameId = f.id; showStopLine(); renderSheet(); await loadScopes(f.id); if (sheetKind === 'debug') renderSheet();
         },
       }, h('span', { class: 'check' }, f.id === dbg.frameId ? '▶' : ''),
-      h('div', { class: 'grow' }, h('div', { class: 'main mono' }, f.name), h('div', { class: 'sub' }, `${f.file || '(소스 없음)'}${f.line ? ':' + f.line : ''}`))));
+      h('div', { class: 'grow' }, h('div', { class: 'main mono' }, f.name), h('div', { class: 'sub' }, `${f.file || tr('(소스 없음)')}${f.line ? ':' + f.line : ''}`))));
     }
     return out.filter(Boolean);
   }
   if (dbg.tab === 'console') {
     const log = h('div', { class: 'dbg-vars dbg-console' });
-    if (!dbg.console.length) log.append(h('div', { class: 'dbg-var muted' }, '식을 입력하면 멈춘 프레임에서 계산합니다 (예: len(items), user.name). 프로그램 안에서 실행되므로 값을 바꿀 수도 있습니다.'));
+    if (!dbg.console.length) log.append(h('div', { class: 'dbg-var muted' }, tr('식을 입력하면 멈춘 프레임에서 계산합니다 (예: len(items), user.name). 프로그램 안에서 실행되므로 값을 바꿀 수도 있습니다.')));
     for (const c of dbg.console) {
       log.append(h('div', { class: 'dbg-var dbg-in' }, h('span', { class: 'tw' }, '›'), h('span', { class: 'vv' }, c.expr)));
       if (c.error) log.append(h('div', { class: 'dbg-var dbg-err' }, h('span', { class: 'tw' }, ''), h('span', { class: 'vv' }, c.error)));
       else log.append(varNode({ name: '', value: c.result, type: c.type, ref: c.ref }, 0));
     }
-    out.push(log, exprInput('식 (Enter로 실행)', (v) => runConsole(v), 'console'));
+    out.push(log, exprInput(tr('식 (Enter로 실행)'), (v) => runConsole(v), 'console'));
     requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
     return out.filter(Boolean);
   }
-  if (!dbg.scopes) { out.push(h('div', { class: 'sheet-note' }, '불러오는 중…')); return out.filter(Boolean); }
-  const SCOPE_KO = { Locals: '지역 변수', Globals: '전역 변수', Local: '지역 변수', Global: '전역 변수', Closure: '클로저', Script: '스크립트', Block: '블록' };
-  const watch = h('div', { class: 'dbg-vars' }, h('div', { class: 'dbg-var scope' }, h('span', { class: 'tw' }, ''), h('span', { class: 'vn' }, '조사식')));
+  if (!dbg.scopes) { out.push(h('div', { class: 'sheet-note' }, tr('불러오는 중…'))); return out.filter(Boolean); }
+  const SCOPE_KO = { Locals: tr('지역 변수'), Globals: tr('전역 변수'), Local: tr('지역 변수'), Global: tr('전역 변수'), Closure: tr('클로저'), Script: tr('스크립트'), Block: tr('블록') };
+  const watch = h('div', { class: 'dbg-vars' }, h('div', { class: 'dbg-var scope' }, h('span', { class: 'tw' }, ''), h('span', { class: 'vn' }, tr('조사식'))));
   for (const x of watchList()) {
     const r = dbg.watchVals.get(x);
     const node = varNode({ name: x, value: !r ? '…' : r.error ? r.error : r.result, type: r && r.type, ref: r && !r.error ? r.ref : 0 }, 1);
-    const rm = h('button', { class: 'icon-btn dbg-rm', title: '조사식 지우기', onclick: (e) => { e.stopPropagation(); removeWatch(x); } }, '×');
+    const rm = h('button', { class: 'icon-btn dbg-rm', title: tr('조사식 지우기'), onclick: (e) => { e.stopPropagation(); removeWatch(x); } }, '×');
     node.firstChild.append(rm);
     if (r && r.error) node.firstChild.classList.add('dbg-err');
     watch.append(node);
   }
-  watch.append(exprInput('조사식 추가 (예: total * 2)', (v) => addWatch(v), 'watch'));
+  watch.append(exprInput(tr('조사식 추가 (예: total * 2)'), (v) => addWatch(v), 'watch'));
   out.push(watch);
   const tree = h('div', { class: 'dbg-vars' });
   for (const sc of dbg.scopes) tree.append(varNode({ name: SCOPE_KO[sc.name] || sc.name, value: '', ref: sc.ref, scope: true }, 0));
@@ -647,8 +647,8 @@ function varNode(v, depth) {
     if (!got || got === 'loading') box.append(h('div', { class: 'dbg-var muted', 'data-depth': String(Math.min(depth + 1, 8)) }, '…'));
     else {
       for (const c of got.vars) box.append(varNode(c, depth + 1));
-      if (!got.vars.length) box.append(h('div', { class: 'dbg-var muted', 'data-depth': String(Math.min(depth + 1, 8)) }, '(비어 있음)'));
-      if (got.more) box.append(h('div', { class: 'dbg-var muted', 'data-depth': String(Math.min(depth + 1, 8)) }, `… ${got.more}개 더 (생략)`));
+      if (!got.vars.length) box.append(h('div', { class: 'dbg-var muted', 'data-depth': String(Math.min(depth + 1, 8)) }, tr('(비어 있음)')));
+      if (got.more) box.append(h('div', { class: 'dbg-var muted', 'data-depth': String(Math.min(depth + 1, 8)) }, '… ' + tr('{n}개 더 (생략)', { n: got.more })));
     }
   }
   return box;

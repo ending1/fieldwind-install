@@ -15,6 +15,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const { CONFIG, HttpError, log, safePath } = require('./core');
+const { tr } = require('./i18n');
 
 const EXT_DIR = process.env.POCKET_EXT_DIR || path.join(CONFIG.stateDir, 'ext');
 const OUT_DIR = path.join(CONFIG.inbox, 'converted');
@@ -78,11 +79,11 @@ async function detect(b) {
 
 async function convert(b) {
   const { real, st, hit } = await find(b.path);
-  if (!hit) throw new HttpError(415, '이 파일을 다룰 추가 모듈이 없습니다');
-  if (st.size > MAX_IN) throw new HttpError(413, `파일이 너무 큽니다 (${Math.round(MAX_IN / 1048576)}MB 초과)`);
+  if (!hit) throw new HttpError(415, tr('이 파일을 다룰 추가 모듈이 없습니다'));
+  if (st.size > MAX_IN) throw new HttpError(413, tr('파일이 너무 큽니다 ({mb}MB 초과)', { mb: Math.round(MAX_IN / 1048576) }));
   let r;
-  try { r = await hit.c.convert(real, { maxBytes: MAX_OUT }); } catch (e) { throw new HttpError(422, '변환하지 못했습니다: ' + String(e.message || e).slice(0, 300)); }
-  if (!r || !Buffer.isBuffer(r.data)) throw new HttpError(422, '변환 결과가 없습니다');
+  try { r = await hit.c.convert(real, { maxBytes: MAX_OUT }); } catch (e) { throw new HttpError(422, tr('변환하지 못했습니다') + ': ' + String(e.message || e).slice(0, 300)); }
+  if (!r || !Buffer.isBuffer(r.data)) throw new HttpError(422, tr('변환 결과가 없습니다'));
   const ext = String(r.ext || 'bin').replace(/[^\w]/g, '').slice(0, 10) || 'bin';
   await fsp.mkdir(OUT_DIR, { recursive: true });
   await sweep();
@@ -93,7 +94,7 @@ async function convert(b) {
     const cand = path.join(OUT_DIR, `${base}${n ? '-' + n : ''}.${ext}`);
     try { await fsp.writeFile(cand, r.data, { flag: 'wx' }); out = cand; } catch (e) { if (e.code !== 'EEXIST') throw e; }
   }
-  if (!out) throw new HttpError(409, '같은 이름의 변환 파일이 너무 많습니다');
+  if (!out) throw new HttpError(409, tr('같은 이름의 변환 파일이 너무 많습니다'));
   return { path: out, bytes: r.data.length, label: String(r.label || hit.r.label || '').slice(0, 200), steps: Array.isArray(r.steps) ? r.steps.map(String).slice(0, 10) : [] };
 }
 

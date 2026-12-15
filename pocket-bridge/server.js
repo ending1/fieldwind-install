@@ -44,7 +44,7 @@ const Native = require('./lib/native');
 const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 
-const VERSION = '0.36.0';
+const VERSION = '0.37.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -141,7 +141,7 @@ class Session {
     const asUser = Boolean(CLAUDE_USER) && this.runAs === 'user';
     // Not root: "skip all permission checks" can be chosen later in the session too.
     if (asUser || !BRIDGE_IS_ROOT) args.push('--allow-dangerously-skip-permissions');
-    if (asUser) args.push('--append-system-prompt', USER_NOTE);
+    if (asUser) args.push('--append-system-prompt', I18n.tr(USER_NOTE));
 
     // File checkpoints: lets the app list Claude's changes and put files back (rewind_files).
     const env = { ...process.env, DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true' };

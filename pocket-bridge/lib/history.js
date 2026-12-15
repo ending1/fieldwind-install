@@ -12,6 +12,7 @@ const {
 const Changes = require('./changes');
 const Handoff = require('./handoff');
 const Server = require('../server');
+const { tr } = require('./i18n');
 
 // ---------------------------------------------------------------- history (past sessions on disk)
 
@@ -55,7 +56,7 @@ async function firstUserText(file) {
       } catch {
         // A first message with photos is one line far longer than this read; its text
         // comes after the image data, so show a marker instead of nothing.
-        if (line.startsWith('{') && /"type":"user"/.test(line) && /"type":"image"/.test(line)) return '[사진]';
+        if (line.startsWith('{') && /"type":"user"/.test(line) && /"type":"image"/.test(line)) return '[' + tr('사진') + ']';
       }
     }
   } catch { /* unreadable */ } finally { if (fh) await fh.close(); }
@@ -169,10 +170,10 @@ async function findTranscript(id) {
 function blockText(content) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
-  return content.map((b) => (b.type === 'text' ? b.text : b.type === 'image' ? '[이미지]' : '[' + b.type + ']')).join('\n');
+  return content.map((b) => (b.type === 'text' ? b.text : b.type === 'image' ? '[' + tr('이미지') + ']' : '[' + b.type + ']')).join('\n');
 }
 
-const INTERNAL_USER_TEXT = /^\s*(<(command-|local-command|system-reminder|bash-|task-notification)|\[(?:FieldWind|Pocket Code) 앱 알림\])/; // old transcripts carry the old name
+const INTERNAL_USER_TEXT = /^\s*(<(command-|local-command|system-reminder|bash-|task-notification)|\[(?:(?:FieldWind|Pocket Code) 앱 알림|FieldWind app note)\])/; // old transcripts carry the old name
 
 // Turns the CLI's JSONL log into the items the UI draws: user text, assistant
 // text, tool calls and their results. Everything else in the log is internal.
@@ -208,10 +209,10 @@ async function readTranscript(id, limit = 600) {
       for (const b of c) {
         if (b.type === 'tool_result') {
           let r = blockText(b.content);
-          if (r.length > MAX_RESULT_CHARS) r = r.slice(0, MAX_RESULT_CHARS) + '\n…(생략)';
+          if (r.length > MAX_RESULT_CHARS) r = r.slice(0, MAX_RESULT_CHARS) + '\n…' + tr('(생략)');
           items.push({ t: 'tool_result', toolUseId: b.tool_use_id, isError: Boolean(b.is_error), text: r, ts });
         } else if (b.type === 'text' && b.text.trim() && !INTERNAL_USER_TEXT.test(b.text)) userText.push(b.text);
-        else if (b.type === 'image') userText.push('[이미지]');
+        else if (b.type === 'image') userText.push('[' + tr('이미지') + ']');
       }
       if (userText.length) items.push({ t: 'user', text: userText.join('\n'), ts, id: m.uuid });
     } else if (Array.isArray(c)) {

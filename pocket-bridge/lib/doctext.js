@@ -11,6 +11,7 @@ const fsp = require('fs').promises;
 const zlib = require('zlib');
 const { promisify } = require('util');
 const { HttpError, safePath } = require('./core');
+const { tr } = require('./i18n');
 
 const inflateRaw = promisify(zlib.inflateRaw);
 const MAX_IN = 50 * 1024 * 1024;     // the whole file is read into memory
@@ -24,14 +25,14 @@ const CFB_SIG = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 const END = 0xfffffffe; const FREE = 0xffffffff;
 
 function cfbOpen(buf) {
-  if (buf.length < 512 || !buf.subarray(0, 8).equals(CFB_SIG)) throw new DocError('OLE2 파일이 아닙니다');
+  if (buf.length < 512 || !buf.subarray(0, 8).equals(CFB_SIG)) throw new DocError(tr('OLE2 파일이 아닙니다'));
   const shift = buf.readUInt16LE(30); const miniShift = buf.readUInt16LE(32);
   // the format fixes these: 512 or 4096-byte sectors, 64-byte mini sectors, mini streams under 4096 bytes
-  if ((shift !== 9 && shift !== 12) || miniShift !== 6 || buf.readUInt32LE(56) !== 4096) throw new DocError('파일 구조가 올바르지 않습니다 (섹터 크기)');
+  if ((shift !== 9 && shift !== 12) || miniShift !== 6 || buf.readUInt32LE(56) !== 4096) throw new DocError(tr('파일 구조가 올바르지 않습니다 (섹터 크기)'));
   const ss = 1 << shift; const ms = 1 << miniShift;
   const nSectors = Math.floor((buf.length - ss) / ss) + 1; // the last sector may be short
   const sector = (n) => {
-    if (n >= nSectors) throw new DocError('파일이 잘렸거나 손상되었습니다');
+    if (n >= nSectors) throw new DocError(tr('파일이 잘렸거나 손상되었습니다'));
     const at = (n + 1) * ss; return buf.subarray(at, Math.min(at + ss, buf.length));
   };
   // FAT sectors: 109 in the header, the rest in the DIFAT chain
@@ -51,7 +52,7 @@ function cfbOpen(buf) {
   const chain = (start, table, limit) => {
     const out = []; const was = new Set();
     for (let s = start; s !== END && s !== FREE && s < table.length; s = table[s]) {
-      if (was.has(s) || out.length > limit) throw new DocError('파일 구조가 손상되었습니다 (순환)');
+      if (was.has(s) || out.length > limit) throw new DocError(tr('파일 구조가 손상되었습니다 (순환)'));
       was.add(s); out.push(s);
     }
     return out;
@@ -72,7 +73,7 @@ function cfbOpen(buf) {
       start: dirBuf.readUInt32LE(off + 116), size: dirBuf.readUInt32LE(off + 120),
     });
   }
-  if (!entries.length || entries[0].type !== 5) throw new DocError('파일 구조가 올바르지 않습니다 (루트 없음)');
+  if (!entries.length || entries[0].type !== 5) throw new DocError(tr('파일 구조가 올바르지 않습니다 (루트 없음)'));
   const cutoff = 4096;
   let mini = null; let miniFat = null;
   const miniStream = () => {
@@ -100,7 +101,7 @@ function cfbOpen(buf) {
   walk(entries[0].child, '', 0);
   const read = (k) => {
     const e = entries[k];
-    if (e.size > buf.length * 2 && e.size > MAX_STREAM) throw new DocError('파일 구조가 손상되었습니다 (크기)');
+    if (e.size > buf.length * 2 && e.size > MAX_STREAM) throw new DocError(tr('파일 구조가 손상되었습니다 (크기)'));
     if (e.size < cutoff) {
       const m = miniStream();
       const parts = chain(e.start, miniFat, Math.min(Math.ceil(m.length / ms), Math.ceil(e.size / ms)) + 1).map((s) => m.subarray(s * ms, s * ms + ms));
@@ -180,12 +181,12 @@ function sectionLines(data) {
 async function hwpText(buf) {
   const cfb = cfbOpen(buf);
   const head = cfb.get('/FileHeader');
-  if (!head || !head.subarray(0, 17).toString('latin1').startsWith('HWP Document File')) throw new DocError('한글(HWP 5.0) 문서가 아닙니다');
+  if (!head || !head.subarray(0, 17).toString('latin1').startsWith('HWP Document File')) throw new DocError(tr('한글(HWP 5.0) 문서가 아닙니다'));
   const flags = head.readUInt32LE(36);
-  if (flags & 0x2) throw new DocError('암호가 걸린 한글 문서는 글자로 볼 수 없습니다');
-  if (flags & 0x4) throw new DocError('배포용(복사 방지) 한글 문서는 글자로 볼 수 없습니다');
+  if (flags & 0x2) throw new DocError(tr('암호가 걸린 한글 문서는 글자로 볼 수 없습니다'));
+  if (flags & 0x4) throw new DocError(tr('배포용(복사 방지) 한글 문서는 글자로 볼 수 없습니다'));
   const sections = cfb.list().filter((p) => /^\/bodytext\/section\d+$/.test(p)).sort((a, b) => Number(/\d+$/.exec(a)[0]) - Number(/\d+$/.exec(b)[0]));
-  if (!sections.length) throw new DocError('한글 문서에서 본문을 찾지 못했습니다');
+  if (!sections.length) throw new DocError(tr('한글 문서에서 본문을 찾지 못했습니다'));
   const out = collector(); const done = new Set();
   for (const s of sections) {
     if (out.full) break;
@@ -193,7 +194,7 @@ async function hwpText(buf) {
     done.add(cfb.key(s));
     let data = cfb.get(s);
     if (flags & 0x1) {
-      try { data = await inflateRaw(data, { maxOutputLength: MAX_STREAM }); } catch (e) { throw new DocError('한글 본문 압축을 풀지 못했습니다: ' + e.message); }
+      try { data = await inflateRaw(data, { maxOutputLength: MAX_STREAM }); } catch (e) { throw new DocError(tr('한글 본문 압축을 풀지 못했습니다') + ': ' + e.message); }
     }
     out.section(sectionLines(data));
   }
@@ -218,9 +219,9 @@ function zipOpen(buf) {
   const from = Math.max(0, buf.length - 65557);
   let eocd = -1;
   for (let i = buf.length - 22; i >= from; i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
-  if (eocd < 0) throw new DocError('ZIP 파일 구조를 찾지 못했습니다');
+  if (eocd < 0) throw new DocError(tr('ZIP 파일 구조를 찾지 못했습니다'));
   const count = buf.readUInt16LE(eocd + 10); let p = buf.readUInt32LE(eocd + 16);
-  if (p === 0xffffffff || count === 0xffff) throw new DocError('ZIP64 파일은 지원하지 않습니다');
+  if (p === 0xffffffff || count === 0xffff) throw new DocError(tr('ZIP64 파일은 지원하지 않습니다'));
   const files = new Map();
   for (let n = 0; n < count && p + 46 <= buf.length; n++) {
     if (buf.readUInt32LE(p) !== 0x02014b50) break;
@@ -233,12 +234,12 @@ function zipOpen(buf) {
   const get = async (name) => {
     const f = files.get(name);
     if (!f) return null;
-    if (f.local + 30 > buf.length || buf.readUInt32LE(f.local) !== 0x04034b50) throw new DocError('ZIP 항목이 손상되었습니다');
+    if (f.local + 30 > buf.length || buf.readUInt32LE(f.local) !== 0x04034b50) throw new DocError(tr('ZIP 항목이 손상되었습니다'));
     const at = f.local + 30 + buf.readUInt16LE(f.local + 26) + buf.readUInt16LE(f.local + 28);
     const raw = buf.subarray(at, at + f.csize);
     if (f.method === 0) return raw;
-    if (f.method !== 8) throw new DocError('지원하지 않는 ZIP 압축 방식입니다');
-    try { return await inflateRaw(raw, { maxOutputLength: MAX_STREAM }); } catch (e) { throw new DocError('ZIP 항목을 풀지 못했습니다: ' + e.message); }
+    if (f.method !== 8) throw new DocError(tr('지원하지 않는 ZIP 압축 방식입니다'));
+    try { return await inflateRaw(raw, { maxOutputLength: MAX_STREAM }); } catch (e) { throw new DocError(tr('ZIP 항목을 풀지 못했습니다') + ': ' + e.message); }
   };
   return { names: () => [...files.keys()], get, key: (name) => (files.has(name) ? files.get(name).local : null) };
 }
@@ -293,7 +294,7 @@ function hwpxLines(xml) {
 async function hwpxText(buf) {
   const z = zipOpen(buf);
   const names = z.names().filter((n) => /^Contents\/section\d+\.xml$/i.test(n)).sort((a, b) => Number(/(\d+)\.xml$/i.exec(a)[1]) - Number(/(\d+)\.xml$/i.exec(b)[1]));
-  if (!names.length) throw new DocError('한글(HWPX) 문서에서 본문을 찾지 못했습니다');
+  if (!names.length) throw new DocError(tr('한글(HWPX) 문서에서 본문을 찾지 못했습니다'));
   const out = collector(); const done = new Set();
   for (const n of names) {
     if (out.full) break;
@@ -316,8 +317,8 @@ function tidy(lines) {
 async function textOf(buf) {
   if (buf.subarray(0, 8).equals(CFB_SIG)) return hwpText(buf);
   if (buf.length >= 4 && buf.readUInt32LE(0) === 0x04034b50) return hwpxText(buf);
-  if (buf.subarray(0, 17).toString('latin1') === 'HWP Document File') throw new DocError('HWP 3.0 이하 형식은 글자로 볼 수 없습니다');
-  throw new DocError('한글 문서(HWP, HWPX) 형식이 아닙니다. 문서보안(DRM)으로 암호화된 파일일 수 있습니다');
+  if (buf.subarray(0, 17).toString('latin1') === 'HWP Document File') throw new DocError(tr('HWP 3.0 이하 형식은 글자로 볼 수 없습니다'));
+  throw new DocError(tr('한글 문서(HWP, HWPX) 형식이 아닙니다. 문서보안(DRM)으로 암호화된 파일일 수 있습니다'));
 }
 
 let queue = Promise.resolve();
@@ -331,14 +332,14 @@ async function readDoc(p) {
   const real = await safePath(String(p || ''));
   const st = await fsp.stat(real);
   if (!st.isFile()) throw new HttpError(400, 'not a file');
-  if (st.size > MAX_IN) throw new HttpError(413, `파일이 너무 큽니다 (${MAX_IN / 1048576}MB 초과)`);
+  if (st.size > MAX_IN) throw new HttpError(413, tr('파일이 너무 큽니다 ({n}MB 초과)', { n: MAX_IN / 1048576 }));
   const buf = await fsp.readFile(real);
   try {
     const r = await textOf(buf);
     return { path: real, size: st.size, mtime: st.mtimeMs, format: r.format, text: tidy(r.lines).join('\n'), truncated: Boolean(r.truncated) };
   } catch (e) {
     if (e instanceof DocError) throw new HttpError(422, e.message);
-    throw new HttpError(422, '문서를 읽지 못했습니다: ' + String(e.message || e).slice(0, 200));
+    throw new HttpError(422, tr('문서를 읽지 못했습니다') + ': ' + String(e.message || e).slice(0, 200));
   }
 }
 
