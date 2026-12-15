@@ -36,6 +36,17 @@ async function openDir(p) {
   } catch (e) { toast('열기 실패: ' + e.message); }
 }
 
+// Re-read the open folder (files made by Claude, the terminal or git appear), keeping the scroll place.
+async function refreshDir() {
+  if (!state.filesPath) return;
+  const boxes = [$('#file-list'), $('#view-files')]; const tops = boxes.map((b) => b.scrollTop);
+  $('#btn-refresh').disabled = true;
+  await openDir(state.filesPath);
+  boxes.forEach((b, i) => { b.scrollTop = tops[i]; });
+  $('#btn-refresh').disabled = false;
+}
+$('#btn-refresh').onclick = refreshDir;
+
 const IMG = /\.(png|jpe?g|gif|webp|bmp|avif|ico|svg)$/i; // svg as <img> runs no script
 const VIDEO = /\.(mp4|webm|m4v|mov|3gp)$/i;
 const AUDIO = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac)$/i;
