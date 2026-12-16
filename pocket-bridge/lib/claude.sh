@@ -15,6 +15,12 @@ export TERMUX_EXEC__SYSTEM_LINKER_EXEC__MODE=disable
 export USE_BUILTIN_RIPGREP=0 DISABLE_AUTOUPDATER=1
 L=$P/lib/libtermux-exec-ld-preload.so; [ -f "$L" ] || L=$P/lib/libtermux-exec.so
 export LD_PRELOAD=$L
+# glibc asks for the IPv4 and IPv6 addresses at once; some networks drop one answer, so
+# every lookup waited the 5 s resolver timeout. Claude Code's first fetch of the claude.ai
+# connectors gives up at 5 s, so connectors (Atlassian ...) came late or not at all.
+# single-request-reopen notices the lost answer and asks again (5.3 s -> 0.2 s measured).
+# The same fix as Ubuntu mode's resolv.conf (pocket-bridge.sh dns_fix).
+export RES_OPTIONS="${RES_OPTIONS:-single-request-reopen}"
 
 # After a Termux update (glibc, termux-exec) or a launcher change, test the Claude version
 # again before using it; if it no longer starts, switch to an older one that does.

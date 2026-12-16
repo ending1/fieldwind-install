@@ -1,15 +1,15 @@
 {
   "format": 2,
-  "bridge": "0.40.0",
+  "bridge": "0.40.1",
   "dir": "pocket-bridge",
   "app": { "versionCode": 27, "versionName": "0.13.0", "file": "FieldWind.apk", "sha256": "018e9a48dad4543540baac0e8620f8361b183081b15b8afb982e566976cc336b" },
   "files": {
-    "server.js": "07bf883d5a8e1d0afcaf2b4dc99e7ac8674d9e7a7abec2ee5a45bf5d948be496",
+    "server.js": "b08998cee50361a0641800ec0138c3bd4f87c8b9c027e6dd5c70c512d9de62f8",
     "ctl.js": "4a113939eb7eaf2efc270a33b609335f7bf8a098e3f5d2e2fcf0d73663e5dc0d",
     "pocket-bridge.sh": "8d0171f0789863677c163cc1c499905d16612a546529762eb60db115a276f6d5",
     "lib/account.js": "12a074f38ab05bac37bc35da1602494d9034cd4f0af953a43c17db93cc942884",
     "lib/changes.js": "7a0aa5f950dc1b0180f299d2a220c2669d5c5a0db93b889ed466c4ed97634f3a",
-    "lib/claude.sh": "7e479904a61889ed42bf79417b84b70044f69733cc1a8eb0af5e8890561bd11c",
+    "lib/claude.sh": "8986ee2e13a0a88a60c879046c625422d9e535ac718df3fc6e95835616f816f6",
     "lib/core.js": "a2b7f739422869d8bf90324aeb8bf3ab81d5f96f0a014ffe000101430208d031",
     "lib/debug-java.js": "c405678c6ed0263ca1206eb34d8284d563a427540db358b8a3ca09cb845bfa60",
     "lib/debug.js": "9be097d3f0a1bd7a9fc5ecb83554bd9575316cd24f8bb3b0410190e5bd78f55c",
