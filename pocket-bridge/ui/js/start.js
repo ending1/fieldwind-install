@@ -79,6 +79,9 @@ $('#btn-confirm').onclick = () => { closeOverlays(); openSheet('confirm', $('#bt
 $('#btn-lang').onclick = () => { closeOverlays(); openSheet('lang', $('#btn-lang')); };
 $('#lang-mini').textContent = LANG === 'en' ? 'English' : '한국어';
 $('#btn-inspect').onclick = () => toggleInspect();
+// FieldWind 브라우저 (app 0.13.0 on): web pages in a window of their own, in PC or phone view.
+$('#btn-browser').hidden = !(NATIVE && NATIVE.openBrowser);
+$('#btn-browser').onclick = () => { closeOverlays(); NATIVE.openBrowser('', ''); };
 $('#btn-keepon').onclick = () => {
   keepOn.enabled = !keepOn.enabled;
   store('pocketKeepOn', keepOn.enabled ? '1' : '0');

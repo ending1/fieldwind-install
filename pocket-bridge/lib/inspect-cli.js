@@ -20,8 +20,13 @@ const HELP = `fw-inspect: look at and use the FieldWind app screen (no ADB neede
   fw-inspect key <name>          Enter, Escape, Backspace, Tab, Delete, ArrowUp/Down/Left/Right
   fw-inspect scroll <dy> [x y]   scroll by dy CSS pixels (down is positive)
   fw-inspect wait <selector> [ms]  wait until the element is there (default 10000 ms)
+  fw-inspect open <url> [--pc|--mobile]  open the page in FieldWind 브라우저 (the app's
+                                 browser window; --pc: as a PC browser sees it)
 
-  --target <text>   another screen: the first whose address or title contains <text>
+  Which screen: the browser window when it is on screen, else the FieldWind app.
+  --app             the FieldWind app screen (chat, approvals)
+  --browser         the browser window
+  --target <text>   the first screen whose address or title contains <text>
 
 Works only while the user has 설정과 도구 > 앱 검사 허용 (Settings and tools > App
 inspection) on in the app; it turns itself off after 30 minutes. Never tap the app's
@@ -39,25 +44,52 @@ function readState() {
   return s;
 }
 
-async function screens(s) {
-  const base = `http://127.0.0.1:${s.port}/${s.key}`;
-  let r;
-  try { r = await fetch(base + '/json/list', { signal: AbortSignal.timeout(5000) }); }
-  catch (e) { fail(OFF + ' (' + ((e.cause && e.cause.code) || e.message) + ')', 2); }
-  if (r.status === 403) fail(OFF + ' (it was turned off and on again; the old key no longer works)', 2);
-  if (!r.ok) fail('the app answered ' + r.status);
-  return (await r.json()).filter((t) => t.type === 'page');
+// One request per connection: the app checks the key on a connection's first request only.
+function listPages(s, ms = 5000) {
+  return new Promise((resolve, reject) => {
+    const req = require('http').get({ host: '127.0.0.1', port: s.port, path: `/${s.key}/json/list`, agent: false, timeout: ms, headers: { Connection: 'close' } }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (d) => { body += d; });
+      res.on('end', () => {
+        if (res.statusCode !== 200) { const e = new Error('the app answered ' + res.statusCode); e.status = res.statusCode; reject(e); return; }
+        try { resolve(JSON.parse(body).filter((t) => t.type === 'page')); } catch (e) { reject(e); }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('timed out')));
+    req.on('error', reject);
+  });
 }
 
+async function screens(s) {
+  try { return await listPages(s); }
+  catch (e) {
+    if (e.status === 403) fail(OFF + ' (it was turned off and on again; the old key no longer works)', 2);
+    if (e.status) fail(e.message);
+    fail(OFF + ' (' + (e.code || e.message) + ')', 2);
+  }
+}
+
+// The app's own page is the bridge's (127.0.0.1:8765, or POCKET_PORT); anything else is the browser.
+const APP_PORT = process.env.POCKET_PORT || '8765';
+const isApp = (p) => new RegExp(`^http://(127\\.0\\.0\\.1|localhost):${APP_PORT}/`).test(p.url || '');
+// Android WebView targets say in description whether they are attached and on screen.
+const visible = (p) => { try { const d = JSON.parse(p.description || '{}'); return d.visible !== false && d.attached !== false; } catch { return true; } };
+
 function pick(pages, target) {
+  if (target === '--app' || target === '--browser') {
+    const t = pages.find((p) => (target === '--app') === isApp(p));
+    if (!t) fail(target === '--app' ? 'the FieldWind app page is not open' : 'the browser window is not open; fw-inspect open <url> opens it');
+    return t;
+  }
   if (target) {
     const t = pages.find((p) => (p.url || '').includes(target) || (p.title || '').includes(target));
     if (!t) fail(`no screen matches "${target}". Screens: ` + pages.map((p) => p.url).join(', '));
     return t;
   }
-  const app = pages.find((p) => /^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(p.url || ''));
-  if (app || pages[0]) return app || pages[0];
-  fail('the app shows no page right now (is FieldWind open?)');
+  const t = pages.find((p) => !isApp(p) && visible(p)) || pages.find(isApp) || pages[0];
+  if (!t) fail('the app shows no page right now (is FieldWind open?)');
+  return t;
 }
 
 class Cdp {
@@ -201,13 +233,39 @@ async function run(cmd, args, cdp, page) {
   let target = null;
   const ti = argv.indexOf('--target');
   if (ti >= 0) { target = argv[ti + 1]; argv.splice(ti, 2); }
+  for (const f of ['--app', '--browser']) { const i = argv.indexOf(f); if (i >= 0) { target = f; argv.splice(i, 1); } }
+  let mode = '';
+  for (const f of ['--pc', '--mobile']) { const i = argv.indexOf(f); if (i >= 0) { mode = f.slice(2); argv.splice(i, 1); } }
   const [cmd, ...args] = argv;
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') { console.log(HELP); return; }
   const s = readState();
   const pages = await screens(s);
   if (cmd === 'status') {
     console.log(`on, ${Math.max(0, Math.round((s.until - Date.now()) / 60000))} min left`);
-    pages.forEach((p, i) => console.log(`${i + 1}. ${p.title || '(no title)'}  ${p.url}`));
+    pages.forEach((p, i) => console.log(`${i + 1}. [${isApp(p) ? 'app' : 'browser'}${visible(p) ? ', on screen' : ''}] ${p.title || '(no title)'}  ${p.url}`));
+    return;
+  }
+  if (cmd === 'open') {
+    const url = args[0];
+    if (!url || !/^https?:\/\//i.test(url)) fail('usage: fw-inspect open <http(s) url> [--pc|--mobile]');
+    const app = pages.find(isApp);
+    if (!app) fail('the FieldWind app page is not open');
+    const cdp = await new Cdp(app.webSocketDebuggerUrl.replace(/^ws:\/\/[^/]+\//, `ws://127.0.0.1:${s.port}/${s.key}/`)).open();
+    let ok;
+    try { ok = await cdp.eval(`Boolean(window.PocketNative && PocketNative.openBrowser && PocketNative.openBrowser(${JSON.stringify(url)}, ${JSON.stringify(mode)}))`); }
+    finally { cdp.close(); }
+    if (!ok) fail('the app could not open its browser (FieldWind app 0.13.0 or newer is needed)');
+    // Wait for the browser's page to show up with that address.
+    const end = Date.now() + 15000;
+    const want = url.replace(/\/$/, '');
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 500));
+      // While the browser window is being made, the list can briefly fail: just ask again.
+      const list = await listPages(s, 3000).catch(() => []);
+      const b = list.find((p) => !isApp(p) && (p.url || '').replace(/\/$/, '').startsWith(want));
+      if (b) { console.log(`opened ${b.url}${mode ? ' (' + mode + ' view)' : ''}: "${b.title || ''}". Next commands look at the browser while it is on screen.`); return; }
+    }
+    console.log('asked the app to open it; the page has not shown up yet (it may still be loading, or redirected). fw-inspect status lists the screens.');
     return;
   }
   const page = pick(pages, target);

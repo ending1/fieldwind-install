@@ -994,6 +994,8 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "확인하지 않아 켜지 않았습니다": "Not confirmed, so not turned on",
  "포트 {port}를 다른 프로그램이 쓰고 있어 켜지 못했습니다": "Could not turn it on: another program is using port {port}",
  "앱 검사를 켜지 못했습니다": "Could not turn on app inspection",
- "앱 검사를 켰습니다. 30분 뒤 저절로 꺼집니다.": "App inspection is on. It turns itself off in 30 minutes."
+ "앱 검사를 켰습니다. 30분 뒤 저절로 꺼집니다.": "App inspection is on. It turns itself off in 30 minutes.",
+ "브라우저": "Browser",
+ "PC · 휴대폰 화면": "PC · phone view"
 }/*END*/);
 translateStatic();
