@@ -9,7 +9,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
-const { HttpError, inRoots, safePath } = require('./core');
+const { CONFIG, HttpError, inRoots, safePath } = require('./core');
 
 const MAX_ENTRIES = 65535;
 const MAX_BYTES = 0xffffffff;
@@ -53,27 +53,35 @@ class Counter extends Transform {
 // ---------------------------------------------------------------- make
 
 // Files and folders under the sources, with their names inside the zip.
-async function collect(sources) {
+async function collect(sources, skip = new Set()) {
   const items = [];
-  const walk = async (real, name) => {
+  const walk = async (real, name, top) => {
     const st = await fsp.lstat(real);
     if (st.isSymbolicLink()) return; // links are left out (they could point anywhere)
+    if (!top && st.isDirectory() && skip.has(path.basename(real))) return; // node_modules, .git ... (not a folder picked itself)
     if (st.isDirectory()) {
       items.push({ real, name: name + '/', dir: true, mtime: st.mtimeMs });
       const kids = await fsp.readdir(real);
       kids.sort();
-      for (const k of kids) await walk(path.join(real, k), name + '/' + k);
+      for (const k of kids) await walk(path.join(real, k), name + '/' + k, false);
     } else if (st.isFile()) {
       if (st.size > MAX_BYTES) throw new HttpError(400, 'a file is over 4 GB (not supported): ' + name);
       items.push({ real, name, dir: false, mtime: st.mtimeMs, size: st.size });
     }
     if (items.length > MAX_ENTRIES) throw new HttpError(400, 'too many files for one zip (over 65535)');
   };
-  for (const src of sources) await walk(src, path.basename(src));
+  for (const src of sources) await walk(src, path.basename(src), true);
   return items;
 }
 
-async function zipCreate({ paths, dest } = {}) {
+function skipSet(exclude) {
+  if (exclude == null) return new Set();
+  if (!Array.isArray(exclude) || exclude.length > 50 || exclude.some((n) => typeof n !== 'string' || !n || /[/\0]/.test(n))) throw new HttpError(400, 'bad exclude');
+  return new Set(exclude);
+}
+
+async function zipCreate({ paths, dest, exclude } = {}) {
+  const skip = skipSet(exclude);
   if (!Array.isArray(paths) || !paths.length) throw new HttpError(400, 'paths required');
   const sources = [];
   for (const p of paths) sources.push(await safePath(p));
@@ -81,7 +89,7 @@ async function zipCreate({ paths, dest } = {}) {
   if (!/\.zip$/i.test(out)) throw new HttpError(400, 'the name must end in .zip');
   if (sources.some((s) => out === s || out.startsWith(s + '/'))) throw new HttpError(400, 'the zip cannot go inside what it packs');
   try { await fsp.lstat(out); throw new HttpError(409, 'already exists: ' + path.basename(out)); } catch (e) { if (e instanceof HttpError) throw e; }
-  const items = await collect(sources);
+  const items = await collect(sources, skip);
   const tmp = out + '.part-' + process.pid;
   const ws = fs.createWriteStream(tmp, { flags: 'wx' });
   let offset = 0;
@@ -256,4 +264,20 @@ async function zipExtract({ path: p, dest } = {}) {
   } finally { await fh.close(); }
 }
 
-module.exports = { zipCreate, zipExtract, zipList, crc32, safeJoin };
+// For the share sheet: a zip of folders in <inbox>/shared, which keeps them a day.
+const SHARE_KEEP_MS = 24 * 3600 * 1000;
+async function zipForShare({ paths, name, exclude } = {}) {
+  const dir = path.join(CONFIG.inbox, 'shared');
+  await fsp.mkdir(dir, { recursive: true });
+  const old = Date.now() - SHARE_KEEP_MS;
+  for (const f of await fsp.readdir(dir)) {
+    const full = path.join(dir, f);
+    try { if ((await fsp.lstat(full)).mtimeMs < old) await fsp.rm(full, { recursive: true, force: true }); } catch { /* gone */ }
+  }
+  let base = String(name || 'shared').replace(/[/\0]/g, '_').replace(/\.zip$/i, '').slice(0, 120) || 'shared';
+  let file = base + '.zip';
+  for (let n = 2; await fsp.lstat(path.join(dir, file)).then(() => true, () => false); n++) file = `${base} (${n}).zip`;
+  return zipCreate({ paths, dest: path.join(dir, file), exclude });
+}
+
+module.exports = { zipCreate, zipExtract, zipList, zipForShare, crc32, safeJoin };

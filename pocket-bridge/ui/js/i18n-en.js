@@ -2,6 +2,21 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ ".git 폴더 빼기": "Leave out the .git folder",
+ "zip으로 묶어 카카오톡, 메일 같은 앱으로 보냅니다": "Packs it into a zip and sends it with KakaoTalk, mail and the like",
+ "zip이 {size}로 너무 큽니다 (300MB까지). 빼는 폴더를 늘리거나 나눠서 보내세요. 파일: {p}": "The zip is {size}, too big (300MB at most). Leave out more folders or send it in parts. File: {p}",
+ "{name} ({size}, 파일 {n}개)을 공유합니다": "Sharing {name} ({size}, {n} files)",
+ "공유": "Share",
+ "공유는 앱 0.14.0부터 됩니다. 설정과 도구에서 앱을 업데이트하세요": "Sharing needs app 0.14.0 or later. Update the app under Settings and tools",
+ "공유는 휴대폰 앱에서 됩니다. 여기서는 내려받기를 쓰세요": "Sharing works in the phone app. Here, use download",
+ "공유할 zip을 만들지 못했습니다": "Could not make the zip to share",
+ "공유할 파일을 준비하는 중…": "Getting the files ready to share…",
+ "받는 사람이 같은 저장소를 쓰면 빼도 됩니다": "Fine to leave out when the receiver uses the same repository",
+ "빌드 결과·라이브러리 폴더 빼기 (권장)": "Leave out build output and library folders (recommended)",
+ "이 폴더 공유": "Share this folder",
+ "작업한 폴더를 zip으로 묶어 다른 사람에게 보냅니다": "Packs the folder you worked in into a zip and sends it to someone",
+ "카카오톡, 메일 같은 앱으로 보냅니다": "Sends it with KakaoTalk, mail and the like",
+ "폴더는 zip 파일 하나로 묶어서 보냅니다. 받은 파일 폴더의 shared에 하루 동안 남습니다.": "Folders are sent as one zip file. It stays a day in the shared folder of the inbox.",
  "\"{name}\" 폴더에 파일 {n}개를 풀었습니다": "Extracted {n} files into the folder \"{name}\"",
  "\"{name}\" 폴더에 풉니다": "Extracts into the folder \"{name}\"",
  "zip 압축 파일": "zip archive",

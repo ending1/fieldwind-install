@@ -149,6 +149,7 @@ function fxItemMenu(e) {
   return fxItems(e.name, isDir ? tr('폴더') : fxSize(e.size), [
     { label: tr('열기'), fn: () => { fxClearSel(); if (isDir) openDir(full); else openFile(full, e.size); } },
     !isDir ? { label: NATIVE ? tr('다른 앱으로 열기') : tr('내려받기'), fn: () => openExternal(full) } : null,
+    { label: tr('공유'), sub: isDir ? tr('zip으로 묶어 카카오톡, 메일 같은 앱으로 보냅니다') : tr('카카오톡, 메일 같은 앱으로 보냅니다'), keep: isDir, fn: () => fxShare([full]) },
     isDir ? { label: tr('여기서 새 세션'), sub: tr('이 폴더에서 Claude와 대화를 시작합니다'), fn: () => { fxClearSel(); fxNewSessionIn(full); } } : null,
     isDir ? { label: tr('여기서 터미널'), fn: () => { fxClearSel(); fxTerminalIn(full); } } : null,
     '-',
@@ -176,6 +177,7 @@ function fxSelMenu() {
     { label: tr('복사'), key: 'Ctrl+C', disabled: !n, fn: () => fxCut(paths, false) },
     { label: tr('복제'), disabled: !n, fn: () => fxDuplicate(paths) },
     { label: tr('압축하기'), disabled: !n, keep: true, fn: () => fxZip(paths) },
+    { label: tr('공유'), disabled: !n, keep: true, fn: () => fxShare(paths) },
     one ? { label: tr('이름 바꾸기'), key: 'F2', keep: true, fn: () => fxRename(one) } : null,
     { label: tr('삭제'), key: 'Del', danger: true, disabled: !n, fn: () => fxDelete(paths) },
     '-',
@@ -203,6 +205,7 @@ function fxFolderMenu() {
     '-',
     { label: tr('여기서 새 세션'), fn: () => fxNewSessionIn(fx.path) },
     { label: tr('여기서 터미널'), fn: () => fxTerminalIn(fx.path) },
+    { label: tr('이 폴더 공유'), sub: tr('작업한 폴더를 zip으로 묶어 다른 사람에게 보냅니다'), keep: true, fn: () => fxShare([fx.path]) },
     { label: tr('경로 복사'), fn: () => copyText(fx.path) },
     { label: tr('휴지통'), sub: tr('지운 항목은 {n}일 동안 여기서 되살릴 수 있습니다', { n: 30 }), keep: true, fn: fxTrash },
     { label: tr('속성'), keep: true, fn: () => fxProps(fx.path) },
@@ -404,6 +407,45 @@ function zipNote(p, sizeText) {
       shown.length > 60 ? h('div', null, tr('… 외 {n}개', { n: shown.length - 60 })) : null].filter(Boolean));
   }).catch((e) => { list.textContent = e.message; });
   return box;
+}
+
+// ------------------------------------------------------------------ share (Android share sheet, app 0.14.0+)
+
+const FX_SKIP_BUILD = ['node_modules', 'target', 'build', 'dist', 'out', '.gradle', '__pycache__', '.venv', 'venv', '.idea', '.next'];
+const FX_SHARE_MAX = 300 * 1024 * 1024; // the app copies at most this much
+const fxCanShare = () => Boolean(NATIVE && NATIVE.share);
+
+function fxShare(paths) {
+  if (!NATIVE) { toast(tr('공유는 휴대폰 앱에서 됩니다. 여기서는 내려받기를 쓰세요')); if (paths.length === 1) openExternal(paths[0]); return; }
+  if (!fxCanShare()) { closeSheet(); toast(tr('공유는 앱 0.14.0부터 됩니다. 설정과 도구에서 앱을 업데이트하세요')); return; }
+  const kinds = paths.map((p) => { const e = fx.entries.find((x) => fxJoin(fx.path, x.name) === p); return e ? fxIsDir(e) : p === fx.path; });
+  if (!kinds.some(Boolean) && paths.length <= 20) {
+    closeSheet(); toast(tr('공유할 파일을 준비하는 중…'));
+    NATIVE.share(JSON.stringify(paths));
+    return;
+  }
+  // Folders (or many files): one zip.
+  const one = paths.length === 1;
+  const input = fxNameInput((one ? baseName(paths[0]) : baseName(fx.path)) + '.zip', true);
+  const box = (label, sub, on) => { const c = h('input', { type: 'checkbox' }); c.checked = on; return { c, el: h('label', { class: 'db-check' }, c, ' ' + label, sub ? h('div', { class: 'sub' }, sub) : null) }; };
+  const skipBuild = box(tr('빌드 결과·라이브러리 폴더 빼기 (권장)'), FX_SKIP_BUILD.slice(0, 6).join(', ') + ' …', true);
+  const skipGit = box(tr('.git 폴더 빼기'), tr('받는 사람이 같은 저장소를 쓰면 빼도 됩니다'), true);
+  const go = async () => {
+    const exclude = [...(skipBuild.c.checked ? FX_SKIP_BUILD : []), ...(skipGit.c.checked ? ['.git'] : [])];
+    closeSheet(); toast(tr('압축하는 중…'));
+    try {
+      const r = await api('POST', '/api/fs/sharezip', { paths, name: input.value.trim() || 'shared', exclude });
+      if (r.size > FX_SHARE_MAX) { toast(tr('zip이 {size}로 너무 큽니다 (300MB까지). 빼는 폴더를 늘리거나 나눠서 보내세요. 파일: {p}', { size: fxSize(r.size), p: r.path })); return; }
+      toast(tr('{name} ({size}, 파일 {n}개)을 공유합니다', { name: baseName(r.path), size: fxSize(r.size), n: r.files }));
+      NATIVE.share(JSON.stringify([r.path]));
+    } catch (er) { toast(tr('공유할 zip을 만들지 못했습니다') + ': ' + er.message); }
+  };
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); go(); } if (ev.key === 'Escape') closeSheet(); });
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('공유'), h('span', { class: 'muted' }, tr('{n}개 항목', { n: paths.length }))),
+    h('div', { class: 'sheet-note' }, tr('폴더는 zip 파일 하나로 묶어서 보냅니다. 받은 파일 폴더의 shared에 하루 동안 남습니다.')),
+    h('div', { class: 'rename-box' }, input), skipBuild.el, skipGit.el,
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: go }, tr('공유')))];
+  if (sheetKind === 'fx') renderSheet(); else openSheet('fx');
 }
 
 async function fxProps(p) {

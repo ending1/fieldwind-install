@@ -47,7 +47,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.42.0';
+const VERSION = '0.43.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1087,6 +1087,7 @@ async function handle(req, res) {
       case 'POST zip': return sendJson(res, 201, await Zip.zipCreate(await readJson(req)));
       case 'POST unzip': return sendJson(res, 201, await Zip.zipExtract(await readJson(req)));
       case 'GET ziplist': return sendJson(res, 200, await Zip.zipList(p));
+      case 'POST sharezip': return sendJson(res, 201, await Zip.zipForShare(await readJson(req)));
       case 'GET search': {
         const root = await safePath(p || CONFIG.defaultCwd);
         const sp = url.searchParams;

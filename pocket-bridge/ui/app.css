@@ -282,6 +282,8 @@ body.files-open #pane-right { transform: none; }
 #file-bar .btn.danger { background: none; color: var(--err); border-color: var(--line); }
 #clip-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--accent); border-radius: 10px; font-size: 13px; }
 .fx-sep { border-top: 1px solid var(--line); margin: 4px 0; }
+/* A long press that opens a menu keeps the finger down on it: no text selection there. */
+#sheet .opt-row, #sheet .sheet-title, #file-bar, #clip-bar { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .fx-key { flex: none; font-size: 11px; }
 .fx-anchor { position: fixed; width: 1px; height: 1px; pointer-events: none; }
 .fx-props { display: flex; flex-direction: column; gap: 6px; padding: 4px 10px 8px; }
@@ -289,6 +291,8 @@ body.files-open #pane-right { transform: none; }
 .fx-prop > .muted { flex: none; width: 92px; }
 .fx-prop > .mono { flex: 1; min-width: 0; word-break: break-all; font-family: var(--mono); font-size: 12px; }
 .fx-trash-row { gap: 8px; }
+.db-check { flex-wrap: wrap; }
+.db-check .sub { flex-basis: 100%; padding-left: 26px; font-size: 12px; color: var(--muted); }
 .fx-ziplist { max-height: 40vh; overflow: auto; white-space: pre; font-size: 12px; align-self: stretch; }
 .fx-trash-row .sub { word-break: break-all; }
 .opt-row:disabled { opacity: .4; }
