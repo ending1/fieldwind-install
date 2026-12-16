@@ -47,7 +47,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.43.0';
+const VERSION = '0.44.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1081,6 +1081,7 @@ async function handle(req, res) {
       case 'POST paste': return sendJson(res, 200, await FileOps.fsPaste(await readJson(req)));
       case 'POST delete': return sendJson(res, 200, await FileOps.fsDelete(await readJson(req)));
       case 'GET props': return sendJson(res, 200, await FileOps.fsProps(p));
+      case 'GET places': return sendJson(res, 200, await FileOps.fsPlaces());
       case 'GET trash': return sendJson(res, 200, await FileOps.trashList());
       case 'POST trash-restore': return sendJson(res, 200, await FileOps.trashRestore(await readJson(req)));
       case 'POST trash-empty': return sendJson(res, 200, await FileOps.trashEmpty(await readJson(req)));

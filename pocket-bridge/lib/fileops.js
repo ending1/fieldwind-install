@@ -256,4 +256,34 @@ async function fsProps(p) {
   return out;
 }
 
-module.exports = { fsRename, fsNewFile, fsPaste, fsDelete, fsProps, trashList, trashRestore, trashEmpty, freeName, TRASH_DAYS };
+// ---------------------------------------------------------------- places (shortcuts)
+
+// Folders worth a shortcut, if they exist on this phone and are inside the roots. The first
+// existing candidate of each kind wins (KakaoTalk moved its folder over the years).
+const SD = '/sdcard';
+const PLACE_CANDIDATES = () => [
+  ['work', [CONFIG.defaultCwd]],
+  ['inbox', [CONFIG.inbox]],
+  ['download', [SD + '/Download']],
+  ['kakao', [SD + '/Download/KakaoTalk', SD + '/KakaoTalkDownload', SD + '/Android/media/com.kakao.talk/KakaoTalk/Contents']],
+  ['documents', [SD + '/Documents']],
+  ['camera', [SD + '/DCIM/Camera']],
+  ['screenshots', [SD + '/DCIM/Screenshots', SD + '/Pictures/Screenshots']],
+];
+
+async function fsPlaces() {
+  const out = []; const seen = new Set();
+  for (const [key, cands] of PLACE_CANDIDATES()) {
+    for (const c of cands) {
+      try {
+        const real = await fsp.realpath(c);
+        if (!inRoots(real) || !(await fsp.stat(real)).isDirectory() || seen.has(real)) continue;
+        seen.add(real); out.push({ key, path: real }); break;
+      } catch { /* not on this phone */ }
+    }
+  }
+  for (const r of ROOTS) if (!seen.has(r)) { seen.add(r); out.push({ key: 'root', path: r }); }
+  return { places: out };
+}
+
+module.exports = { fsPlaces, fsRename, fsNewFile, fsPaste, fsDelete, fsProps, trashList, trashRestore, trashEmpty, freeName, TRASH_DAYS };

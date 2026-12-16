@@ -254,6 +254,7 @@ function newTab(p, kind, label) {
 function closeTab(t, quiet) {
   if (!quiet && t.dirty && !confirm(t.label + ': ' + tr('저장하지 않은 편집을 버릴까요?'))) return false;
   t.seq++; // an answer still on the way is dropped
+  if (t.path && t.ed && t.ed.cursorLine && typeof fxRecentTouch === 'function') { try { fxRecentTouch(t.path, 'me', t.ed.cursorLine()); } catch { /* no cursor */ } }
   lspStop(t);
   pauseMedia(t);
   if (t.ed) t.ed.destroy(); if (t.diff) t.diff.destroy();
@@ -271,6 +272,7 @@ function closeTab(t, quiet) {
 
 // line/col: put the cursor there once the text is shown (search hits, definitions).
 async function openFile(p, size, line, col) {
+  if (typeof fxRecentTouch === 'function') fxRecentTouch(p, 'me', line); // explorer.js: recent files
   const existing = tabFor(p);
   if (existing) {
     showViewer(); activateTab(existing);
@@ -409,6 +411,7 @@ async function saveTab(t, baseHash) {
     else if (baseHash !== null) body.expectedHash = baseHash || t.hash;
     const r = await api('PUT', '/api/fs/write', body);
     t.content = text; t.hash = r.hash; t.mtime = r.mtime; t.disk = null;
+    if (typeof fxRecentTouch === 'function') { try { fxRecentTouch(t.path, 'me', t.ed.cursorLine && t.ed.cursorLine()); } catch { /* no cursor */ } }
     t.dirty = t.ed.getText() !== t.content; // typed more while saving?
     setNote(t, null);
     if (t.showingDiff) toggleDiff(t);
@@ -576,6 +579,7 @@ function afterToolEdit(card, ts) {
   if (!EDIT_TOOLS.has(name) || !input || !input.file_path) return;
   const acts = $('.tool-actions', card); if (acts) acts.classList.remove('hidden');
   if (ts && Date.now() - ts > 15000) return; // from history: the file has moved on since
+  if (typeof fxRecentTouch === 'function') fxRecentTouch(input.file_path, 'claude');
   if (name !== 'Write') api('GET', '/api/fs/read?' + q({ path: input.file_path })).then((f) => { if (!f.binary) card.after = f.content; }).catch(() => {});
   const t = tabFor(input.file_path);
   if (t) setTimeout(() => checkTab(t), 300);

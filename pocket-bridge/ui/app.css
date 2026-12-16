@@ -291,6 +291,11 @@ body.files-open #pane-right { transform: none; }
 .fx-prop > .muted { flex: none; width: 92px; }
 .fx-prop > .mono { flex: 1; min-width: 0; word-break: break-all; font-family: var(--mono); font-size: 12px; }
 .fx-trash-row { gap: 8px; }
+.fx-place { gap: 10px; cursor: pointer; }
+.fx-place .icon { width: 24px; text-align: center; flex: none; }
+.fx-place .sub { word-break: break-all; }
+.fx-sub-title { margin-top: 8px; }
+.fx-seg { margin: 0 10px 6px; }
 .db-check { flex-wrap: wrap; }
 .db-check .sub { flex-basis: 100%; padding-left: 26px; font-size: 12px; color: var(--muted); }
 .fx-ziplist { max-height: 40vh; overflow: auto; white-space: pre; font-size: 12px; align-self: stretch; }

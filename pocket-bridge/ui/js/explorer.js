@@ -119,6 +119,7 @@ function renderFileBar(count, hiddenCount) {
       h('button', { class: 'btn small', title: tr('더 보기'), onclick: (e) => openFxMenu(fxSelMenu(), e.currentTarget) }, '⋯'));
   } else {
     bar.replaceChildren(
+      h('button', { class: 'btn small', title: tr('바로가기·최근 파일'), onclick: (e) => fxPlaces(e.currentTarget) }, '★'),
       h('button', { class: 'btn small', title: tr('정렬'), onclick: (e) => openFxMenu(fxSortMenu(), e.currentTarget) }, '⇅ ' + sortName),
       h('span', { class: 'fx-count muted' }, tr('항목 {n}개', { n: count }) + (hiddenCount ? ' · ' + tr('숨긴 항목 {n}개', { n: hiddenCount }) : '')),
       h('button', { class: 'btn small', title: tr('선택'), onclick: () => { fx.selMode = true; renderFileList(); } }, tr('선택')),
@@ -152,6 +153,7 @@ function fxItemMenu(e) {
     { label: tr('공유'), sub: isDir ? tr('zip으로 묶어 카카오톡, 메일 같은 앱으로 보냅니다') : tr('카카오톡, 메일 같은 앱으로 보냅니다'), keep: isDir, fn: () => fxShare([full]) },
     isDir ? { label: tr('여기서 새 세션'), sub: tr('이 폴더에서 Claude와 대화를 시작합니다'), fn: () => { fxClearSel(); fxNewSessionIn(full); } } : null,
     isDir ? { label: tr('여기서 터미널'), fn: () => { fxClearSel(); fxTerminalIn(full); } } : null,
+    isDir ? fxPinItem(full) : null,
     '-',
     { label: tr('잘라내기'), key: 'Ctrl+X', fn: () => fxCut([full], true) },
     { label: tr('복사'), key: 'Ctrl+C', fn: () => fxCut([full], false) },
@@ -203,6 +205,7 @@ function fxFolderMenu() {
     { label: tr('숨긴 항목 보기'), sub: tr('이름이 점(.)으로 시작하는 파일과 폴더'), check: hidden, fn: () => fxSavePrefs({ hidden: !hidden }) },
     { label: tr('새로 고침'), fn: refreshDir },
     '-',
+    fxPinItem(fx.path),
     { label: tr('여기서 새 세션'), fn: () => fxNewSessionIn(fx.path) },
     { label: tr('여기서 터미널'), fn: () => fxTerminalIn(fx.path) },
     { label: tr('이 폴더 공유'), sub: tr('작업한 폴더를 zip으로 묶어 다른 사람에게 보냅니다'), keep: true, fn: () => fxShare([fx.path]) },
@@ -235,6 +238,7 @@ function fxCut(paths, move) {
 
 // Open editor tabs follow a rename or a move; tabs of deleted files close unless they hold edits.
 function fxTabsMoved(from, to) {
+  fxRecentMoved(from, to);
   for (const t of state.tabs) {
     if (!t.path || !(t.path === from || t.path.startsWith(from + '/'))) continue;
     t.path = to + t.path.slice(from.length);
@@ -407,6 +411,69 @@ function zipNote(p, sizeText) {
       shown.length > 60 ? h('div', null, tr('… 외 {n}개', { n: shown.length - 60 })) : null].filter(Boolean));
   }).catch((e) => { list.textContent = e.message; });
   return box;
+}
+
+// ------------------------------------------------------------------ shortcuts and recent files (★)
+
+const FX_RECENT_MAX = 60;
+const fxJsonLoad = (k) => { try { return JSON.parse(load(k) || '[]'); } catch { return []; } };
+const fxRecentList = () => fxJsonLoad('pocketRecent');
+const fxPins = () => fxJsonLoad('pocketPins');
+
+// by: 'me' (opened or saved here; line = where the cursor was) or 'claude' (Claude's Edit/Write).
+function fxRecentTouch(p, by, line) {
+  if (!p || typeof p !== 'string') return;
+  const list = fxRecentList();
+  const prev = list.find((r) => r.path === p && r.by === by);
+  const rest = list.filter((r) => !(r.path === p && r.by === by));
+  rest.unshift({ path: p, by, t: Date.now(), line: line || (prev && prev.line) || null });
+  store('pocketRecent', JSON.stringify(rest.slice(0, FX_RECENT_MAX)));
+}
+function fxRecentMoved(from, to) {
+  const list = fxRecentList().map((r) => (r.path === from || r.path.startsWith(from + '/') ? { ...r, path: to + r.path.slice(from.length) } : r));
+  store('pocketRecent', JSON.stringify(list));
+}
+
+function fxPinItem(p) {
+  const pinned = fxPins().some((x) => x.path === p);
+  return pinned
+    ? { label: tr('바로가기에서 빼기'), fn: () => { store('pocketPins', JSON.stringify(fxPins().filter((x) => x.path !== p))); toast(tr('바로가기에서 뺐습니다')); } }
+    : { label: tr('바로가기에 추가'), sub: tr('★ 메뉴에서 바로 엽니다'), fn: () => { store('pocketPins', JSON.stringify([...fxPins(), { path: p }].slice(-30))); toast(tr('바로가기에 추가했습니다')); fxClearSel(); } };
+}
+
+const FX_PLACE = {
+  work: ['💼', '작업 폴더'], inbox: ['📥', '받은 파일 (FieldWind로 공유한 파일)'], download: ['⬇️', '다운로드'],
+  kakao: ['💬', '카카오톡 받은 파일'], documents: ['📄', '문서'], camera: ['📷', '카메라'], screenshots: ['🖼️', '스크린샷'], root: ['🗂️', ''],
+};
+const fxShort = (p) => { const home = (state.info && state.info.roots && state.info.roots[0]) || ''; return home && p.startsWith(home + '/') ? '~' + p.slice(home.length) : p; };
+
+async function fxPlaces(anchor) {
+  let places = [];
+  try { places = (await api('GET', '/api/fs/places')).places; } catch (e) { toast(e.message); }
+  if (fx.recentFilter == null) fx.recentFilter = 'all';
+  const go = (p) => { closeSheet(); openFiles(true); openDir(p); };
+  const row = (icon, main, sub, onclick, extra) => h('div', { class: 'svc-row fx-place' },
+    h('span', { class: 'icon' }, icon),
+    h('div', { class: 'grow', onclick }, h('div', { class: 'main' }, main), sub ? h('div', { class: 'sub' }, sub) : null), extra || null);
+  fx.view = () => {
+    const recent = fxRecentList().filter((r) => fx.recentFilter === 'all' || r.by === fx.recentFilter);
+    const seg = h('div', { class: 'seg fx-seg' }, ...[['all', '전체'], ['me', '내가 연 파일'], ['claude', 'Claude가 바꾼 파일']].map(([k, label]) =>
+      h('button', { class: fx.recentFilter === k ? 'sel' : '', onclick: () => { fx.recentFilter = k; renderSheet(); } }, tr(label))));
+    return [h('div', { class: 'sheet-title' }, tr('바로가기')),
+      ...places.map((pl) => { const [icon, label] = FX_PLACE[pl.key] || ['📁', '']; return row(icon, label ? tr(label) : pl.path, fxShort(pl.path), () => go(pl.path)); }),
+      ...fxPins().map((pin) => row('★', baseName(pin.path) || pin.path, fxShort(pin.path), () => go(pin.path),
+        h('button', { class: 'btn small', title: tr('바로가기에서 빼기'), onclick: () => { store('pocketPins', JSON.stringify(fxPins().filter((x) => x.path !== pin.path))); renderSheet(); } }, '✕'))),
+      h('div', { class: 'sheet-note' }, tr('폴더를 길게 눌러 "바로가기에 추가"를 고르면 여기에 고정됩니다.')),
+      h('div', { class: 'sheet-title fx-sub-title' }, tr('최근 파일')), seg,
+      ...(recent.length ? recent.slice(0, 40).map((r) => row(r.by === 'claude' ? '🤖' : '✎', baseName(r.path),
+        fxShort(r.path.replace(/\/[^/]*$/, '')) + ' · ' + fmtAgo(r.t) + (r.line ? ' · ' + tr('{n}줄', { n: r.line }) : '') + (r.by === 'claude' ? ' · ' + tr('Claude가 바꿈') : ''),
+        () => { closeSheet(); openFiles(true); openFile(r.path, undefined, r.line || undefined); }))
+        : [h('div', { class: 'sheet-note' }, tr('아직 없습니다. 파일을 열거나 Claude가 파일을 고치면 여기에 남습니다.'))]),
+      h('div', { class: 'sheet-btns' },
+        fxRecentList().length ? h('button', { class: 'btn', onclick: () => { if (confirm(tr('최근 파일 기록을 지울까요? (파일은 그대로입니다)'))) { store('pocketRecent', '[]'); renderSheet(); } } }, tr('기록 지우기')) : null,
+        h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
+  };
+  openSheet('fx', anchor);
 }
 
 // ------------------------------------------------------------------ share (Android share sheet, app 0.14.0+)
