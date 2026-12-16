@@ -16,7 +16,7 @@ Anthropic과 관계없는 비공식 개인 프로젝트입니다.
 ## 문서 (PDF)
 
 - [FieldWind 소개: 구성, 차별점, 활용 사례](docs/FieldWind-intro.pdf) (13쪽): 휴대폰 안에서 어떻게 돌아가는지, 공식 Claude 앱과 다른 점, 실제 업무에서 쓰는 예, 휴대폰 성능으로 개발이 되는 이유
-- [FieldWind 사용자 가이드](docs/FieldWind-user-guide.pdf) (37쪽): 설치(기본·가벼운 모드 선택)부터 화면별 사용법, PC와 대화 주고받기, 문제 해결까지 화면 캡처와 함께
+- [FieldWind 사용자 가이드](docs/FieldWind-user-guide.pdf) (37쪽): 설치부터 화면별 사용법, PC와 대화 주고받기, 문제 해결까지 화면 캡처와 함께
 - 영어판: [FieldWind Introduction](docs/FieldWind-intro-en.pdf) (15쪽), [FieldWind User Guide](docs/FieldWind-user-guide-en.pdf) (52쪽)
 
 ## 가장 쉬운 방법: 앱부터 설치
@@ -42,7 +42,6 @@ curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/inst
 ```
 
 설치 중에 묻는 것:
-- **실행 방식** (처음 설치할 때만, 아래 [실행 방식](#실행-방식-기본-모드와-가벼운-모드) 참고)
 - 추가 개발 도구 (여러 개는 `1,4`처럼 쉼표로)
   - `1` Java 21 (LTS) + Maven
   - `2` Java 25 (LTS) + Maven
@@ -57,25 +56,25 @@ curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/inst
 처음 열 때 "Termux 명령 실행" 권한을 묻습니다. [허용]을 누르세요.
 로그인되어 있지 않으면 "Claude 계정" 화면이 바로 나옵니다. [Claude 구독으로 로그인] → [브라우저 열기]로 로그인하고, 브라우저에 나온 코드를 복사해 앱에 붙여 넣으면 끝입니다. 나중에는 왼쪽 메뉴 아래 "Claude 계정"에서 확인하거나 다시 로그인할 수 있습니다.
 
-## 실행 방식: 기본 모드와 가벼운 모드
+## 실행 방식: 기본 모드와 Ubuntu 모드
 
-처음 설치할 때 고릅니다. 다시 설치할 때는 고른 방식을 그대로 씁니다.
+브리지 0.40.0부터 Ubuntu 없이 Termux에서 바로 실행하는 **기본 모드**로 설치합니다. 설치 중에 따로 묻지 않습니다. Ubuntu(proot)가 꼭 필요할 때만 **Ubuntu 모드**를 골라 설치합니다(아래 "방식 바꾸기"). 이미 설치한 휴대폰은 다시 설치해도 쓰던 방식을 그대로 씁니다.
 
-| | 기본 모드 (Ubuntu) | 가벼운 모드 (Termux) |
+| | 기본 모드 (Termux) | Ubuntu 모드 (선택) |
 |---|---|---|
-| 어떻게 도나 | Termux 안에 Ubuntu를 깔고 그 안에서 실행 | Ubuntu 없이 Termux에서 바로 실행 |
-| 속도 | 보통 | 검색·파일 목록·git이 10~30배 빠름 (같은 휴대폰에서 잰 값) |
-| 필요한 공간 | 약 1.5GB (+ Java 약 0.5GB) | 그보다 적음 (Claude Code 약 400MB + 도구) |
-| Java | 8, 21, 25 (+ Java 6용 컴파일) | 21, 25 + JDK 8(Temurin, 리눅스용을 glibc로 실행) + Java 6용 컴파일(`javac6`) |
-| 패키지 설치 | `apt install` | `pkg install` |
-| 상태 | 안정 | **시험 단계** (브리지 0.31.0부터) |
+| 어떻게 도나 | Ubuntu 없이 Termux에서 바로 실행 | Termux 안에 Ubuntu를 깔고 그 안에서 실행 |
+| 속도 | 검색·파일 목록·git이 10~30배 빠름 (같은 휴대폰에서 잰 값) | 보통 |
+| 필요한 공간 | Claude Code 약 400MB + 도구 | 약 1.5GB (+ Java 약 0.5GB) |
+| Java | 21, 25 + JDK 8(Temurin, 리눅스용을 glibc로 실행) + Java 6용 컴파일(`javac6`) | 8, 21, 25 (+ Java 6용 컴파일) |
+| 패키지 설치 | `pkg install` | `apt install` |
+| 언제 쓰나 | 보통은 이것으로 충분합니다 | 리눅스용으로 미리 빌드된 프로그램이 꼭 필요할 때 |
 
-- 가벼운 모드는 Anthropic의 리눅스용 Claude Code를 Termux의 glibc와 작은 실행기로 띄웁니다. 실행기는 [claude-code-android](https://github.com/ferrumclaudepilgrim/claude-code-android)(MIT)의 것을 소스에서 빌드해 [`native/`](native/)에 소스·라이선스와 함께 두었습니다. 공식 지원 방식이 아니어서 Claude Code 새 버전에서 깨질 수 있고, 그래서 설치 명령이 버전을 고정해 받고 시작 시험을 거칩니다.
-- 리눅스용으로 미리 빌드된 프로그램(일부 npm·pip 패키지 안의 바이너리 등)은 가벼운 모드에서 돌지 않을 수 있습니다.
-- 가벼운 모드의 JDK 8은 Temurin 8(리눅스 arm64)을 Claude Code와 같은 방식으로 실행합니다. Java 8 프로그램과 테스트가 진짜 Java 8에서 돌고, `jdk 8`로 바꾸면 Maven도 그대로 씁니다. 설치 메뉴의 **5) Java 8 + Java 6용 컴파일**을 고르세요. JDK 8에서 실행한 프로그램이 다시 띄우는 하위 프로그램 중 `#!/usr/bin/env` 스크립트는 실행되지 않을 수 있습니다.
-- **방식 바꾸기**: 설치 명령 앞에 `POCKET_MODE=native` 또는 `POCKET_MODE=ubuntu`를 붙여 실행합니다. 대화 기록, 로그인, 프로젝트 폴더는 옮기지 않습니다(기존 쪽은 지우지 않고 남겨 둡니다). 앱에서 다시 로그인하세요.
+- 기본 모드는 Anthropic의 리눅스용 Claude Code를 Termux의 glibc와 작은 실행기로 띄웁니다. 실행기는 [claude-code-android](https://github.com/ferrumclaudepilgrim/claude-code-android)(MIT)의 것을 소스에서 빌드해 [`native/`](native/)에 소스·라이선스와 함께 두었습니다. 공식 지원 방식이 아니어서 Claude Code 새 버전에서 깨질 수 있고, 그래서 설치 명령이 버전을 고정해 받고 시작 시험을 거칩니다.
+- 리눅스용으로 미리 빌드된 프로그램(일부 npm·pip 패키지 안의 바이너리 등)은 기본 모드에서 돌지 않을 수 있습니다. 그럴 때 Ubuntu 모드를 쓰세요.
+- 기본 모드의 JDK 8은 Temurin 8(리눅스 arm64)을 Claude Code와 같은 방식으로 실행합니다. Java 8 프로그램과 테스트가 진짜 Java 8에서 돌고, `jdk 8`로 바꾸면 Maven도 그대로 씁니다. 설치 메뉴의 **5) Java 8 + Java 6용 컴파일**을 고르세요. JDK 8에서 실행한 프로그램이 다시 띄우는 하위 프로그램 중 `#!/usr/bin/env` 스크립트는 실행되지 않을 수 있습니다.
+- **방식 바꾸기**: 설치 명령에 `POCKET_MODE=ubuntu`(Ubuntu 모드) 또는 `POCKET_MODE=native`(기본 모드)를 붙여 실행합니다. 대화 기록, 로그인, 프로젝트 폴더는 옮기지 않습니다(기존 쪽은 지우지 않고 남겨 둡니다). 앱에서 다시 로그인하세요.
   ```
-  curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/install.sh | POCKET_MODE=native bash
+  curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/install.sh | POCKET_MODE=ubuntu bash
   ```
 - 지금 어느 방식인지: 앱의 **상태 점검 > 실행 방식**, 또는 Termux에서 `pocket-bridge mode`.
 
@@ -185,7 +184,7 @@ PC의 Claude Code에서 하던 대화를 휴대폰에서 이어 하거나, 휴�
 - **Claude가 바꾼 파일 보기·되돌리기** → 대화 위쪽 **±** 버튼을 누르면 이 대화에서 바뀐 파일 목록과 바뀐 내용이 보이고, 파일마다 되돌릴 수 있습니다(새로 만든 파일은 지우지 않고 휴지통으로 옮깁니다). 내 메시지를 누르면 **이 요청 전으로 파일 되돌리기**도 할 수 있습니다. 대화 내용은 그대로 두고 파일만 되돌리며, 다음 메시지에 되돌린 사실을 Claude에게 함께 알려 줍니다.
 - **세션 닫기·대화 지우기** → 세션 목록에서 줄을 길게 누르거나 오른쪽 **⋯**을 누르면 메뉴가 나옵니다. 실행 중인 세션은 **작업 멈추기**(하던 일만 멈춤)와 **세션 종료**(대화는 최근 대화에 남아 이어갈 수 있음), 최근 대화는 **이어가기**와 **목록에서 지우기**(대화 기록을 휴지통으로 옮겨 30일 보관)가 있습니다. 둘 다 **이름 바꾸기**가 있고, 바꾼 이름은 목록·대화 제목·알림에 함께 쓰입니다(비우고 저장하거나 **원래 이름으로**를 누르면 처음 이름으로). (브리지 0.16.1부터, 이름 바꾸기는 0.16.2부터)
 - **빌드·언어 서버·대화가 이유 없이 "Killed"로 끊겨요** → Android 12부터는 백그라운드에서 도는 프로세스가 많으면 시스템이 강제로 끝냅니다. FieldWind는 브리지·Claude·언어 서버·빌드가 함께 돌아 이 제한에 걸리기 쉽습니다. 휴대폰 **설정 > 개발자 옵션 > 자식 프로세스 제한 해제**(Disable child process restrictions)를 켜세요(개발자 옵션은 설정 > 휴대전화 정보 > 소프트웨어 정보에서 빌드번호를 일곱 번 누르면 나옵니다). 상태 점검에도 같은 안내가 나옵니다. (브리지 0.31.9부터)
-- **Termux 패키지를 업데이트했더니 Claude가 안 켜질까 걱정돼요 (가벼운 모드)** → `pkg upgrade` 등으로 glibc·termux-exec 같은 실행 환경이 바뀌면, 다음에 Claude를 시작할 때 먼저 한 번 시험해 봅니다. 시작하지 않으면 받아 둔 이전 버전 중 되는 것으로 바꾸고, 되는 버전이 없으면 설치 명령을 다시 실행하라고 알려 줍니다. 결과는 상태 점검의 **Claude 시작 점검**에 나옵니다. (브리지 0.32.0부터)
+- **Termux 패키지를 업데이트했더니 Claude가 안 켜질까 걱정돼요 (기본 모드)** → `pkg upgrade` 등으로 glibc·termux-exec 같은 실행 환경이 바뀌면, 다음에 Claude를 시작할 때 먼저 한 번 시험해 봅니다. 시작하지 않으면 받아 둔 이전 버전 중 되는 것으로 바꾸고, 되는 버전이 없으면 설치 명령을 다시 실행하라고 알려 줍니다. 결과는 상태 점검의 **Claude 시작 점검**에 나옵니다. (브리지 0.32.0부터)
 - **브리지가 꺼졌다 켜지면 대화는요?** → 열려 있던 세션은 브리지가 다시 켜질 때 자동으로 이어집니다(업데이트 후 재시작이나 Android가 Termux를 종료한 경우 모두). 하던 작업이 중간에 끊겼다면 대화에 그렇게 표시되고, 그때 대기 중이던 승인 요청은 사라집니다. 브리지가 꺼진 채로 있으면 앱이 10초 안팎에 알아서 다시 켭니다(앱이 화면에 있을 때, 그리고 알림 감시가 켜져 있을 때). (앱 0.7.0·브리지 0.17.0부터)
 - **매번 같은 승인을 누르기 번거로워요** → 승인 카드의 **계속 허용…**을 누르면 Claude가 제안한 규칙(예: 같은 명령)을 **이 세션 동안** 또는 **이 폴더에서 계속** 허용할 수 있습니다. 세션 동안의 허용은 세션이 다시 시작되면(브리지 재시작 포함) 사라집니다.
 - **지난 대화 찾기** → 왼쪽 메뉴 위 검색창에 두 글자 이상 입력하면 지난 대화의 내용·명령·파일 이름에서 찾아 보여 주고, 누르면 그 대화를 이어갑니다.
@@ -197,10 +196,10 @@ PC의 Claude Code에서 하던 대화를 휴대폰에서 이어 하거나, 휴�
 - **DB에 SQL을 실행하려면?** → 메뉴(☰)의 **데이터베이스**(브리지 0.22.0부터). PostgreSQL, MySQL/MariaDB, Oracle, SQLite, 그 밖의 JDBC DB에 접속해 SQL 편집기에서 한 문장씩 실행하고 결과를 표로 봅니다(Ctrl+Enter로 실행, 여러 문장이 있으면 커서가 있는 문장만). 처음 한 번은 드라이버를 받는 버튼이 나옵니다(PostgreSQL 약 100KB, MySQL 약 1MB, Oracle 약 540KB). 접속은 기본이 **읽기 전용**이고 DB에도 읽기 전용으로 엽니다. 읽기 전용을 끄면 쓰기 문장마다 한 번 더 확인하고, 커밋을 눌러야 반영되며, 5분 안에 커밋하지 않으면 롤백됩니다(커밋·롤백은 SQL 문장 대신 버튼으로). 비밀번호는 "비밀번호 저장"을 켰을 때만 저장합니다. **테이블** 버튼으로 테이블과 컬럼을 보고, 구조를 대화에 붙여 Claude에게 물어볼 수 있습니다.
 - **Oracle 11g 이하나 Tibero는?** → JDBC로 접속합니다. Oracle 드라이버 jar(예: `ojdbc6.jar`)는 직접 구해서 `~/.pocket-sql/jdbc/` 폴더에 넣으세요(접속 편집 화면의 **jar 폴더 열기** 버튼이 그 폴더를 엽니다). jar는 배포하지 않습니다. JDK(예: Java 21)가 있어야 하고, 처음 한 번 작은 도우미 프로그램을 컴파일합니다.
 - **/ 명령** → 입력창에 `/`를 치면 쓸 수 있는 명령 목록(`/compact`, `/context`, 스킬 등)이 뜹니다. 화살표·Tab으로 고르고 Enter.
-- **Claude는 어떤 계정으로 실행되나요?** → (가벼운 모드는 Termux 앱 계정 그대로 실행되고 root가 아니어서 **모두 건너뛰기**를 바로 쓸 수 있습니다. 아래는 기본 모드 이야기입니다.) 휴대폰에서는 기본으로 일반 사용자(ubuntu)로 실행되어, 권한 모드에서 **모두 건너뛰기**를 쓸 수 있습니다(Claude는 root에서 이 모드를 거부합니다). 파일은 지금처럼 모두 읽고 쓸 수 있지만 `apt install` 같은 root 전용 명령은 안 되므로, 그런 설치가 필요하면 Claude가 앱의 터미널에서 직접 실행해 달라고 안내합니다. root가 꼭 필요하면 권한 모드 시트의 **Claude 실행 계정**에서 새 세션부터 바꿀 수 있습니다. 실제 보호 경계는 계정이 아니라 Android 앱 격리입니다.
+- **Claude는 어떤 계정으로 실행되나요?** → (기본 모드는 Termux 앱 계정 그대로 실행되고 root가 아니어서 **모두 건너뛰기**를 바로 쓸 수 있습니다. 아래는 Ubuntu 모드 이야기입니다.) 휴대폰에서는 기본으로 일반 사용자(ubuntu)로 실행되어, 권한 모드에서 **모두 건너뛰기**를 쓸 수 있습니다(Claude는 root에서 이 모드를 거부합니다). 파일은 지금처럼 모두 읽고 쓸 수 있지만 `apt install` 같은 root 전용 명령은 안 되므로, 그런 설치가 필요하면 Claude가 앱의 터미널에서 직접 실행해 달라고 안내합니다. root가 꼭 필요하면 권한 모드 시트의 **Claude 실행 계정**에서 새 세션부터 바꿀 수 있습니다. 실제 보호 경계는 계정이 아니라 Android 앱 격리입니다.
 - **브리지를 끄고 켜고 싶어요** → Termux에서 `pocket-bridge stop` / `pocket-bridge start` / `pocket-bridge status`
-- **필요한 공간** → 기본 모드 약 1.5GB, Java를 추가하면 약 0.5GB 더 필요합니다.
-- **JDK 바꾸기** → 기본 모드는 Ubuntu 안에서, 가벼운 모드는 Termux에서 `jdk`(목록), `jdk 21` / `jdk 25`(전환). `mvn`도 바뀐 JDK로 실행됩니다. 처음 설치하면 고른 것 중 가장 새 버전이 기본이고, 다시 실행하거나 도구를 추가해도 기본 JDK는 바뀌지 않습니다.
+- **필요한 공간** → 기본 모드는 Claude Code 약 400MB와 고른 도구만큼, Ubuntu 모드는 약 1.5GB이고 Java를 추가하면 약 0.5GB 더 필요합니다.
+- **JDK 바꾸기** → 기본 모드는 Termux에서, Ubuntu 모드는 Ubuntu 안에서 `jdk`(목록), `jdk 21` / `jdk 25`(전환). `mvn`도 바뀐 JDK로 실행됩니다. 처음 설치하면 고른 것 중 가장 새 버전이 기본이고, 다시 실행하거나 도구를 추가해도 기본 JDK는 바뀌지 않습니다.
 - **질문 없이 설치** → `curl -fsSL .../install.sh | POCKET_TOOLS=java21,python POCKET_YES=1 bash`
 
 ## 들어 있는 것
@@ -212,14 +211,14 @@ PC의 Claude Code에서 하던 대화를 휴대폰에서 이어 하거나, 휴�
 | `bridge.json` | 앱의 업데이트 메뉴가 읽는 최신 버전과 파일 목록 |
 | `bridge/`, `version.json` | 브리지 0.16 이하가 업데이트할 때 읽는 예전 위치(0.17.0에 고정, 거기서 다시 업데이트하면 최신으로) |
 | `FieldWind.apk` | 안드로이드 앱 |
-| `native/` | 가벼운 모드의 실행기(소스, 빌드한 파일, MIT 라이선스) |
+| `native/` | 기본 모드의 실행기(소스, 빌드한 파일, MIT 라이선스) |
 | `docs/` | 소개 문서와 사용자 가이드(PDF, 한국어·영어) |
 
 ## 라이선스
 
 [MIT](LICENSE). 이 저장소의 스크립트, 브리지, 앱은 자유롭게 쓰고 고치고 다시 배포할 수 있습니다.
 
-Claude와 Claude Code는 Anthropic의 상표입니다. 이 프로젝트는 Anthropic과 관계없는 개인 프로젝트이며, Claude Code는 설치할 때 Anthropic이 배포하는 공식 CLI를 받아 씁니다(가벼운 모드에서는 Termux에서 실행되도록 실행 파일의 로더 경로만 바꿉니다). `native/`의 실행기 소스는 George Taylor Buchanan과 claude-code-android의 MIT 라이선스를 따릅니다.
+Claude와 Claude Code는 Anthropic의 상표입니다. 이 프로젝트는 Anthropic과 관계없는 개인 프로젝트이며, Claude Code는 설치할 때 Anthropic이 배포하는 공식 CLI를 받아 씁니다(기본 모드에서는 Termux에서 실행되도록 실행 파일의 로더 경로만 바꿉니다). `native/`의 실행기 소스는 George Taylor Buchanan과 claude-code-android의 MIT 라이선스를 따릅니다.
 
 ## 개발 동기
 

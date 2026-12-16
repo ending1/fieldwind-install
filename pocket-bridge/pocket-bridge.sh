@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/sh
 # pocket-bridge launcher (runs on the Termux side). Starts the bridge inside proot Ubuntu, or
-# straight in Termux in native mode (install.sh "가벼운 모드"; ~/.pocket-mode says "native").
+# straight in Termux in native mode (install.sh "기본 모드"; ~/.pocket-mode says "native"; no file = an old Ubuntu install).
 # usage: pocket-bridge start|stop|restart|status|update|token|log|mode
 PORT=${POCKET_PORT:-8765}
 # Fixed paths: callers do not always set HOME (e.g. `run-as`), and the log must not move.

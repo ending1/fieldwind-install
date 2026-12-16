@@ -101,14 +101,14 @@ async function doctor() {
   if (NATIVE) {
     const n = Native.runtimeStatus();
     const miss = [!n.glibc && 'glibc', !n.launcher && tr('실행기'), !n.termuxExec && 'termux-exec', !n.payload && tr('Claude 실행 파일')].filter(Boolean);
-    if (miss.length) add('native', '실행 방식', 'fail', tr('가벼운 모드(Termux 네이티브)인데 {what}이(가) 없습니다. 설치 명령을 다시 실행하세요.', { what: miss.join(', ') }));
-    else add('native', '실행 방식', 'ok', tr('가벼운 모드 (Termux 네이티브, proot 없음)') + ` · Claude ${n.current}`);
+    if (miss.length) add('native', '실행 방식', 'fail', tr('기본 모드(Termux)인데 {what}이(가) 없습니다. 설치 명령을 다시 실행하세요.', { what: miss.join(', ') }));
+    else add('native', '실행 방식', 'ok', tr('기본 모드 (Termux, proot 없음)') + ` · Claude ${n.current}`);
     // The claude wrapper tests Claude again after Termux or the launcher changed (lib/claude.sh).
     const c = n.check;
     if (c && c.result === 'fail') add('native-check', 'Claude 시작 점검', 'fail', `${c.at}: ` + tr('Termux가 바뀐 뒤 Claude {v}가 시작하지 않습니다. 쓸 수 있는 이전 버전도 없습니다. 설치 명령을 다시 실행하세요.', { v: c.version }));
     else if (c && c.result === 'fallback') add('native-check', 'Claude 시작 점검', 'warn', `${c.at}: ` + tr('Termux가 바뀐 뒤 Claude {v}가 시작하지 않아 {now}로 바꿨습니다. 설치 명령을 다시 실행하면 정해진 버전으로 돌아갑니다.', { v: c.version, now: c.now }));
     else if (c) add('native-check', 'Claude 시작 점검', 'ok', `${c.at} ` + tr('확인 (Termux·실행기가 바뀌면 다음 실행 때 다시 확인합니다)'));
-  } else add('native', '실행 방식', 'info', tr('기본 모드 (proot Ubuntu)'));
+  } else add('native', '실행 방식', 'info', tr('Ubuntu 모드 (proot, 선택 설치)'));
   if (CLAUDE_USER) add('runas', 'Claude 실행 계정', 'ok', tr('새 세션 기본: {who} · 권한 모드 시트에서 세션마다 고를 수 있습니다', { who: CONFIG.runAs === 'root' ? 'root' : tr('일반 사용자') + ' ' + CLAUDE_USER.name + ' (uid ' + CLAUDE_USER.uid + ')' }));
   else if (BRIDGE_IS_ROOT) add('runas', 'Claude 실행 계정', 'warn', tr('root로 실행됩니다 (uid 1000 계정이 없거나 proot가 아님). 모든 권한 허용 모드는 쓸 수 없습니다.'));
 

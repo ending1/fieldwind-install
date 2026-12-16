@@ -3,18 +3,19 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/install.sh | bash
 #
-# Two ways to run (asked on the first install, kept on later runs):
-#   ubuntu  (기본 모드)   proot Ubuntu with Node, git, ripgrep, Claude Code and the tools.
-#   native  (가벼운 모드) straight in Termux, no proot: Termux packages, and Anthropic's
-#           linux-arm64 Claude Code run through Termux's glibc and a small launcher
-#           (bridge/native, from claude-code-android, MIT). File-heavy work (search, git) is
-#           10-30 times faster. JDKs: Termux's 17/21/25, and Temurin JDK 8 (linux, glibc).
+# Two ways to run (chosen on the first install, kept on later runs):
+#   native  (기본 모드, the default from 0.40) straight in Termux, no proot: Termux packages,
+#           and Anthropic's linux-arm64 Claude Code run through Termux's glibc and a small
+#           launcher (bridge/native, from claude-code-android, MIT). File-heavy work (search,
+#           git) is 10-30 times faster. JDKs: Termux's 17/21/25, and Temurin JDK 8 (linux, glibc).
+#   ubuntu  (Ubuntu 모드, optional: POCKET_MODE=ubuntu) proot Ubuntu with Node, git, ripgrep,
+#           Claude Code and the tools, for programs that need a normal Linux system.
 # Then the FieldWind bridge, the app APK and the Claude login.
 # Safe to run again: finished steps are skipped or redone harmlessly.
 #
 # Settings (environment variables, all optional):
-#   POCKET_MODE     ubuntu | native. Without it: the mode already installed, else asked
-#                   (default ubuntu). Switching does not move conversations or projects.
+#   POCKET_MODE     native | ubuntu. Without it: the mode already installed, else native.
+#                   Switching does not move conversations or projects.
 #   POCKET_TOOLS    tools to add without asking, comma list: java21,java25,python,javals
 #                   ("none" for none; javals = Java code completion in the editor, needs
 #                   Java 21 or newer and adds java21 when no such JDK is chosen).
@@ -155,7 +156,7 @@ fi
 LSP_SETUP
 }
 
-# ---------------------------------------------------------------- native mode (가벼운 모드)
+# ---------------------------------------------------------------- native mode (기본 모드)
 # Claude Code release the bridge is tested with, and the checksums of the launcher files
 # (bridge/native, built from source on a phone; publish.sh checks they match these).
 NATIVE_LAUNCHER_SHA=f0e956f178df08f2288c1b73b4ee7f9b46659884a1e516f6a8d74631d1b25076
@@ -315,7 +316,7 @@ claude_native() {
 
 # Steps 2-4 of the native mode (instead of Ubuntu): Termux packages, launcher, Claude, bridge.
 install_native() {
-  step 2/6 "$(L 'Termux 개발 도구 설치 (가벼운 모드)' 'Install Termux developer tools (light mode)')"
+  step 2/6 "$(L 'Termux 개발 도구 설치' 'Install Termux developer tools')"
   local pk="git ripgrep curl util-linux poppler" extra
   extra=$(case ",$TOOLS," in *java*) printf ', Java';; esac)$(case ",$TOOLS," in *python*) printf ', Python';; esac)
   command -v node >/dev/null 2>&1 || pk="$pk nodejs-lts"
@@ -327,7 +328,7 @@ install_native() {
   run "$(L 'glibc 저장소 추가' 'Add the glibc repository')" pkg install -y glibc-repo
   run "$(L 'glibc 설치 (Claude Code 실행용, 약 50MB)' 'Install glibc (runs Claude Code, about 50MB)')" bash -c 'pkg update -y -o Dpkg::Options::=--force-confnew && pkg install -y -o Dpkg::Options::=--force-confnew glibc-runner patchelf-glibc'
 
-  step 3/6 "$(L 'Claude Code 설치 (가벼운 모드)' 'Install Claude Code (light mode)')"
+  step 3/6 "$(L 'Claude Code 설치' 'Install Claude Code')"
   local rt=$PREFIX/libexec/claude-code-android f
   mkdir -p "$WORK/native"
   for f in launcher execpath.so; do
@@ -466,36 +467,17 @@ else cat <<'EOF'
 EOF
 fi
 
-# ---- 0. how to run: the mode already installed, POCKET_MODE, or asked (first install)
+# ---- 0. how to run: POCKET_MODE, else the mode already installed, else native (기본 모드).
+# Ubuntu (proot) is optional from 0.40: POCKET_MODE=ubuntu, for programs that need a normal Linux.
 MODE_FILE=$HOME/.pocket-mode
 OLD_MODE=$(cat "$MODE_FILE" 2>/dev/null || true)
 [ -z "$OLD_MODE" ] && command -v proot-distro >/dev/null 2>&1 && proot-distro login ubuntu -- test -d /root/pocket-bridge >/dev/null 2>&1 && OLD_MODE=ubuntu
-MODE=${POCKET_MODE:-$OLD_MODE}
-if [ -z "$MODE" ] && have_tty && [ "${POCKET_YES:-}" != 1 ]; then
-  if [ -n "$EN" ]; then cat >/dev/tty <<'EOF'
-
-Choose how to run
-  1) Standard mode (Ubuntu)  A normal Linux system. Best compatibility, Java 8 works too. About 1.5GB
-  2) Light mode (Termux)     Runs directly, no Ubuntu. Search and git are 10+ times faster, less space.
-                             Java 17, 21, 25 (Java 8 projects are built for Java 8 with 21). Experimental.
-EOF
-  else cat >/dev/tty <<'EOF'
-
-실행 방식을 고르세요
-  1) 기본 모드 (Ubuntu)   보통 리눅스 환경. 호환성이 가장 좋고 Java 8도 됩니다. 약 1.5GB
-  2) 가벼운 모드 (Termux)  Ubuntu 없이 바로 실행. 검색·git이 10배 이상 빠르고 공간을 덜 씁니다.
-                           Java는 17·21·25 (Java 8 프로젝트는 21로 Java 8용 빌드). 시험 단계입니다.
-EOF
-  fi
-  printf '%s [1]: ' "$(L 번호 Number)" >/dev/tty
-  read -r m </dev/tty || m=
-  case "$m" in 2) MODE=native ;; *) MODE=ubuntu ;; esac
-fi
-case "$MODE" in native) ;; *) MODE=ubuntu ;; esac
+MODE=${POCKET_MODE:-${OLD_MODE:-native}}
+case "$MODE" in ubuntu) ;; *) MODE=native ;; esac
 if [ -n "$OLD_MODE" ] && [ "$OLD_MODE" != "$MODE" ]; then
   echo "  $(L "실행 방식을 바꿉니다: $OLD_MODE → $MODE (대화 기록과 프로젝트 폴더는 옮기지 않습니다)" "Switching how it runs: $OLD_MODE → $MODE (conversations and project folders are not moved)")"
 fi
-echo "  $(L '실행 방식' 'Runs as'): $([ "$MODE" = native ] && L '가벼운 모드 (Termux)' 'light mode (Termux)' || L '기본 모드 (Ubuntu)' 'standard mode (Ubuntu)')"
+echo "  $(L '실행 방식' 'Runs as'): $([ "$MODE" = native ] && L '기본 모드 (Termux)' 'standard mode (Termux)' || L 'Ubuntu 모드 (선택)' 'Ubuntu mode (optional)')"
 
 # ---- 1. developer tools to add
 TOOLS=${POCKET_TOOLS:-}

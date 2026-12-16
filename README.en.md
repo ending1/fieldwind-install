@@ -20,7 +20,7 @@ The videos are in Korean.
 ## Documents (PDF)
 
 - [FieldWind Introduction: How It Works, What Is Different, Use Cases](docs/FieldWind-intro-en.pdf) (15 pages): how it runs inside the phone, how it differs from the official Claude app, examples from real work, and why a phone is fast enough for development
-- [FieldWind User Guide](docs/FieldWind-user-guide-en.pdf) (52 pages): from installation (choosing standard or light mode) through each screen, handing conversations to and from a PC, and troubleshooting, with screenshots
+- [FieldWind User Guide](docs/FieldWind-user-guide-en.pdf) (52 pages): from installation through each screen, handing conversations to and from a PC, and troubleshooting, with screenshots
 - Korean: [FieldWind 소개](docs/FieldWind-intro.pdf) (13 pages), [FieldWind 사용자 가이드](docs/FieldWind-user-guide.pdf) (37 pages)
 
 ## The easiest way: install the app first
@@ -46,7 +46,6 @@ curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/inst
 ```
 
 During installation it asks:
-- **How to run** (first install only; see [How it runs](#how-it-runs-standard-mode-and-light-mode) below)
 - Extra developer tools (several separated by commas, like `1,4`)
   - `1` Java 21 (LTS) + Maven
   - `2` Java 25 (LTS) + Maven
@@ -61,25 +60,25 @@ During installation it asks:
 The first time, it asks for the "Run commands in Termux environment" permission. Tap [Allow].
 If you are not signed in, the "Claude account" screen appears right away. Tap [Sign in with Claude subscription] → [Open browser], sign in, then copy the code shown in the browser and paste it into the app. Later you can check or sign in again under "Claude account" at the bottom of the left menu.
 
-## How it runs: standard mode and light mode
+## How it runs: standard mode and Ubuntu mode
 
-You pick it at the first install. Reinstalling keeps the mode you picked.
+From bridge 0.40.0 the installer sets up **standard mode**, which runs directly in Termux without Ubuntu. It does not ask. Install **Ubuntu mode** only when you really need Ubuntu (proot); see "Switching modes" below. A phone that is already set up keeps its mode when you reinstall.
 
-| | Standard mode (Ubuntu) | Light mode (Termux) |
+| | Standard mode (Termux) | Ubuntu mode (optional) |
 |---|---|---|
-| How it runs | Installs Ubuntu inside Termux and runs there | Runs directly in Termux without Ubuntu |
-| Speed | Normal | Search, file lists and git 10-30× faster (measured on the same phone) |
-| Space needed | About 1.5 GB (+ about 0.5 GB for Java) | Less (Claude Code about 400 MB + tools) |
-| Java | 8, 21, 25 (+ compiling for Java 6) | 21, 25 + JDK 8 (Temurin for Linux, run through glibc) + compiling for Java 6 (`javac6`) |
-| Installing packages | `apt install` | `pkg install` |
-| Status | Stable | **Experimental** (since bridge 0.31.0) |
+| How it runs | Runs directly in Termux without Ubuntu | Installs Ubuntu inside Termux and runs there |
+| Speed | Search, file lists and git 10-30× faster (measured on the same phone) | Normal |
+| Space needed | Claude Code about 400 MB + tools | About 1.5 GB (+ about 0.5 GB for Java) |
+| Java | 21, 25 + JDK 8 (Temurin for Linux, run through glibc) + compiling for Java 6 (`javac6`) | 8, 21, 25 (+ compiling for Java 6) |
+| Installing packages | `pkg install` | `apt install` |
+| When to use | Usually all you need | When you need programs prebuilt for Linux |
 
-- Light mode starts Anthropic's Linux build of Claude Code with Termux's glibc and a small launcher. The launcher is from [claude-code-android](https://github.com/ferrumclaudepilgrim/claude-code-android) (MIT), built from source and kept in [`native/`](native/) with its sources and license. It is not an officially supported way, so a new Claude Code version could break it; that is why the installer pins the version and runs a start check.
-- Programs prebuilt for Linux (binaries inside some npm or pip packages, for example) may not run in light mode.
-- Light mode's JDK 8 runs Temurin 8 (Linux arm64) the same way as Claude Code. Java 8 programs and tests run on a real Java 8, and after `jdk 8` Maven works as usual. Pick **5) Java 8 + compiling for Java 6** in the install menu. Child programs started from a program on JDK 8 may fail to run `#!/usr/bin/env` scripts.
-- **Switching modes**: run the install command with `POCKET_MODE=native` or `POCKET_MODE=ubuntu` in front. Conversations, sign-in and project folders are not moved (the old side is kept, not deleted). Sign in again in the app.
+- Standard mode starts Anthropic's Linux build of Claude Code with Termux's glibc and a small launcher. The launcher is from [claude-code-android](https://github.com/ferrumclaudepilgrim/claude-code-android) (MIT), built from source and kept in [`native/`](native/) with its sources and license. It is not an officially supported way, so a new Claude Code version could break it; that is why the installer pins the version and runs a start check.
+- Programs prebuilt for Linux (binaries inside some npm or pip packages, for example) may not run in standard mode. Use Ubuntu mode for those.
+- Standard mode's JDK 8 runs Temurin 8 (Linux arm64) the same way as Claude Code. Java 8 programs and tests run on a real Java 8, and after `jdk 8` Maven works as usual. Pick **5) Java 8 + compiling for Java 6** in the install menu. Child programs started from a program on JDK 8 may fail to run `#!/usr/bin/env` scripts.
+- **Switching modes**: run the install command with `POCKET_MODE=ubuntu` (Ubuntu mode) or `POCKET_MODE=native` (standard mode). Conversations, sign-in and project folders are not moved (the old side is kept, not deleted). Sign in again in the app.
   ```
-  curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/install.sh | POCKET_MODE=native bash
+  curl -fsSL https://raw.githubusercontent.com/ending1/fieldwind-install/main/install.sh | POCKET_MODE=ubuntu bash
   ```
 - Which mode you are on: the app's **Health check > How it runs**, or `pocket-bridge mode` in Termux.
 
@@ -189,7 +188,7 @@ First **end that conversation on the phone** (conversation menu ⋯ > End sessio
 - **Seeing and reverting Claude's changes** → tap **±** at the top of the conversation to see the files changed in it and what changed; each file can be reverted (files it created are moved to the trash, not deleted). Tapping your message also offers **Put files back as before this request**. The conversation stays as it is; only files are reverted, and Claude is told with your next message.
 - **Closing sessions and deleting conversations** → long-press a row in the session list or tap **⋯** on the right for a menu. A running session has **Stop the work** (stops only what it is doing) and **End session** (the conversation stays under recent conversations and can be continued); a recent conversation has **Continue** and **Remove from list** (moves it to the trash for 30 days). Both have **Rename**; the new name is used in the list, the title and notifications (save it empty or tap **Original name** for the original). (Since bridge 0.16.1, renaming since 0.16.2)
 - **Builds, language servers or conversations die with "Killed" for no reason** → since Android 12, the system kills background processes when there are many. FieldWind runs the bridge, Claude, language servers and builds together, so it hits this limit easily. Turn on the phone's **Settings > Developer options > Disable child process restrictions** (Developer options appear after tapping the build number seven times under Settings > About phone > Software information). The health check says the same. (Since bridge 0.31.9)
-- **Worried Claude will not start after updating Termux packages (light mode)** → when `pkg upgrade` or similar changes glibc, termux-exec or other parts it runs on, Claude is tested once the next time it starts. If it does not start, it switches to an earlier downloaded version that works; if none does, it tells you to run the install command again. The result is in the health check under **Claude start check**. (Since bridge 0.32.0)
+- **Worried Claude will not start after updating Termux packages (standard mode)** → when `pkg upgrade` or similar changes glibc, termux-exec or other parts it runs on, Claude is tested once the next time it starts. If it does not start, it switches to an earlier downloaded version that works; if none does, it tells you to run the install command again. The result is in the health check under **Claude start check**. (Since bridge 0.32.0)
 - **What happens to conversations when the bridge restarts?** → sessions that were open continue by themselves when the bridge starts again (after an update or when Android stopped Termux). Work that was cut off is marked in the conversation, and approvals that were waiting are dropped. If the bridge stays off, the app starts it again within about 10 seconds (while the app is on screen, and while notification watching is on). (Since app 0.7.0 and bridge 0.17.0)
 - **Tapping the same approval every time is tedious** → **Always allow…** on an approval card allows the rule Claude proposes (for example the same command) **for this session** or **in this folder** from now on. Session allowances end when the session restarts (bridge restarts included).
 - **Finding earlier conversations** → type two or more characters in the search box at the top of the left menu; it searches the content, commands and file names of earlier conversations, and tapping a result continues it.
@@ -201,10 +200,10 @@ First **end that conversation on the phone** (conversation menu ⋯ > End sessio
 - **How do I run SQL on a database?** → **Database** in the menu (☰) (since bridge 0.22.0). Connect to PostgreSQL, MySQL/MariaDB, Oracle, SQLite and other JDBC databases, run statements one at a time in the SQL editor and see results as a table (Ctrl+Enter runs; with several statements, only the one at the cursor). The first time there is a button to download the driver (PostgreSQL about 100 KB, MySQL about 1 MB, Oracle about 540 KB). Connections are **read-only** by default and open the database read-only too. With read-only off, every writing statement asks once more, changes apply only when you tap Commit, and roll back if not committed within 5 minutes (Commit and Rollback are buttons, not SQL statements). Passwords are saved only with "Save password" on. The **Tables** button shows tables and columns, and their structure can be pasted into the chat to ask Claude.
 - **What about Oracle 11g and earlier, or Tibero?** → connect with JDBC. Get the Oracle driver jar (for example `ojdbc6.jar`) yourself and put it in `~/.pocket-sql/jdbc/` (the **Open jar folder** button on the connection editor opens it). Jars are not distributed. A JDK (for example Java 21) is needed, and a small helper program is compiled the first time.
 - **/ commands** → type `/` in the message box for the available commands (`/compact`, `/context`, skills and so on). Pick with the arrows or Tab, then Enter.
-- **Which account does Claude run as?** → (Light mode runs as the Termux app's own account, not root, so **Allow all permissions** works right away. The rest is about standard mode.) On the phone it runs as a normal user (ubuntu) by default, so **Allow all permissions** can be used in the permission mode (Claude refuses that mode as root). Files can all be read and written as before, but root-only commands such as `apt install` fail; when such an install is needed, Claude asks you to run it in the app's terminal yourself. If root is really needed, change it for new sessions under **Account Claude runs as** in the permission mode sheet. The real protection boundary is Android's app isolation, not the account.
+- **Which account does Claude run as?** → (Standard mode runs as the Termux app's own account, not root, so **Allow all permissions** works right away. The rest is about Ubuntu mode.) On the phone it runs as a normal user (ubuntu) by default, so **Allow all permissions** can be used in the permission mode (Claude refuses that mode as root). Files can all be read and written as before, but root-only commands such as `apt install` fail; when such an install is needed, Claude asks you to run it in the app's terminal yourself. If root is really needed, change it for new sessions under **Account Claude runs as** in the permission mode sheet. The real protection boundary is Android's app isolation, not the account.
 - **Stopping and starting the bridge** → in Termux, `pocket-bridge stop` / `pocket-bridge start` / `pocket-bridge status`
-- **Space needed** → standard mode about 1.5 GB, about 0.5 GB more with Java.
-- **Switching the JDK** → in Ubuntu for standard mode, in Termux for light mode: `jdk` (list), `jdk 21` / `jdk 25` (switch). `mvn` follows the chosen JDK. After the first install the newest one you picked is the default; running the installer again or adding tools does not change the default JDK.
+- **Space needed** → standard mode: Claude Code about 400 MB plus the tools you pick; Ubuntu mode: about 1.5 GB, about 0.5 GB more with Java.
+- **Switching the JDK** → in Termux for standard mode, in Ubuntu for Ubuntu mode: `jdk` (list), `jdk 21` / `jdk 25` (switch). `mvn` follows the chosen JDK. After the first install the newest one you picked is the default; running the installer again or adding tools does not change the default JDK.
 - **Installing without questions** → `curl -fsSL .../install.sh | POCKET_TOOLS=java21,python POCKET_YES=1 bash`
 
 ## What is in here
@@ -216,14 +215,14 @@ First **end that conversation on the phone** (conversation menu ⋯ > End sessio
 | `bridge.json` | Latest versions and file list read by the app's update menu |
 | `bridge/`, `version.json` | The old location bridges 0.16 and earlier read when updating (fixed at 0.17.0; updating again from there brings the latest) |
 | `FieldWind.apk` | The Android app |
-| `native/` | Light mode's launcher (sources, built files, MIT license) |
+| `native/` | Standard mode's launcher (sources, built files, MIT license) |
 | `docs/` | Introduction and user guide (PDF, Korean and English) |
 
 ## License
 
 [MIT](LICENSE). The scripts, bridge and app in this repository can be used, changed and redistributed freely.
 
-Claude and Claude Code are trademarks of Anthropic. This is a personal project not affiliated with Anthropic; at install time it downloads the official CLI Anthropic distributes (in light mode only the binary's loader path is changed so it runs in Termux). The launcher sources in `native/` follow the MIT licenses of George Taylor Buchanan and claude-code-android.
+Claude and Claude Code are trademarks of Anthropic. This is a personal project not affiliated with Anthropic; at install time it downloads the official CLI Anthropic distributes (in standard mode only the binary's loader path is changed so it runs in Termux). The launcher sources in `native/` follow the MIT licenses of George Taylor Buchanan and claude-code-android.
 
 ## Why I made it
 

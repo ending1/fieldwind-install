@@ -1,6 +1,6 @@
 # Native mode runtime (no proot)
 
-In native mode ("가벼운 모드" in install.sh) Claude Code runs straight in Termux. Anthropic's
+In native mode ("기본 모드" in install.sh, the default from 0.40) Claude Code runs straight in Termux. Anthropic's
 linux-arm64 `claude` is a glibc program; Termux runs it through its glibc packages
 (`glibc-runner`, `patchelf-glibc`) and the two small helpers here.
 

@@ -67,8 +67,8 @@ const CLAUDE_USER = (() => {
 const BRIDGE_IS_ROOT = typeof process.getuid === 'function' && process.getuid() === 0;
 
 // ---------------------------------------------------------------- where the bridge runs
-// ubuntu: inside proot Ubuntu (the default since the start).
-// native: straight in Termux, no proot (install.sh "가벼운 모드", bridge 0.31). Claude Code
+// ubuntu: inside proot Ubuntu (the default until 0.39; optional from 0.40, POCKET_MODE=ubuntu).
+// native: straight in Termux, no proot (bridge 0.31; install.sh "기본 모드" from 0.40). Claude Code
 // (Linux, glibc) is started there through Termux's glibc and a small launcher; see install.sh.
 // pocket-bridge sets POCKET_MODE; without it, a Termux home outside proot means native.
 const TERMUX_PREFIX = process.env.POCKET_TERMUX_PREFIX // tests
