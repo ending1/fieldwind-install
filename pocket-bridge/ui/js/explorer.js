@@ -1,0 +1,417 @@
+// FieldWind web UI: File browser actions, like a desktop file explorer: long-press (right-click
+// on a PC) menus, selection, cut/copy/paste, rename, delete to the trash, properties, sorting.
+// One of several classic scripts (ui/js/, order in index.html) sharing one global scope.
+'use strict';
+
+const fx = {
+  path: null, parent: null, entries: [], // the open folder as the bridge listed it
+  sel: new Set(), selMode: false, // selected names
+  clip: null, // { paths, move, from }
+  view: null, // the sheet's content: () => nodes
+};
+const FX_SORTS = [['name', '이름'], ['mtime', '수정한 날짜'], ['type', '유형'], ['size', '크기']];
+function fxPrefs() {
+  let p = {}; try { p = JSON.parse(load('pocketFileView') || '{}'); } catch { /* reset */ }
+  return { by: FX_SORTS.some(([k]) => k === p.by) ? p.by : 'name', desc: Boolean(p.desc), hidden: p.hidden !== false };
+}
+function fxSavePrefs(change) { store('pocketFileView', JSON.stringify({ ...fxPrefs(), ...change })); renderFileList(); }
+
+const fxJoin = (dir, name) => dir.replace(/\/$/, '') + '/' + name;
+const fxIsDir = (e) => e.type === 'dir' || e.type === 'dir-link';
+const fxSize = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : fmtSize(n));
+const fxExt = (n) => { const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i + 1).toLowerCase() : ''; };
+
+function fxSorted() {
+  const { by, desc, hidden } = fxPrefs();
+  const list = fx.entries.filter((e) => hidden || !e.name.startsWith('.'));
+  const cmpName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+  const key = {
+    name: cmpName,
+    mtime: (a, b) => (a.mtime - b.mtime) || cmpName(a, b),
+    size: (a, b) => (a.size - b.size) || cmpName(a, b),
+    type: (a, b) => fxExt(a.name).localeCompare(fxExt(b.name)) || cmpName(a, b),
+  }[by];
+  // Folders stay on top, as in Explorer; the order applies inside each group.
+  return list.sort((a, b) => (fxIsDir(b) - fxIsDir(a)) || (desc ? -key(a, b) : key(a, b)));
+}
+
+// Called by openDir with a fresh listing.
+function fxShow(r) {
+  if (fx.path !== r.path) { fx.sel.clear(); fx.selMode = false; }
+  fx.path = r.path; fx.parent = r.parent; fx.entries = r.entries;
+  for (const n of [...fx.sel]) if (!r.entries.some((e) => e.name === n)) fx.sel.delete(n);
+  renderFileList();
+}
+
+// A tap opens (or selects in selection mode); a long press or a right-click opens the menu.
+function fxPress(el, onTap, onMenu) {
+  let timer = null; let fired = false; let sx = 0; let sy = 0; let startTarget = null;
+  const menu = (e) => { if (fired) return; fired = true; clearTimeout(timer); timer = null; if (navigator.vibrate) navigator.vibrate(15); onMenu(e); };
+  el.addEventListener('pointerdown', () => { fired = false; });
+  el.addEventListener('touchstart', (e) => {
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY; startTarget = e.target;
+    timer = setTimeout(() => menu({ target: startTarget, clientX: sx, clientY: sy, touch: true }), 480);
+  }, { passive: true });
+  el.addEventListener('touchmove', (e) => { const t = e.touches[0]; if (timer && Math.hypot(t.clientX - sx, t.clientY - sy) > 10) { clearTimeout(timer); timer = null; } }, { passive: true });
+  el.addEventListener('touchend', (e) => { clearTimeout(timer); timer = null; if (fired) e.preventDefault(); });
+  el.addEventListener('touchcancel', () => { clearTimeout(timer); timer = null; });
+  el.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); menu(e); });
+  el.addEventListener('click', (e) => { if (fired) { fired = false; return; } onTap(e); });
+}
+
+function renderFileList() {
+  const list = $('#file-list');
+  if (!fx.path) return;
+  const shown = fxSorted();
+  const hiddenCount = fx.entries.length - shown.length;
+  list.replaceChildren(...shown.map((e) => {
+    const isDir = fxIsDir(e);
+    const full = fxJoin(fx.path, e.name);
+    const on = fx.sel.has(e.name);
+    const row = h('div', { class: 'entry' + (on ? ' sel' : '') + (e.name.startsWith('.') ? ' dim' : ''), tabindex: '-1' },
+      fx.selMode ? h('span', { class: 'ck' + (on ? ' on' : '') }, on ? '✓' : '') : null,
+      h('span', { class: 'icon' }, isDir ? '📁' : '📄'),
+      h('span', { class: 'name' }, e.name + (e.type.endsWith('link') ? ' ↪' : '')),
+      h('span', { class: 'meta' }, isDir ? '' : fmtSize(e.size), h('br'), e.mtime ? fmtTime(e.mtime) : ''));
+    fxPress(row, (ev) => {
+      if (fx.selMode || ev.ctrlKey || ev.metaKey) { fxToggle(e.name); return; }
+      if (isDir) openDir(full); else openFile(full, e.size);
+    }, (ev) => {
+      if (!fx.sel.has(e.name)) { if (!fx.selMode) fx.sel.clear(); fx.sel.add(e.name); }
+      renderFileList();
+      openFxMenu(fx.sel.size > 1 ? fxSelMenu() : fxItemMenu(e), fxAnchor(ev) || row);
+    });
+    return row;
+  }));
+  if (!shown.length) list.append(h('div', { class: 'sys' }, hiddenCount ? tr('숨긴 항목만 있습니다') : tr('빈 폴더')));
+  renderFileBar(shown.length, hiddenCount);
+}
+
+// A right-click places the menu at the pointer on a wide screen.
+function fxAnchor(ev) {
+  if (!isWide() || ev.touch) return null;
+  const a = h('span', { class: 'fx-anchor' }); a.style.left = ev.clientX + 'px'; a.style.top = ev.clientY + 'px';
+  document.body.append(a); setTimeout(() => a.remove(), 2000);
+  return a;
+}
+
+function fxToggle(name) {
+  if (fx.sel.has(name)) fx.sel.delete(name); else fx.sel.add(name);
+  fx.selMode = fx.sel.size > 0;
+  renderFileList();
+}
+function fxSelectAll() { fxSorted().forEach((e) => fx.sel.add(e.name)); fx.selMode = true; renderFileList(); }
+function fxClearSel() { fx.sel.clear(); fx.selMode = false; renderFileList(); }
+const fxSelPaths = () => [...fx.sel].map((n) => fxJoin(fx.path, n));
+
+function renderFileBar(count, hiddenCount) {
+  const bar = $('#file-bar');
+  const { by, desc } = fxPrefs();
+  const sortName = tr(FX_SORTS.find(([k]) => k === by)[1]) + (desc ? ' ▼' : ' ▲');
+  if (fx.selMode) {
+    const n = fx.sel.size;
+    bar.replaceChildren(
+      h('button', { class: 'btn small', title: tr('선택 해제'), onclick: fxClearSel }, '✕'),
+      h('span', { class: 'fx-count' }, tr('{n}개 선택', { n })),
+      h('button', { class: 'btn small', disabled: !n, onclick: () => fxCut(fxSelPaths(), true) }, tr('잘라내기')),
+      h('button', { class: 'btn small', disabled: !n, onclick: () => fxCut(fxSelPaths(), false) }, tr('복사')),
+      h('button', { class: 'btn small danger', disabled: !n, onclick: () => fxDelete(fxSelPaths()) }, tr('삭제')),
+      h('button', { class: 'btn small', title: tr('더 보기'), onclick: (e) => openFxMenu(fxSelMenu(), e.currentTarget) }, '⋯'));
+  } else {
+    bar.replaceChildren(
+      h('button', { class: 'btn small', title: tr('정렬'), onclick: (e) => openFxMenu(fxSortMenu(), e.currentTarget) }, '⇅ ' + sortName),
+      h('span', { class: 'fx-count muted' }, tr('항목 {n}개', { n: count }) + (hiddenCount ? ' · ' + tr('숨긴 항목 {n}개', { n: hiddenCount }) : '')),
+      h('button', { class: 'btn small', title: tr('선택'), onclick: () => { fx.selMode = true; renderFileList(); } }, tr('선택')),
+      h('button', { class: 'btn small', title: tr('이 폴더 메뉴'), onclick: (e) => openFxMenu(fxFolderMenu(), e.currentTarget) }, '⋯'));
+  }
+  const clip = $('#clip-bar');
+  if (fx.clip) {
+    clip.classList.remove('hidden');
+    clip.replaceChildren(h('span', { class: 'grow' }, tr(fx.clip.move ? '{n}개 잘라냄' : '{n}개 복사함', { n: fx.clip.paths.length })),
+      h('button', { class: 'btn small primary', onclick: () => fxPaste(fx.path) }, tr('여기에 붙여넣기')),
+      h('button', { class: 'btn small', onclick: () => { fx.clip = null; renderFileList(); } }, tr('취소')));
+  } else clip.classList.add('hidden');
+}
+
+// ------------------------------------------------------------------ menus (a bottom sheet; a popover when wide)
+
+function openFxMenu(view, anchor) { fx.view = view; openSheet('fx', anchor); }
+function fxSheet() { return fx.view ? fx.view() : []; }
+function fxItems(title, sub, items) {
+  return () => [h('div', { class: 'sheet-title' }, h('span', { class: 'sess-menu-name' }, title), sub ? h('span', { class: 'muted' }, sub) : null),
+    ...items.filter(Boolean).map((it) => it === '-' ? h('div', { class: 'fx-sep' }) : h('button', { class: 'opt-row' + (it.danger ? ' danger' : ''), disabled: it.disabled, onclick: () => { if (!it.keep) closeSheet(); it.fn(); } },
+      h('span', { class: 'check' }, it.check ? '✓' : ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, it.label), it.sub ? h('div', { class: 'sub' }, it.sub) : null),
+      it.key ? h('span', { class: 'muted fx-key' }, it.key) : null))];
+}
+
+function fxItemMenu(e) {
+  const isDir = fxIsDir(e); const full = fxJoin(fx.path, e.name);
+  return fxItems(e.name, isDir ? tr('폴더') : fxSize(e.size), [
+    { label: tr('열기'), fn: () => { fxClearSel(); if (isDir) openDir(full); else openFile(full, e.size); } },
+    !isDir ? { label: NATIVE ? tr('다른 앱으로 열기') : tr('내려받기'), fn: () => openExternal(full) } : null,
+    isDir ? { label: tr('여기서 새 세션'), sub: tr('이 폴더에서 Claude와 대화를 시작합니다'), fn: () => { fxClearSel(); fxNewSessionIn(full); } } : null,
+    isDir ? { label: tr('여기서 터미널'), fn: () => { fxClearSel(); fxTerminalIn(full); } } : null,
+    '-',
+    { label: tr('잘라내기'), key: 'Ctrl+X', fn: () => fxCut([full], true) },
+    { label: tr('복사'), key: 'Ctrl+C', fn: () => fxCut([full], false) },
+    isDir && fx.clip ? { label: tr('이 폴더에 붙여넣기'), key: '', fn: () => fxPaste(full) } : null,
+    { label: tr('복제'), sub: tr('같은 폴더에 사본을 만듭니다'), fn: () => fxDuplicate([full]) },
+    { label: tr('이름 바꾸기'), key: 'F2', keep: true, fn: () => fxRename(e) },
+    { label: tr('삭제'), key: 'Del', danger: true, fn: () => fxDelete([full]) },
+    '-',
+    { label: tr('경로 복사'), fn: () => { copyText(full); fxClearSel(); } },
+    { label: tr('입력창에 경로 넣기'), sub: tr('Claude에게 이 파일을 가리킬 때'), fn: () => { fxClearSel(); insertText(full + ' '); } },
+    { label: tr('선택'), sub: tr('여러 항목을 골라 한 번에 처리합니다'), fn: () => { fx.selMode = true; renderFileList(); } },
+    { label: tr('속성'), keep: true, fn: () => fxProps(full) },
+  ]);
+}
+
+function fxSelMenu() {
+  const paths = fxSelPaths(); const n = paths.length;
+  const one = n === 1 ? fx.entries.find((e) => e.name === [...fx.sel][0]) : null;
+  return fxItems(tr('{n}개 선택', { n }), null, [
+    { label: tr('잘라내기'), key: 'Ctrl+X', disabled: !n, fn: () => fxCut(paths, true) },
+    { label: tr('복사'), key: 'Ctrl+C', disabled: !n, fn: () => fxCut(paths, false) },
+    { label: tr('복제'), disabled: !n, fn: () => fxDuplicate(paths) },
+    one ? { label: tr('이름 바꾸기'), key: 'F2', keep: true, fn: () => fxRename(one) } : null,
+    { label: tr('삭제'), key: 'Del', danger: true, disabled: !n, fn: () => fxDelete(paths) },
+    '-',
+    { label: tr('경로 복사'), disabled: !n, fn: () => copyText(paths.join('\n')) },
+    { label: tr('입력창에 경로 넣기'), disabled: !n, fn: () => { insertText(paths.join(' ') + ' '); fxClearSel(); } },
+    one ? { label: tr('속성'), keep: true, fn: () => fxProps(paths[0]) } : null,
+    '-',
+    { label: tr('모두 선택'), key: 'Ctrl+A', fn: fxSelectAll },
+    { label: tr('선택 해제'), fn: fxClearSel },
+  ]);
+}
+
+function fxFolderMenu() {
+  const { hidden } = fxPrefs();
+  return fxItems(baseName(fx.path) || fx.path, tr('이 폴더'), [
+    { label: tr('새 폴더'), keep: true, fn: () => fxNewItem('dir') },
+    { label: tr('빈 파일 만들기'), keep: true, fn: () => fxNewItem('file') },
+    fx.clip ? { label: tr('붙여넣기'), key: 'Ctrl+V', fn: () => fxPaste(fx.path) } : null,
+    { label: tr('업로드'), sub: tr('휴대폰의 파일을 이 폴더로 올립니다'), fn: () => $('#upload').click() },
+    '-',
+    { label: tr('모두 선택'), key: 'Ctrl+A', fn: fxSelectAll },
+    { label: tr('정렬'), keep: true, fn: () => openFxMenu(fxSortMenu()) },
+    { label: tr('숨긴 항목 보기'), sub: tr('이름이 점(.)으로 시작하는 파일과 폴더'), check: hidden, fn: () => fxSavePrefs({ hidden: !hidden }) },
+    { label: tr('새로 고침'), fn: refreshDir },
+    '-',
+    { label: tr('여기서 새 세션'), fn: () => fxNewSessionIn(fx.path) },
+    { label: tr('여기서 터미널'), fn: () => fxTerminalIn(fx.path) },
+    { label: tr('경로 복사'), fn: () => copyText(fx.path) },
+    { label: tr('휴지통'), sub: tr('지운 항목은 {n}일 동안 여기서 되살릴 수 있습니다', { n: 30 }), keep: true, fn: fxTrash },
+    { label: tr('속성'), keep: true, fn: () => fxProps(fx.path) },
+  ]);
+}
+
+function fxSortMenu() {
+  const { by, desc } = fxPrefs();
+  return fxItems(tr('정렬'), tr('폴더는 항상 위에'), [
+    ...FX_SORTS.map(([k, label]) => ({ label: tr(label), check: by === k, fn: () => fxSavePrefs({ by: k }) })),
+    '-',
+    { label: tr('오름차순'), check: !desc, fn: () => fxSavePrefs({ desc: false }) },
+    { label: tr('내림차순'), check: desc, fn: () => fxSavePrefs({ desc: true }) },
+  ]);
+}
+
+// ------------------------------------------------------------------ actions
+
+function fxNewSessionIn(dir) { if (closeViewer()) startNew(dir); }
+function fxTerminalIn(dir) { if (!closeViewer()) return; closeOverlays(); openTermView(dir); }
+
+function fxCut(paths, move) {
+  fx.clip = { paths, move, from: fx.path };
+  toast(tr(move ? '{n}개를 잘라냈습니다. 붙여넣을 폴더에서 "여기에 붙여넣기"를 누르세요' : '{n}개를 복사했습니다. 붙여넣을 폴더에서 "여기에 붙여넣기"를 누르세요', { n: paths.length }));
+  fxClearSel();
+}
+
+// Open editor tabs follow a rename or a move; tabs of deleted files close unless they hold edits.
+function fxTabsMoved(from, to) {
+  for (const t of state.tabs) {
+    if (!t.path || !(t.path === from || t.path.startsWith(from + '/'))) continue;
+    t.path = to + t.path.slice(from.length);
+    t.label = baseName(t.path);
+  }
+  if (state.tabs.length) renderTabs();
+}
+function fxTabsGone(paths) {
+  for (const t of [...state.tabs]) {
+    if (t.path && paths.some((p) => t.path === p || t.path.startsWith(p + '/')) && !t.dirty) closeTab(t, true);
+  }
+}
+
+async function fxPaste(dest, conflict = 'ask') {
+  const c = fx.clip; if (!c) return;
+  try {
+    const r = await api('POST', '/api/fs/paste', { paths: c.paths, dest, move: c.move, conflict });
+    if (c.move) {
+      r.done.forEach((to, i) => { const from = c.paths.find((p) => baseName(p) === baseName(to)) || c.paths[i]; if (from) fxTabsMoved(from, to); });
+      fx.clip = null;
+    }
+    toast(tr(c.move ? '{n}개를 옮겼습니다' : '{n}개를 붙여넣었습니다', { n: r.done.length }) + (r.skipped.length ? ' · ' + tr('건너뜀 {n}개', { n: r.skipped.length }) : ''));
+    await refreshDir();
+  } catch (e) {
+    if (e.status === 409 && e.body && e.body.conflicts) { fxAskConflict(e.body.conflicts, (how) => fxPaste(dest, how)); return; }
+    toast(tr('붙여넣지 못했습니다') + ': ' + e.message);
+  }
+}
+
+function fxAskConflict(names, go) {
+  const list = names.slice(0, 5).join(', ') + (names.length > 5 ? ' …' : '');
+  openFxMenu(fxItems(tr('같은 이름이 {n}개 있습니다', { n: names.length }), list, [
+    { label: tr('둘 다 유지'), sub: tr('새 항목 이름에 (2)처럼 번호를 붙입니다'), fn: () => go('rename') },
+    { label: tr('덮어쓰기'), sub: tr('있던 항목은 휴지통으로 갑니다 (내장 저장공간은 바로 지움)'), danger: true, fn: () => go('overwrite') },
+    { label: tr('건너뛰기'), sub: tr('같은 이름인 항목은 그대로 둡니다'), fn: () => go('skip') },
+    { label: tr('취소'), fn: () => {} },
+  ]));
+}
+
+async function fxDuplicate(paths) {
+  try {
+    const r = await api('POST', '/api/fs/paste', { paths, dest: fx.path, move: false, conflict: 'rename' });
+    toast(tr('사본 {n}개를 만들었습니다', { n: r.done.length }));
+    fxClearSel(); await refreshDir();
+  } catch (e) { toast(tr('복제하지 못했습니다') + ': ' + e.message); }
+}
+
+async function fxDelete(paths) {
+  const n = paths.length;
+  const what = n === 1 ? '"' + baseName(paths[0]) + '"' : tr('{n}개 항목', { n });
+  if (!confirm(tr('{what}을(를) 휴지통으로 옮길까요?', { what }))) return;
+  let mode = 'trash';
+  for (;;) {
+    try {
+      const r = await api('POST', '/api/fs/delete', { paths, mode });
+      fxTabsGone(paths);
+      toast(r.trashed ? tr('{n}개를 휴지통으로 옮겼습니다', { n: r.trashed }) : tr('{n}개를 지웠습니다', { n: r.deleted }));
+      fxClearSel(); await refreshDir();
+      return;
+    } catch (e) {
+      if (e.status === 409 && e.body && e.body.code === 'no_trash' && mode === 'trash') {
+        if (!confirm(tr('이 위치(내장 저장공간 등)는 휴지통을 쓸 수 없습니다. {what}을(를) 바로 지울까요? 되살릴 수 없습니다.', { what }))) return;
+        mode = 'permanent'; continue;
+      }
+      toast(tr('지우지 못했습니다') + ': ' + e.message); return;
+    }
+  }
+}
+
+function fxNameInput(value, selectStem) {
+  const input = h('input', { class: 'rename-input', type: 'text', maxlength: '255', value, autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
+  setTimeout(() => {
+    input.focus();
+    const dot = value.lastIndexOf('.');
+    if (selectStem && dot > 0) input.setSelectionRange(0, dot); else input.select();
+  }, 50);
+  return input;
+}
+
+function fxRename(e) {
+  const full = fxJoin(fx.path, e.name);
+  const input = fxNameInput(e.name, !fxIsDir(e));
+  const save = async () => {
+    const name = input.value.trim();
+    if (!name || name === e.name) { closeSheet(); return; }
+    try {
+      const r = await api('POST', '/api/fs/rename', { path: full, name });
+      closeSheet(); fxTabsMoved(full, r.path); fx.sel.clear(); fx.selMode = false;
+      await refreshDir();
+    } catch (er) { toast(tr('이름을 바꾸지 못했습니다') + ': ' + er.message); }
+  };
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); save(); } if (ev.key === 'Escape') closeSheet(); });
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('이름 바꾸기')), h('div', { class: 'rename-box' }, input),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: save }, tr('바꾸기')))];
+  if (sheetKind === 'fx') renderSheet(); else openSheet('fx');
+}
+
+function fxNewItem(kind) {
+  const input = fxNameInput(kind === 'dir' ? tr('새 폴더') : 'new.txt', kind !== 'dir');
+  const save = async () => {
+    const name = input.value.trim(); if (!name) return;
+    const p = fxJoin(fx.path, name);
+    try {
+      await api('POST', kind === 'dir' ? '/api/fs/mkdir' : '/api/fs/newfile', { path: p });
+      closeSheet(); await refreshDir();
+      if (kind === 'file') openFile(p, 0);
+    } catch (er) { toast(tr('만들지 못했습니다') + ': ' + er.message); }
+  };
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); save(); } if (ev.key === 'Escape') closeSheet(); });
+  fx.view = () => [h('div', { class: 'sheet-title' }, kind === 'dir' ? tr('새 폴더') : tr('빈 파일 만들기')), h('div', { class: 'rename-box' }, input),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: save }, tr('만들기')))];
+  if (sheetKind === 'fx') renderSheet(); else openSheet('fx');
+}
+
+async function fxProps(p) {
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('속성')), h('div', { class: 'sheet-note' }, tr('불러오는 중…'))];
+  if (sheetKind === 'fx') renderSheet(); else openSheet('fx');
+  let r;
+  try { r = await api('GET', '/api/fs/props?' + q({ path: p })); } catch (e) { toast(e.message); closeSheet(); return; }
+  const row = (k, v) => (v == null || v === '' ? null : h('div', { class: 'fx-prop' }, h('span', { class: 'muted' }, k), h('span', { class: 'mono' }, v)));
+  const when = (ms) => (ms ? new Date(ms).toLocaleString() : '');
+  const kind = r.type === 'dir' ? tr('폴더') : r.type === 'file' ? (fxExt(r.name) ? tr('{ext} 파일', { ext: fxExt(r.name).toUpperCase() }) : tr('파일')) : tr('기타');
+  fx.view = () => [h('div', { class: 'sheet-title' }, h('span', { class: 'sess-menu-name' }, r.name || r.path), h('span', { class: 'muted' }, tr('속성'))),
+    h('div', { class: 'fx-props' },
+      row(tr('종류'), kind),
+      row(tr('위치'), r.path.replace(/\/[^/]*$/, '') || '/'),
+      row(tr('크기'), `${fxSize(r.size)} (${r.size.toLocaleString()} B)` + (r.partial ? ' ' + tr('이상') : '')),
+      r.type === 'dir' ? row(tr('내용'), tr('파일 {f}개, 폴더 {d}개', { f: r.files.toLocaleString(), d: r.dirs.toLocaleString() }) + (r.partial ? ' ' + tr('(너무 많아 일부만 셌습니다)') : '')) : null,
+      row(tr('수정한 날짜'), when(r.mtime)),
+      row(tr('바뀐 날짜(속성)'), when(r.ctime)),
+      row(tr('권한'), r.mode),
+      row(tr('링크 대상'), r.link),
+      r.total ? row(tr('저장 공간'), tr('{free} 남음 / 전체 {total}', { free: fxSize(r.free), total: fxSize(r.total) })) : null),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => copyText(r.path) }, tr('경로 복사')), h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
+  if (sheetKind === 'fx') renderSheet();
+}
+
+async function fxTrash() {
+  let r;
+  try { r = await api('GET', '/api/fs/trash'); } catch (e) { toast(e.message); return; }
+  const restore = async (ids) => {
+    try { const x = await api('POST', '/api/fs/trash-restore', { ids }); toast(tr('{n}개를 되살렸습니다', { n: x.restored.length })); await refreshDir(); fxTrash(); } catch (e) { toast(e.message); }
+  };
+  const purge = async (ids) => {
+    if (!confirm(ids ? tr('이 항목을 영구 삭제할까요? 되살릴 수 없습니다.') : tr('휴지통을 비울까요? 되살릴 수 없습니다.'))) return;
+    try { await api('POST', '/api/fs/trash-empty', ids ? { ids } : {}); fxTrash(); } catch (e) { toast(e.message); }
+  };
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('휴지통'), h('span', { class: 'muted' }, tr('{n}일 뒤 저절로 지움', { n: r.days }))),
+    ...(r.items.length ? r.items.map((it) => h('div', { class: 'svc-row fx-trash-row' },
+      h('span', { class: 'icon' }, it.dir ? '📁' : '📄'),
+      h('div', { class: 'grow' }, h('div', { class: 'main' }, it.name), h('div', { class: 'sub' }, it.path + ' · ' + fxSize(it.size) + ' · ' + fmtTime(it.deleted))),
+      h('button', { class: 'btn small', onclick: () => restore([it.id]) }, tr('되살리기')),
+      h('button', { class: 'btn small danger', onclick: () => purge([it.id]) }, tr('삭제'))))
+      : [h('div', { class: 'sheet-note' }, tr('휴지통이 비어 있습니다.'))]),
+    h('div', { class: 'sheet-note' }, tr('내장 저장공간(/sdcard)의 항목은 휴지통을 거치지 않고 바로 지워집니다.')),
+    h('div', { class: 'sheet-btns' },
+      r.items.length ? h('button', { class: 'btn danger', onclick: () => purge(null) }, tr('휴지통 비우기')) : null,
+      h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
+  if (sheetKind === 'fx') renderSheet(); else openSheet('fx');
+}
+
+// ------------------------------------------------------------------ keyboard (PC / a keyboard on the phone)
+
+document.addEventListener('keydown', (e) => {
+  if (!fx.path || !filesOpen() || !$('#viewer').classList.contains('hidden') || sheetKind) return;
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  const ctrl = e.ctrlKey || e.metaKey;
+  const sel = fxSelPaths();
+  let done = true;
+  if (ctrl && e.key.toLowerCase() === 'a') fxSelectAll();
+  else if (ctrl && e.key.toLowerCase() === 'c' && sel.length) fxCut(sel, false);
+  else if (ctrl && e.key.toLowerCase() === 'x' && sel.length) fxCut(sel, true);
+  else if (ctrl && e.key.toLowerCase() === 'v' && fx.clip) fxPaste(fx.path);
+  else if (e.key === 'Delete' && sel.length) fxDelete(sel);
+  else if (e.key === 'F2' && sel.length === 1) { const one = fx.entries.find((x) => x.name === [...fx.sel][0]); if (one) fxRename(one); } else if (e.key === 'Escape' && fx.selMode) fxClearSel();
+  else if (e.key === 'Backspace' && fx.parent && !ctrl) openDir(fx.parent);
+  else done = false;
+  if (done) e.preventDefault();
+});
+
+// Long press or right-click on the empty part of the list: the folder menu.
+fxPress($('#file-list'), () => {}, (ev) => {
+  if (ev.target && ev.target.closest && ev.target.closest('.entry')) return; // the row has its own menu
+  openFxMenu(fxFolderMenu(), fxAnchor(ev) || $('#file-bar'));
+});

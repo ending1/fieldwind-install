@@ -111,6 +111,15 @@ function closeSheet() {
 }
 function placeSheet() {
   const sh = $('#sheet');
+  if (isWide() && sheetAnchor && sheetAnchor.classList && sheetAnchor.classList.contains('fx-anchor')) {
+    // A right-click menu (explorer.js): at the pointer, kept on screen.
+    const r = sheetAnchor.getBoundingClientRect();
+    const hgt = sh.offsetHeight;
+    const top = Math.max(8, Math.min(window.innerHeight - hgt - 8, r.top));
+    sh.style.bottom = Math.round(window.innerHeight - top - hgt) + 'px';
+    sh.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - 348, r.left))) + 'px';
+    return;
+  }
   if (!isWide() || !sheetAnchor || !sheetAnchor.offsetParent) { sh.style.left = sh.style.bottom = ''; return; }
   const r = sheetAnchor.getBoundingClientRect();
   sh.style.bottom = Math.round(window.innerHeight - r.top + 8) + 'px';
@@ -134,6 +143,7 @@ function renderSheet() {
   else if (sheetKind === 'confirm') el.replaceChildren(...confirmSheet());
   else if (sheetKind === 'lang') el.replaceChildren(...langSheet());
   else if (sheetKind === 'sessmenu') el.replaceChildren(...sessMenuSheet());
+  else if (sheetKind === 'fx') el.replaceChildren(...fxSheet());
   else if (sheetKind === 'handoff') el.replaceChildren(...handoffSheet());
   else if (sheetKind === 'debug') el.replaceChildren(...debugSheet());
   else if (sheetKind === 'dbgstart') el.replaceChildren(...dbgStartSheet());

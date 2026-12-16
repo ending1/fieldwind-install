@@ -24,15 +24,7 @@ async function openDir(p) {
       acc += '/' + seg; const target = acc;
       crumbs.append(' / ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); openDir(target); } }, seg));
     }
-    $('#file-list').replaceChildren(...r.entries.map((e) => {
-      const isDir = e.type === 'dir' || e.type === 'dir-link';
-      const full = r.path.replace(/\/$/, '') + '/' + e.name;
-      return h('div', { class: 'entry', onclick: () => (isDir ? openDir(full) : openFile(full, e.size)) },
-        h('span', { class: 'icon' }, isDir ? '📁' : '📄'),
-        h('span', { class: 'name' }, e.name + (e.type.endsWith('link') ? ' ↪' : '')),
-        h('span', { class: 'meta' }, isDir ? '' : fmtSize(e.size), h('br'), e.mtime ? fmtTime(e.mtime) : ''));
-    }));
-    if (!r.entries.length) $('#file-list').append(h('div', { class: 'sys' }, tr('빈 폴더')));
+    fxShow(r); // the list, selection and menus: explorer.js
   } catch (e) { toast(tr('열기 실패') + ': ' + e.message); }
 }
 

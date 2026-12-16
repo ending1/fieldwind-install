@@ -30,6 +30,7 @@ const Account = require('./lib/account');
 const Changes = require('./lib/changes');
 const Doctor = require('./lib/doctor');
 const Files = require('./lib/files');
+const FileOps = require('./lib/fileops');
 const History = require('./lib/history');
 const Lsp = require('./lib/lsp');
 const Models = require('./lib/models');
@@ -45,7 +46,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.40.2';
+const VERSION = '0.41.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1074,6 +1075,14 @@ async function handle(req, res) {
       case 'PUT write': return sendJson(res, 200, await Files.fsWrite(await readJson(req)));
       case 'POST upload': return sendJson(res, 201, await Files.fsUpload(req, p, url.searchParams.get('overwrite') === '1'));
       case 'POST mkdir': return sendJson(res, 201, await Files.fsMkdir((await readJson(req)).path));
+      case 'POST newfile': return sendJson(res, 201, await FileOps.fsNewFile(await readJson(req)));
+      case 'POST rename': return sendJson(res, 200, await FileOps.fsRename(await readJson(req)));
+      case 'POST paste': return sendJson(res, 200, await FileOps.fsPaste(await readJson(req)));
+      case 'POST delete': return sendJson(res, 200, await FileOps.fsDelete(await readJson(req)));
+      case 'GET props': return sendJson(res, 200, await FileOps.fsProps(p));
+      case 'GET trash': return sendJson(res, 200, await FileOps.trashList());
+      case 'POST trash-restore': return sendJson(res, 200, await FileOps.trashRestore(await readJson(req)));
+      case 'POST trash-empty': return sendJson(res, 200, await FileOps.trashEmpty(await readJson(req)));
       case 'GET search': {
         const root = await safePath(p || CONFIG.defaultCwd);
         const sp = url.searchParams;

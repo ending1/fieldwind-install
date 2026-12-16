@@ -355,10 +355,7 @@ $('#btn-kill').onclick = async () => {
   catch (e) { toast(e.message); }
 };
 $('#root-select').onchange = (e) => openDir(e.target.value);
-$('#btn-mkdir').onclick = async () => {
-  const name = prompt(tr('새 폴더 이름')); if (!name) return;
-  try { await api('POST', '/api/fs/mkdir', { path: state.filesPath + '/' + name }); openDir(state.filesPath); } catch (e) { toast(e.message); }
-};
+$('#btn-mkdir').onclick = () => fxNewItem('dir');
 $('#upload').onchange = (e) => { uploadFiles([...e.target.files]); e.target.value = ''; };
 $('#btn-search').onclick = search;
 $('#search-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
