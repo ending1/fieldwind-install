@@ -31,6 +31,7 @@ const Changes = require('./lib/changes');
 const Doctor = require('./lib/doctor');
 const Files = require('./lib/files');
 const FileOps = require('./lib/fileops');
+const Zip = require('./lib/zip');
 const History = require('./lib/history');
 const Lsp = require('./lib/lsp');
 const Models = require('./lib/models');
@@ -46,7 +47,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.41.0';
+const VERSION = '0.42.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1083,6 +1084,9 @@ async function handle(req, res) {
       case 'GET trash': return sendJson(res, 200, await FileOps.trashList());
       case 'POST trash-restore': return sendJson(res, 200, await FileOps.trashRestore(await readJson(req)));
       case 'POST trash-empty': return sendJson(res, 200, await FileOps.trashEmpty(await readJson(req)));
+      case 'POST zip': return sendJson(res, 201, await Zip.zipCreate(await readJson(req)));
+      case 'POST unzip': return sendJson(res, 201, await Zip.zipExtract(await readJson(req)));
+      case 'GET ziplist': return sendJson(res, 200, await Zip.zipList(p));
       case 'GET search': {
         const root = await safePath(p || CONFIG.defaultCwd);
         const sp = url.searchParams;

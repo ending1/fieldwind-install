@@ -156,6 +156,8 @@ function fxItemMenu(e) {
     { label: tr('복사'), key: 'Ctrl+C', fn: () => fxCut([full], false) },
     isDir && fx.clip ? { label: tr('이 폴더에 붙여넣기'), key: '', fn: () => fxPaste(full) } : null,
     { label: tr('복제'), sub: tr('같은 폴더에 사본을 만듭니다'), fn: () => fxDuplicate([full]) },
+    { label: tr('압축하기'), sub: tr('zip 파일로 묶습니다'), keep: true, fn: () => fxZip([full]) },
+    /\.zip$/i.test(e.name) ? { label: tr('압축 풀기'), sub: tr('"{name}" 폴더에 풉니다', { name: fxFreeName(fxStem(e.name)) }), fn: () => fxUnzip(full) } : null,
     { label: tr('이름 바꾸기'), key: 'F2', keep: true, fn: () => fxRename(e) },
     { label: tr('삭제'), key: 'Del', danger: true, fn: () => fxDelete([full]) },
     '-',
@@ -173,6 +175,7 @@ function fxSelMenu() {
     { label: tr('잘라내기'), key: 'Ctrl+X', disabled: !n, fn: () => fxCut(paths, true) },
     { label: tr('복사'), key: 'Ctrl+C', disabled: !n, fn: () => fxCut(paths, false) },
     { label: tr('복제'), disabled: !n, fn: () => fxDuplicate(paths) },
+    { label: tr('압축하기'), disabled: !n, keep: true, fn: () => fxZip(paths) },
     one ? { label: tr('이름 바꾸기'), key: 'F2', keep: true, fn: () => fxRename(one) } : null,
     { label: tr('삭제'), key: 'Del', danger: true, disabled: !n, fn: () => fxDelete(paths) },
     '-',
@@ -341,6 +344,66 @@ function fxNewItem(kind) {
   fx.view = () => [h('div', { class: 'sheet-title' }, kind === 'dir' ? tr('새 폴더') : tr('빈 파일 만들기')), h('div', { class: 'rename-box' }, input),
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: save }, tr('만들기')))];
   if (sheetKind === 'fx') renderSheet(); else openSheet('fx');
+}
+
+const fxStem = (n) => n.replace(/\.[^.]+$/, '') || n;
+// "name", or "name (2)" when the open folder has it (the bridge checks again).
+function fxFreeName(name) {
+  const taken = new Set(fx.entries.map((e) => e.name.toLowerCase()));
+  if (!taken.has(name.toLowerCase())) return name;
+  const dot = name.lastIndexOf('.'); const hasExt = dot > 0 && /\.zip$/i.test(name);
+  const stem = hasExt ? name.slice(0, dot) : name; const ext = hasExt ? name.slice(dot) : '';
+  for (let n = 2; n < 10000; n++) { const c = `${stem} (${n})${ext}`; if (!taken.has(c.toLowerCase())) return c; }
+  return name;
+}
+
+function fxZip(paths) {
+  const first = baseName(paths[0]);
+  const isFile = paths.length === 1 && fx.entries.some((e) => e.name === first && !fxIsDir(e));
+  const input = fxNameInput(fxFreeName((paths.length === 1 ? (isFile ? fxStem(first) : first) : baseName(fx.path)) + '.zip'), true);
+  const save = async () => {
+    let name = input.value.trim(); if (!name) return;
+    if (!/\.zip$/i.test(name)) name += '.zip';
+    closeSheet(); toast(tr('압축하는 중…'));
+    try {
+      const r = await api('POST', '/api/fs/zip', { paths, dest: fxJoin(fx.path, name) });
+      toast(tr('{name} ({size}, 파일 {n}개)을 만들었습니다', { name: baseName(r.path), size: fxSize(r.size), n: r.files }));
+      fxClearSel(); await refreshDir();
+    } catch (er) { toast(tr('압축하지 못했습니다') + ': ' + er.message); }
+  };
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); save(); } if (ev.key === 'Escape') closeSheet(); });
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('압축하기'), h('span', { class: 'muted' }, tr('{n}개 항목', { n: paths.length }))), h('div', { class: 'rename-box' }, input),
+    h('div', { class: 'sheet-note' }, tr('같은 폴더에 zip 파일을 만듭니다. 바로가기(링크)는 넣지 않습니다.')),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: save }, tr('압축하기')))];
+  if (sheetKind === 'fx') renderSheet(); else openSheet('fx');
+}
+
+async function fxUnzip(p) {
+  const dir = p.replace(/\/[^/]*$/, '');
+  if (fx.path !== dir) await openDir(dir); // the free name comes from that folder's list
+  const dest = fxJoin(dir, fxFreeName(fxStem(baseName(p))));
+  toast(tr('압축 푸는 중…'));
+  try {
+    const r = await api('POST', '/api/fs/unzip', { path: p, dest });
+    toast(tr('"{name}" 폴더에 파일 {n}개를 풀었습니다', { name: baseName(r.path), n: r.files }) + (r.skipped ? ' · ' + tr('폴더 밖을 가리키거나 링크인 {n}개는 건너뜀', { n: r.skipped }) : ''));
+    fxClearSel(); await refreshDir();
+  } catch (er) { toast(tr('압축을 풀지 못했습니다') + ': ' + er.message); }
+}
+
+// Opening a .zip: what is inside, and buttons to extract it or hand it to another app.
+function zipNote(p, sizeText) {
+  const box = h('div', { class: 'note open-note' });
+  const list = h('div', { class: 'sub mono fx-ziplist' }, tr('불러오는 중…'));
+  box.append(h('div', null, tr('zip 압축 파일') + sizeText), list,
+    h('button', { class: 'btn primary', onclick: () => { closeViewer(); fxUnzip(p); } }, tr('압축 풀기')),
+    h('button', { class: 'btn', onclick: () => openExternal(p) }, NATIVE ? tr('다른 앱으로 열기') : tr('내려받기')));
+  api('GET', '/api/fs/ziplist?' + q({ path: p })).then((r) => {
+    const shown = r.entries.filter((e) => !e.dir);
+    list.replaceChildren(...[h('div', null, tr('파일 {f}개 · 풀면 {size}', { f: shown.length + (r.count > r.entries.length ? '+' : ''), size: fxSize(r.size) }) + (r.encrypted ? ' · ' + tr('암호가 걸려 있어 여기서는 풀 수 없습니다') : '')),
+      ...shown.slice(0, 60).map((e) => h('div', null, e.name + '  ' + fxSize(e.size))),
+      shown.length > 60 ? h('div', null, tr('… 외 {n}개', { n: shown.length - 60 })) : null].filter(Boolean));
+  }).catch((e) => { list.textContent = e.message; });
+  return box;
 }
 
 async function fxProps(p) {

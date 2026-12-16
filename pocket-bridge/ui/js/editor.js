@@ -297,6 +297,7 @@ async function loadTab(t, size) {
       if (d && d.match) { t.kind = 'other'; show(extNote(d.match, p, () => { t.skipExt = true; loadTab(t, size); })); return; }
     }
     if (DOC_TEXT.test(p)) { await showDocText(t, p, sizeText, show, stale); return; }
+    if (/\.zip$/i.test(p)) { t.kind = 'other'; show(zipNote(p, sizeText)); return; } // explorer.js
     if (OTHER_APP.test(p)) { t.kind = 'other'; show(otherAppNote(tr('여기서는 볼 수 없는 형식입니다') + sizeText, p)); return; }
     const media = IMG.test(p) ? 'img' : VIDEO.test(p) ? 'video' : AUDIO.test(p) ? 'audio' : null;
     if (media) {

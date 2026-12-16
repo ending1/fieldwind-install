@@ -2,6 +2,22 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ "\"{name}\" 폴더에 파일 {n}개를 풀었습니다": "Extracted {n} files into the folder \"{name}\"",
+ "\"{name}\" 폴더에 풉니다": "Extracts into the folder \"{name}\"",
+ "zip 압축 파일": "zip archive",
+ "zip 파일로 묶습니다": "Packs it into a zip file",
+ "{name} ({size}, 파일 {n}개)을 만들었습니다": "Made {name} ({size}, {n} files)",
+ "… 외 {n}개": "… and {n} more",
+ "같은 폴더에 zip 파일을 만듭니다. 바로가기(링크)는 넣지 않습니다.": "Makes a zip file in the same folder. Shortcuts (symbolic links) are left out.",
+ "암호가 걸려 있어 여기서는 풀 수 없습니다": "password-protected: cannot be extracted here",
+ "압축 푸는 중…": "Extracting…",
+ "압축 풀기": "Extract",
+ "압축을 풀지 못했습니다": "Could not extract",
+ "압축하기": "Compress",
+ "압축하는 중…": "Compressing…",
+ "압축하지 못했습니다": "Could not compress",
+ "파일 {f}개 · 풀면 {size}": "{f} files · {size} extracted",
+ "폴더 밖을 가리키거나 링크인 {n}개는 건너뜀": "skipped {n} that point outside the folder or are links",
  "빈 파일 만들기": "New file",
  "(너무 많아 일부만 셌습니다)": "(too many: counted only part)",
  "Claude에게 이 파일을 가리킬 때": "To point Claude at this file",

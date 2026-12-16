@@ -289,6 +289,7 @@ body.files-open #pane-right { transform: none; }
 .fx-prop > .muted { flex: none; width: 92px; }
 .fx-prop > .mono { flex: 1; min-width: 0; word-break: break-all; font-family: var(--mono); font-size: 12px; }
 .fx-trash-row { gap: 8px; }
+.fx-ziplist { max-height: 40vh; overflow: auto; white-space: pre; font-size: 12px; align-self: stretch; }
 .fx-trash-row .sub { word-break: break-all; }
 .opt-row:disabled { opacity: .4; }
 .hit-text { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: pre-wrap; word-break: break-all; }
