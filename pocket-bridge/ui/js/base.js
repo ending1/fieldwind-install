@@ -84,6 +84,45 @@ function renderKeepOn() {
   $('#keepon-switch').classList.toggle('on', keepOn.enabled);
 }
 
+// 앱 검사 허용: for 30 minutes the app opens this screen to fw-inspect, so Claude (in Termux)
+// can see and use it without ADB. Claude could then press anything here, so turning it on
+// asks for the screen lock, like making approvals less strict does.
+const nativeInspect = Boolean(NATIVE && NATIVE.setInspect && NATIVE.inspectState);
+function inspectNow() { try { return JSON.parse(NATIVE.inspectState() || '{}'); } catch { return {}; } }
+function renderInspect() {
+  $('#btn-inspect').hidden = !nativeInspect;
+  if (!nativeInspect) return;
+  const s = inspectNow();
+  $('#inspect-switch').classList.toggle('on', Boolean(s.on));
+  $('#inspect-mini').textContent = s.on ? tr('{n}분 남음', { n: Math.max(1, Math.ceil((s.until - Date.now()) / 60000)) }) : '';
+}
+// The bridge keeps what fw-inspect needs; tell it again after it restarted, too.
+async function syncInspect() {
+  if (!nativeInspect) return;
+  const s = inspectNow();
+  try { if (s.on) await api('POST', '/api/inspect', { port: s.port, key: s.key, until: s.until }); else await api('DELETE', '/api/inspect'); }
+  catch { /* the next start or toggle tries again */ }
+}
+window.pocketInspectOff = () => { renderInspect(); syncInspect(); }; // the app: time is up
+async function toggleInspect() {
+  if (inspectNow().on) {
+    NATIVE.setInspect(false);
+    toast(tr('앱 검사를 껐습니다'));
+  } else {
+    if (!confirm(tr('앱 검사를 켜면 30분 동안 Claude가 fw-inspect 명령으로 이 앱 화면을 보고 누를 수 있습니다. 승인 카드는 누르지 못하게 막지만 완전한 차단은 아니니, 화면 확인이 필요한 작업에서만 켜세요.\n\n켤까요?'))) return;
+    const r = await confirmUser(tr('앱 검사 허용'), tr('30분 동안 Claude가 이 앱 화면을 조작할 수 있습니다'));
+    if (r.result !== 'ok' && r.result !== 'none') { toast(tr('확인하지 않아 켜지 않았습니다')); return; }
+    let s = {};
+    try { s = JSON.parse(NATIVE.setInspect(true) || '{}'); } catch { /* below */ }
+    if (!s.on) { toast(s.error === 'port' ? tr('포트 {port}를 다른 프로그램이 쓰고 있어 켜지 못했습니다', { port: s.port }) : tr('앱 검사를 켜지 못했습니다')); return; }
+    toast(tr('앱 검사를 켰습니다. 30분 뒤 저절로 꺼집니다.'));
+  }
+  renderInspect();
+  await syncInspect();
+}
+// Also re-sends the key while on: a missed report (or a restarted bridge) heals by itself.
+if (nativeInspect) setInterval(() => { renderInspect(); if (inspectNow().on) syncInspect(); }, 30000);
+
 // ------------------------------------------------------------------ utils
 
 function h(tag, attrs, ...kids) {

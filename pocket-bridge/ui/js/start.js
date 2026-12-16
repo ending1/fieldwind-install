@@ -15,6 +15,7 @@ async function start() {
   $('#root-select').replaceChildren(...state.info.roots.map((r) => h('option', { value: r }, r)));
   loadModels();
   fetchUsage();
+  syncInspect();
   resumeDebug();
   // A quiet look for a newer version at most twice a day; the drawer row shows "새 버전".
   if (Date.now() - Number(load('pocketUpdateAt') || 0) > 12 * 3600 * 1000) setTimeout(() => checkUpdate(true), 8000);
@@ -77,6 +78,7 @@ async function checkBridgeVersion() {
 $('#btn-confirm').onclick = () => { closeOverlays(); openSheet('confirm', $('#btn-confirm')); };
 $('#btn-lang').onclick = () => { closeOverlays(); openSheet('lang', $('#btn-lang')); };
 $('#lang-mini').textContent = LANG === 'en' ? 'English' : '한국어';
+$('#btn-inspect').onclick = () => toggleInspect();
 $('#btn-keepon').onclick = () => {
   keepOn.enabled = !keepOn.enabled;
   store('pocketKeepOn', keepOn.enabled ? '1' : '0');
@@ -383,5 +385,6 @@ $('#btn-tabs').onclick = () => { if (!state.tabs.length) return; showViewer(); a
 
 renderChips();
 renderKeepOn();
+renderInspect();
 renderConfirmRow();
 start();

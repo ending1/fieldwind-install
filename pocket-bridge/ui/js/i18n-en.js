@@ -985,6 +985,15 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "휴대폰에서 설치 페이지의 FieldWind.apk 를 받으세요.": "Get FieldWind.apk from the install page on your phone.",
  "휴지통으로 옮김 (이 대화에서 새로 만든 파일)": "moved to the trash (made in this conversation)",
  "＋ 를 눌러 터미널을 여세요.": "Tap ＋ to open a terminal.",
- "＋ 새 접속": "＋ New connection"
+ "＋ 새 접속": "＋ New connection",
+ "앱 검사 허용": "App inspection",
+ "{n}분 남음": "{n} min left",
+ "앱 검사를 껐습니다": "App inspection turned off",
+ "앱 검사를 켜면 30분 동안 Claude가 fw-inspect 명령으로 이 앱 화면을 보고 누를 수 있습니다. 승인 카드는 누르지 못하게 막지만 완전한 차단은 아니니, 화면 확인이 필요한 작업에서만 켜세요.\n\n켤까요?": "With app inspection on, for 30 minutes Claude can see and tap this app's screen with the fw-inspect command. Approval cards are guarded against taps, but not completely, so turn it on only for work that needs a look at the screen.\n\nTurn it on?",
+ "30분 동안 Claude가 이 앱 화면을 조작할 수 있습니다": "For 30 minutes Claude can use this app's screen",
+ "확인하지 않아 켜지 않았습니다": "Not confirmed, so not turned on",
+ "포트 {port}를 다른 프로그램이 쓰고 있어 켜지 못했습니다": "Could not turn it on: another program is using port {port}",
+ "앱 검사를 켜지 못했습니다": "Could not turn on app inspection",
+ "앱 검사를 켰습니다. 30분 뒤 저절로 꺼집니다.": "App inspection is on. It turns itself off in 30 minutes."
 }/*END*/);
 translateStatic();

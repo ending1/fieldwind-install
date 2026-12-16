@@ -423,5 +423,6 @@ module.exports = /*BEGIN*/{
  "휴대폰의 GitHub 설정을 저장했습니다 ({repo}, 비공개 저장소 확인). 이제 push / pull 을 쓸 수 있습니다.": "Saved the phone's GitHub settings ({repo}, private repository checked). You can now use push / pull.",
  "휴대폰이 받지 못했습니다": "The phone could not receive it",
  "휴대폰이 보내는 세션:": "Session the phone is sending:",
- "휴대폰이 설정을 저장하지 못했습니다": "The phone could not save the settings"
+ "휴대폰이 설정을 저장하지 못했습니다": "The phone could not save the settings",
+ "FieldWind 앱 화면(사용자가 이 대화를 보고 있는 휴대폰 앱)을 직접 봐야 하면 fw-inspect 명령을 쓰세요: fw-inspect shot(스크린샷), text, eval, click, type, key, scroll, wait. 사용법은 fw-inspect help. 사용자가 앱의 설정과 도구 > 앱 검사 허용을 켜야 동작하니, 꺼져 있다고 나오면 켜 달라고 부탁하세요. 앱의 승인 요청 카드(허용·거부 버튼)는 절대 누르지 마세요.": "If you need to see the FieldWind app screen (the phone app where the user is reading this conversation), use the fw-inspect command: fw-inspect shot (screenshot), text, eval, click, type, key, scroll, wait. See fw-inspect help. It works only while the user has Settings and tools > App inspection on in the app; if it says it is off, ask the user to turn it on. Never tap the app's approval cards (the Allow/Deny buttons)."
 }/*END*/;

@@ -43,8 +43,9 @@ const Handoff = require('./lib/handoff');
 const Native = require('./lib/native');
 const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
+const Inspect = require('./lib/inspect');
 
-const VERSION = '0.37.4';
+const VERSION = '0.38.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -141,7 +142,8 @@ class Session {
     const asUser = Boolean(CLAUDE_USER) && this.runAs === 'user';
     // Not root: "skip all permission checks" can be chosen later in the session too.
     if (asUser || !BRIDGE_IS_ROOT) args.push('--allow-dangerously-skip-permissions');
-    if (asUser) args.push('--append-system-prompt', I18n.tr(USER_NOTE));
+    // How to look at the app screen (fw-inspect), and for a user account what it cannot do.
+    args.push('--append-system-prompt', (asUser ? I18n.tr(USER_NOTE) + '\n\n' : '') + I18n.tr(Inspect.INSPECT_NOTE));
 
     // File checkpoints: lets the app list Claude's changes and put files back (rewind_files).
     const env = { ...process.env, DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true' };
@@ -767,6 +769,9 @@ async function handle(req, res) {
   if (method === 'GET' && url.pathname === '/api/doctor') return sendJson(res, 200, await Doctor.doctor());
   if (method === 'POST' && url.pathname === '/api/update/bridge') return sendJson(res, 200, await Update.updateBridge(Boolean((await readJson(req)).force)));
 
+  // --- 앱 검사 허용: the app's DevTools pass-through, for fw-inspect
+  if (url.pathname === '/api/inspect') return sendJson(res, 200, await Inspect.handle(method, () => readJson(req)));
+
   // --- language servers (completion, hover, errors in the editor)
   if (parts[1] === 'lsp' && parts.length === 3) return sendJson(res, 200, await Lsp.handleLsp(method, parts[2], method === 'POST' ? await readJson(req) : {}));
 
@@ -1120,6 +1125,7 @@ process.on('SIGINT', shutdown);
 
 Native.init();
 require('./lib/guard').init(); // Claude may not read the bridge token or saved DB passwords
+Inspect.installCli(); // fw-inspect: Claude looks at the app screen while 앱 검사 허용 is on
 initRoots().then(() => {
   if (!ROOTS.length) { log('no usable roots in', CONFIG.roots.join(':')); process.exit(1); }
   try { fs.mkdirSync(CONFIG.inbox, { recursive: true }); } catch (e) { log('inbox:', e.message); }
