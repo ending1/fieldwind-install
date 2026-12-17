@@ -10,6 +10,9 @@ This is an unofficial personal project, not affiliated with Anthropic.
 
 The app, the installer and the guides are in English when the phone's language is not Korean. You can also pick the language in the app under Settings and tools > Language · 언어.
 
+
+> **New to programming?** There is a beginner install guide in Korean ([docs/EASY.md](docs/EASY.md)), and the app has an **easy mode** with starter examples. (A paid Claude subscription is needed.)
+
 ## Videos
 
 The videos are in Korean.
