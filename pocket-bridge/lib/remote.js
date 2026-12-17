@@ -12,6 +12,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { CONFIG, HttpError, ROOTS, inRoots } = require('./core');
+const Legacy = require('./legacy');
 
 const SMALL = 5 * 1024 * 1024; // bigger asks first
 const MAX = 500 * 1024 * 1024;
@@ -57,25 +58,46 @@ const NAME_OK = /^[\p{L}\p{N}_.@-][\p{L}\p{N}_.@ -]{0,63}$/u; // Korean names to
 const HOST_OK = /^[\w.:\-[\]]{1,255}$/;
 const USER_OK = /^[\w.@-]{1,64}$/;
 
+// Options per server, also for ~/.ssh/config ones: auth ('key' | 'password'), legacy (old
+// AIX/Solaris SSH: ssh-rsa, SHA1 key exchange, CBC), jump (ProxyJump), encoding ('euc-kr' when
+// the server's file names are EUC-KR; found by itself the first time a listing is not UTF-8).
+const prefsFile = () => path.join(stateDir(), 'prefs.json');
+const JUMP_OK = /^[\w.@:,\-[\]]{1,255}$/;
+
 function hosts() {
+  const prefs = readJson(prefsFile(), {});
   const saved = readJson(hostsFile(), []).map((x) => ({ ...x, from: 'app' }));
   const cfg = configHosts().filter((c) => !saved.some((s) => s.name === c.name));
   const key = keyInfo();
-  return { hosts: [...saved, ...cfg], key, cache: cacheDir() };
+  return { hosts: [...saved, ...cfg].map((x) => ({ ...x, ...(prefs[x.name] || {}), loggedIn: PASSWORDS.has(x.name) })), key, cache: cacheDir() };
 }
 
-function addHost({ name, host, user, port } = {}) {
+function setPrefs({ name, auth, legacy, jump, encoding } = {}) {
+  const prefs = readJson(prefsFile(), {});
+  const cur = prefs[name] || {};
+  if (auth != null) { if (!['key', 'password'].includes(auth)) throw new HttpError(400, 'auth: key or password'); cur.auth = auth; }
+  if (legacy != null) cur.legacy = Boolean(legacy);
+  if (jump != null) { jump = String(jump).trim(); if (jump && !JUMP_OK.test(jump)) throw new HttpError(400, 'bad jump host'); cur.jump = jump || undefined; }
+  if (encoding != null) { if (!['utf-8', 'euc-kr', ''].includes(encoding)) throw new HttpError(400, 'encoding: utf-8 or euc-kr'); cur.encoding = encoding || undefined; }
+  prefs[name] = cur; writeJson(prefsFile(), prefs);
+  return { ok: true, prefs: cur };
+}
+
+function addHost({ name, host, user, port, auth, legacy, jump, encoding } = {}) {
   name = String(name || host || '').trim(); host = String(host || '').trim(); user = String(user || '').trim();
   port = port ? Number(port) : 22;
   if (!NAME_OK.test(name) || !HOST_OK.test(host) || (user && !USER_OK.test(user)) || !(port > 0 && port < 65536)) throw new HttpError(400, 'bad server: name, host, user or port');
   const list = readJson(hostsFile(), []).filter((x) => x.name !== name);
   list.push({ name, host, user: user || undefined, port });
   writeJson(hostsFile(), list);
+  setPrefs({ name, auth: auth || 'key', legacy: Boolean(legacy), jump: jump || '', encoding: encoding || '' });
   return { ok: true };
 }
 
 function removeHost({ name } = {}) {
   writeJson(hostsFile(), readJson(hostsFile(), []).filter((x) => x.name !== name));
+  const prefs = readJson(prefsFile(), {}); delete prefs[name]; writeJson(prefsFile(), prefs);
+  PASSWORDS.delete(name);
   return { ok: true };
 }
 
@@ -85,32 +107,74 @@ function findHost(name) {
   return h;
 }
 
+// ---------------------------------------------------------------- password (memory only)
+// Servers that refuse keys (public sector rules): the password is kept in memory until the
+// bridge restarts and handed to ssh by an askpass helper (SSH_ASKPASS_REQUIRE=force), never
+// written to disk or put on a command line.
+const PASSWORDS = new Map();
+
+function askpassFile() {
+  const f = path.join(stateDir(), 'askpass.sh');
+  if (!fs.existsSync(f)) {
+    const sh = process.env.PREFIX && fs.existsSync(path.join(process.env.PREFIX, 'bin', 'sh')) ? path.join(process.env.PREFIX, 'bin', 'sh') : '/bin/sh';
+    fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(f, `#!${sh}\nprintf '%s\\n' "$FW_SSH_PASS"\n`, { mode: 0o700 });
+  }
+  return f;
+}
+
+// `sftp -b` turns BatchMode on for ssh, which turns askpass off: this ssh puts BatchMode=no first.
+function sshNoBatchFile() {
+  const f = path.join(stateDir(), 'ssh-nobatch.sh');
+  if (!fs.existsSync(f)) {
+    const sh = process.env.PREFIX && fs.existsSync(path.join(process.env.PREFIX, 'bin', 'sh')) ? path.join(process.env.PREFIX, 'bin', 'sh') : '/bin/sh';
+    fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(f, `#!${sh}\nexec ssh -o BatchMode=no "$@"\n`, { mode: 0o700 });
+  }
+  return f;
+}
+
+async function login({ host, pass } = {}) {
+  const h = findHost(host);
+  if (!pass) throw new HttpError(400, 'password needed');
+  PASSWORDS.set(h.name, String(pass));
+  try { await sftp(h, [['pwd']]); } catch (e) { PASSWORDS.delete(h.name); throw e; }
+  return { ok: true };
+}
+
+function logout({ host } = {}) { return { ok: true, had: PASSWORDS.delete(host) }; }
+
 // ---------------------------------------------------------------- key
 
 function keyInfo() {
+  const keys = [];
   for (const k of ['id_ed25519', 'id_ecdsa', 'id_rsa']) {
     const f = path.join(sshDir(), k + '.pub');
-    try { return { exists: true, file: f, pub: fs.readFileSync(f, 'utf8').trim() }; } catch { /* next */ }
+    try { keys.push({ type: k.slice(3), file: f, pub: fs.readFileSync(f, 'utf8').trim() }); } catch { /* none */ }
   }
-  return { exists: false };
+  return keys.length ? { exists: true, file: keys[0].file, pub: keys[0].pub, keys } : { exists: false, keys };
 }
 
 // A key for this phone, without a passphrase (the bridge cannot type one): ~/.ssh/id_ed25519.
-async function makeKey() {
-  const k = keyInfo(); if (k.exists) return k;
+// rsa: for old servers (OpenSSH before 6.5, SunSSH) that do not know ed25519.
+async function makeKey({ type } = {}) {
+  const rsa = type === 'rsa';
   const dir = sshDir();
+  const file = path.join(dir, rsa ? 'id_rsa' : 'id_ed25519');
+  if (fs.existsSync(file + '.pub')) return keyInfo();
+  if (!rsa) { const k = keyInfo(); if (k.exists) return k; }
   await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-  const r = await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'fieldwind@' + os.hostname(), '-f', path.join(dir, 'id_ed25519')], null, RUN_MS);
+  const r = await run('ssh-keygen', ['-q', '-t', rsa ? 'rsa' : 'ed25519', ...(rsa ? ['-b', '3072'] : []), '-N', '', '-C', 'fieldwind@' + os.hostname(), '-f', file], null, RUN_MS);
   if (r.code) throw new HttpError(500, 'ssh-keygen: ' + r.err.trim());
   return keyInfo();
 }
 
 // ---------------------------------------------------------------- sftp
 
-function run(cmd, args, input, ms) {
+function run(cmd, args, input, ms, env) {
   return new Promise((resolve) => {
-    const p = execFile(cmd, args, { timeout: ms, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C.UTF-8' } }, (err, out, errOut) => {
-      resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, out: String(out || ''), err: String(errOut || (err && err.code === 'ENOENT' ? cmd + ' is not installed (pkg install openssh)' : err ? err.message : '')) });
+    const p = execFile(cmd, args, { timeout: ms, maxBuffer: 16 * 1024 * 1024, encoding: 'buffer', env: { ...process.env, LC_ALL: 'C.UTF-8', ...(env || {}) } }, (err, out, errOut) => {
+      resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, out: out || Buffer.alloc(0), err: String(errOut || '') || (err && err.code === 'ENOENT' ? cmd + ' is not installed (pkg install openssh)' : err ? err.message : '') });
     });
     if (input != null) p.stdin.end(input); else p.stdin.end();
   });
@@ -122,25 +186,83 @@ function q(p) {
   return '"' + p.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 }
 
-function sshArgs(h) {
+// Batch lines: arrays of words; R(path) is a server path (in the server's encoding), L(path) a
+// path on this phone (UTF-8), plain strings are sftp words.
+const R = (p) => ({ r: p });
+const L = (p) => ({ l: p });
+function batch(h, lines) {
+  const euc = h.encoding === 'euc-kr';
+  const parts = [];
+  for (const line of lines) {
+    line.forEach((w, i) => {
+      if (i) parts.push(Buffer.from(' '));
+      if (typeof w === 'string') parts.push(Buffer.from(w));
+      else if (w.r != null) parts.push(euc ? Legacy.encodeEucKr(q(w.r)) : Buffer.from(q(w.r)));
+      else parts.push(Buffer.from(q(w.l)));
+    });
+    parts.push(Buffer.from('\n'));
+  }
+  return Buffer.concat(parts);
+}
+
+const LEGACY_OPTS = ['HostKeyAlgorithms=+ssh-rsa', 'PubkeyAcceptedAlgorithms=+ssh-rsa', 'KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1,diffie-hellman-group-exchange-sha1', 'Ciphers=+aes128-cbc,aes256-cbc,3des-cbc'];
+
+const shq = (x) => "'" + String(x).replace(/'/g, "'\\''") + "'";
+
+// The options shared by the connection and its jump hop: test ssh folder, password or batch, old servers.
+function baseArgs(h) {
   const a = [];
   if (process.env.POCKET_SSH_DIR) { const d = sshDir(); a.push('-F', fs.existsSync(path.join(d, 'config')) ? path.join(d, 'config') : '/dev/null', '-o', 'UserKnownHostsFile=' + path.join(d, 'known_hosts'), '-o', 'IdentitiesOnly=yes'); for (const k of ['id_ed25519', 'id_ecdsa', 'id_rsa']) if (fs.existsSync(path.join(d, k))) a.push('-i', path.join(d, k)); }
-  a.push('-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=15');
+  const pw = PASSWORDS.has(h.name);
+  // With a password: no BatchMode (it turns off askpass); one try, so a wrong one fails fast.
+  a.push(...(pw ? ['-o', 'NumberOfPasswordPrompts=1', '-o', 'PreferredAuthentications=keyboard-interactive,password,publickey'] : ['-o', 'BatchMode=yes']));
+  a.push('-o', 'ConnectTimeout=15', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4');
+  if (h.legacy) for (const o of LEGACY_OPTS) a.push('-o', o);
+  return a;
+}
+
+function sshArgs(h) {
+  const a = baseArgs(h);
+  // The jump hop as a ProxyCommand (not ProxyJump): it gets the same options (key folder,
+  // password, old-server algorithms). user@host:port
+  if (h.jump) {
+    const m = /^(?:([^@]+)@)?([^:@]+|\[[^\]]+\])(?::(\d+))?$/.exec(h.jump);
+    if (!m) throw new HttpError(400, 'bad jump host: ' + h.jump);
+    const pw = PASSWORDS.has(h.name);
+    const hop = ['ssh', ...(pw ? ['-o', 'BatchMode=no'] : []), ...baseArgs(h), ...(m[3] ? ['-p', m[3]] : []), ...(m[1] ? ['-l', m[1]] : []), '-W', '%h:%p', m[2].replace(/^\[|\]$/g, '')];
+    a.push('-o', 'ProxyCommand=' + hop.map((x) => (x === '%h:%p' ? x : shq(x.replace(/%/g, '%%')))).join(' '));
+    a.push('-o', 'ProxyJump=none');
+  }
   if (h.from === 'app') { if (h.port && h.port !== 22) a.push('-o', 'Port=' + h.port); if (h.user) a.push('-o', 'User=' + h.user); }
   return a;
 }
 
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
+// The server's output: UTF-8, else EUC-KR (old Korean servers); the first time a server's
+// listing is EUC-KR it is remembered, so its paths are sent in EUC-KR from then on.
+function decodeOut(h, buf) {
+  if (h.encoding === 'euc-kr') return Legacy.decodeEucKr(buf);
+  try { return UTF8.decode(buf); } catch { /* not UTF-8 */ }
+  try { const t = Legacy.decodeEucKr(buf, true); setPrefs({ name: h.name, encoding: 'euc-kr' }); h.encoding = 'euc-kr'; return t; } catch { return buf.toString('utf8'); }
+}
+
 async function sftp(h, lines, ms = RUN_MS) {
-  const r = await run('sftp', ['-b', '-', ...sshArgs(h), h.from === 'app' ? h.host : h.name], lines.join('\n') + '\n', ms);
+  const env = PASSWORDS.has(h.name) ? { SSH_ASKPASS: askpassFile(), SSH_ASKPASS_REQUIRE: 'force', DISPLAY: process.env.DISPLAY || ':0', FW_SSH_PASS: PASSWORDS.get(h.name) } : null;
+  const r = await run('sftp', [...(env ? ['-S', sshNoBatchFile()] : []), '-b', '-', ...sshArgs(h), h.from === 'app' ? h.host : h.name], batch(h, lines), ms, env);
+  const out = decodeOut(h, r.out);
   if (r.code) {
-    const msg = (r.err || r.out).split('\n').filter((l) => l && !/^sftp>/.test(l)).slice(-4).join('\n').trim() || 'sftp failed';
-    if (/Permission denied|publickey|Too many authentication/i.test(msg)) throw new HttpError(401, msg, { auth: true });
+    const msg = (r.err || out).split('\n').filter((l) => l && !/^sftp>/.test(l)).slice(-4).join('\n').trim() || 'sftp failed';
+    if (/Permission denied \(|Too many authentication|Authentication failed|no matching (host key|key exchange|cipher)/i.test(msg)) {
+      const legacy = /no matching (host key|key exchange|cipher)|no mutual signature/i.test(msg);
+      throw new HttpError(legacy ? 502 : 401, msg, legacy ? { legacy: true } : { auth: true, password: PASSWORDS.has(h.name) });
+    }
+    if (/Permission denied/i.test(msg)) throw new HttpError(403, msg, { perm: true });
     if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(msg)) throw new HttpError(502, msg, { hostKey: true });
     if (/No such file|not found/i.test(msg)) throw new HttpError(404, msg);
-    if (/Could not resolve|Connection (refused|timed out)|Network is unreachable|timed out/i.test(msg)) throw new HttpError(502, msg, { network: true });
+    if (/Could not resolve|Connection (refused|timed out|closed by)|Network is unreachable|timed out|Broken pipe|Connection reset/i.test(msg)) throw new HttpError(502, msg, { network: true });
     throw new HttpError(500, msg);
   }
-  return r.out;
+  return out;
 }
 
 const MON = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
@@ -164,16 +286,26 @@ function parseLs(out) {
   return entries;
 }
 
+// Two listings in one connection: `ls -lan` is formatted by sftp itself (C locale: dates parse
+// on every server, also Solaris and Korean ones), `ls -la` only gives the owner names.
 async function ls({ host, path: dir } = {}) {
   const h = findHost(host);
   const lines = [];
-  if (dir) lines.push('cd ' + q(dir));
-  lines.push('pwd', 'ls -la');
+  if (dir) lines.push(['cd', R(dir)]);
+  lines.push(['pwd'], ['ls', '-la'], ['ls', '-lan']);
   const out = await sftp(h, lines);
   const pm = /Remote working directory: (.*)/.exec(out);
-  const entries = parseLs(out);
-  // links to folders: sftp does not say; a link without a dot in its name is likely a folder
-  return { host: h.name, path: pm ? pm[1].trim() : (dir || '.'), entries };
+  const i = out.lastIndexOf('sftp> ls -lan');
+  const named = i > 0 ? out.slice(0, i) : '';
+  const entries = parseLs(i > 0 ? out.slice(i) : out);
+  const owners = new Map();
+  for (const ln of named.split('\n')) {
+    const t = ln.trim().split(/\s+/);
+    if (t.length < 9 || !/^[dlcbps-][rwx-]/.test(t[0])) continue;
+    for (const e of entries) if (ln.endsWith(' ' + e.name) || ln.includes(' ' + e.name + ' -> ')) owners.set(e.name, t[2]);
+  }
+  for (const e of entries) { e.owner = owners.get(e.name) || e.owner; e.name = unvisName(h, e.name); if (e.target) e.target = unvisName(h, e.target); }
+  return { host: h.name, path: pm ? pm[1].trim() : (dir || '.'), entries, encoding: h.encoding || 'utf-8' };
 }
 
 function localFor(h, rpath) {
@@ -183,14 +315,14 @@ function localFor(h, rpath) {
 }
 
 async function statRemote(h, rpath) {
-  const out = await sftp(h, ['ls -ln ' + q(rpath)]);
+  const out = await sftp(h, [['ls', '-ln', R(rpath)]]); // one file: numbers only (owner as uid)
   const e = parseLs(out)[0];
   if (!e) throw new HttpError(404, 'not found: ' + rpath);
   return e;
 }
 
 // Copies a server file here. big: the user said yes to a file over 5 MB.
-async function get({ host, path: rpath, big } = {}) {
+async function get({ host, path: rpath, big, overwrite } = {}) {
   const h = findHost(host);
   if (!rpath || !rpath.startsWith('/')) throw new HttpError(400, 'absolute server path needed');
   const st = await statRemote(h, rpath);
@@ -199,20 +331,21 @@ async function get({ host, path: rpath, big } = {}) {
   if (st.size > SMALL && !big) throw new HttpError(409, 'big file', { tooBig: true, size: st.size });
   const local = localFor(h, rpath);
   // Edits saved here but not put back (no network then): not overwritten unless asked.
-  if (!big && !arguments[0].overwrite && info(local) && info(local).editable) {
+  const was = info(local);
+  if (!big && !overwrite && was && was.editable) {
     let mine = null; let orig = null;
     try { mine = await fsp.readFile(local); orig = await fsp.readFile(origOf(local)); } catch { /* one is missing */ }
-    if (mine && orig && Buffer.compare(mine, orig) !== 0) throw new HttpError(409, 'this copy has edits not on the server yet', { unpushed: true, local });
+    if ((mine && orig && Buffer.compare(mine, orig) !== 0) || was.pending) throw new HttpError(409, 'this copy has edits not on the server yet', { unpushed: true, local, pending: Boolean(was.pending), backup: was.lastBak || null });
   }
   await fsp.mkdir(path.dirname(local), { recursive: true });
   const tmp = local + '.fw-part';
-  await sftp(h, ['get ' + q(rpath) + ' ' + q(tmp)], Math.max(RUN_MS, st.size / 50000));
+  await sftp(h, [['get', R(rpath), L(tmp)]], Math.max(RUN_MS, st.size / 50000));
   await fsp.rename(tmp, local);
   if (st.size <= SMALL) { await fsp.mkdir(path.dirname(origOf(local)), { recursive: true, mode: 0o700 }); await fsp.copyFile(local, origOf(local)); }
   const meta = readJson(metaFile(), {});
-  meta[local] = { host: h.name, path: rpath, size: st.size, got: Date.now(), editable: st.size <= SMALL };
+  meta[local] = { host: h.name, path: rpath, size: st.size, got: Date.now(), editable: st.size <= SMALL, owner: st.owner, perms: st.perms, lastBak: was ? was.lastBak : undefined };
   writeJson(metaFile(), meta);
-  return { local, size: st.size, editable: st.size <= SMALL };
+  return { local, size: st.size, editable: st.size <= SMALL, owner: st.owner, perms: st.perms };
 }
 
 function info(local) {
@@ -220,28 +353,92 @@ function info(local) {
   return m ? { ...m, local } : null;
 }
 
-// Puts the local copy back. Refused (409) when the server file is no longer the copy we took,
-// unless force; the server's current text comes back for a diff.
-async function push({ local, force } = {}) {
+function setMeta(local, patch) {
+  const meta = readJson(metaFile(), {});
+  if (meta[local]) { meta[local] = { ...meta[local], ...patch }; writeJson(metaFile(), meta); }
+}
+
+// sftp prints bytes that are not text in this locale as \ooo (octal); back to bytes, then UTF-8,
+// else EUC-KR (remembered for this server, so paths go back in EUC-KR).
+function unvisName(h, name) {
+  if (!/\\[0-7]{3}/.test(name)) return name;
+  const bytes = [];
+  for (let i = 0; i < name.length; i++) {
+    const m = /^\\([0-7]{3})/.exec(name.slice(i, i + 4));
+    if (m) { bytes.push(parseInt(m[1], 8)); i += 3; continue; }
+    if (name[i] === '\\' && name[i + 1] === '\\') { bytes.push(0x5c); i++; continue; }
+    for (const b of Buffer.from(name[i])) bytes.push(b);
+  }
+  const buf = Buffer.from(bytes);
+  if (h.encoding !== 'euc-kr') { try { return UTF8.decode(buf); } catch { /* EUC-KR? */ } }
+  try { const t = Legacy.decodeEucKr(buf, true); if (h.encoding !== 'euc-kr') { setPrefs({ name: h.name, encoding: 'euc-kr' }); h.encoding = 'euc-kr'; } return t; } catch { return name; }
+}
+
+const stamp = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
+const decodeText = (b) => { try { return UTF8.decode(b); } catch { try { return Legacy.decodeEucKr(b, true); } catch { return b.toString('utf8'); } } };
+
+// Puts the local copy back, safely:
+// 1. takes the server's current file; refused (409) if it is not the copy we opened (unless
+//    force), except the half-written one our own cut-off upload left (pending);
+// 2. leaves it on the server as <name>.fw-<time>.bak (the previous such backup is removed);
+//    no backup possible (folder not writable): 409 unless noBackup;
+// 3. puts the file (in place: owner and mode stay), reads it back and compares;
+// 4. different, or the upload failed: puts the backup content back.
+async function push({ local, force, noBackup } = {}) {
   const m = info(local);
   if (!m) throw new HttpError(404, 'not a server copy');
   if (!m.editable) throw new HttpError(400, 'big files are read only');
   const h = findHost(m.host);
-  const now = path.join(path.dirname(origOf(local)), path.basename(origOf(local)) + '.now');
+  const work = path.join(path.dirname(origOf(local)), path.basename(origOf(local)));
+  const now = work + '.now'; const back = work + '.back';
+  const mine = await fsp.readFile(local);
+  let cur = null;
+  try { await sftp(h, [['get', R(m.path), L(now)]]); cur = await fsp.readFile(now); } catch (e) { if (e.status !== 404) throw e; }
+  await fsp.rm(now, { force: true });
   if (!force) {
-    try { await sftp(h, ['get ' + q(m.path) + ' ' + q(now)]); } catch (e) { if (e.status !== 404) throw e; }
-    let same = false;
-    try { same = Buffer.compare(await fsp.readFile(now), await fsp.readFile(origOf(local))) === 0; } catch { same = false; }
-    if (!same) {
-      let theirs = null; try { const b = await fsp.readFile(now); if (b.length <= SMALL) theirs = b.toString('utf8'); } catch { /* deleted there */ }
-      await fsp.rm(now, { force: true });
-      throw new HttpError(409, 'the server file changed since it was opened', { remoteChanged: true, theirs, deleted: theirs == null });
-    }
-    await fsp.rm(now, { force: true });
+    let orig = null; try { orig = await fsp.readFile(origOf(local)); } catch { /* none */ }
+    const same = cur && orig && Buffer.compare(cur, orig) === 0;
+    const ours = m.pending && cur && cur.length <= mine.length && Buffer.compare(cur, mine.subarray(0, cur.length)) === 0;
+    if (!same && !ours) throw new HttpError(409, 'the server file changed since it was opened', { remoteChanged: true, theirs: cur && cur.length <= SMALL ? decodeText(cur) : null, deleted: !cur });
   }
-  await sftp(h, ['put ' + q(local) + ' ' + q(m.path)], RUN_MS * 2);
+  // The backup is what the server has now (after a cut-off upload: the backup made before it).
+  let bak = null;
+  const source = m.pending && m.lastBak ? null : cur;
+  if (source && source.length) {
+    bak = m.path + '.fw-' + stamp() + '.bak';
+    await fsp.writeFile(back, source, { mode: 0o600 });
+    try { await sftp(h, [['put', L(back), R(bak)]]); }
+    catch (e) {
+      await fsp.rm(back, { force: true });
+      if (!noBackup) throw new HttpError(409, 'no backup could be made on the server: ' + e.message, { backupFailed: true, perm: e.status === 403 });
+      bak = null;
+    }
+    await fsp.rm(back, { force: true });
+  } else if (m.pending && m.lastBak) bak = m.lastBak;
+  setMeta(local, { pending: true, lastBak: bak || m.lastBak });
+  try { await sftp(h, [['put', L(local), R(m.path)]], RUN_MS * 2); }
+  catch (e) {
+    if (e.status === 403) { // nothing changed on the server: the backup just made is not needed
+      if (bak && bak !== m.lastBak) { try { await sftp(h, [['rm', R(bak)]]); } catch { /* leave it */ } }
+      setMeta(local, { pending: false, lastBak: m.lastBak });
+      throw new HttpError(403, e.message, { perm: true, owner: m.owner, perms: m.perms }); }
+    throw new HttpError(502, 'the upload did not finish: ' + e.message, { pending: true, backup: bak, network: Boolean(e.extra && e.extra.network) });
+  }
+  // read it back
+  let ok = false;
+  try { await sftp(h, [['get', R(m.path), L(now)]]); ok = Buffer.compare(await fsp.readFile(now), mine) === 0; } catch { ok = false; }
+  await fsp.rm(now, { force: true });
+  if (!ok) {
+    let restored = false;
+    if (cur) { try { await fsp.writeFile(back, cur, { mode: 0o600 }); await sftp(h, [['put', L(back), R(m.path)]]); restored = true; } catch { /* still pending */ } await fsp.rm(back, { force: true }); }
+    if (restored) setMeta(local, { pending: false });
+    throw new HttpError(502, 'the file on the server did not match after the upload', { verifyFailed: true, restored, backup: bak });
+  }
   await fsp.copyFile(local, origOf(local));
-  return { ok: true, host: m.host, path: m.path };
+  // only the newest backup stays (the older one is removed after a good upload)
+  if (bak && m.lastBak && m.lastBak !== bak) { try { await sftp(h, [['rm', R(m.lastBak)]]); } catch { /* gone already */ } }
+  setMeta(local, { pending: false, lastBak: bak || m.lastBak });
+  return { ok: true, host: m.host, path: m.path, backup: bak };
 }
 
-module.exports = { hosts, addHost, removeHost, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q };
+module.exports = { hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };

@@ -51,7 +51,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.47.0';
+const VERSION = '0.47.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1089,10 +1089,13 @@ async function handle(req, res) {
       case 'GET hosts': return sendJson(res, 200, Remote.hosts());
       case 'POST hosts': return sendJson(res, 200, Remote.addHost(await readJson(req)));
       case 'POST remove-host': return sendJson(res, 200, Remote.removeHost(await readJson(req)));
-      case 'POST key': return sendJson(res, 200, await Remote.makeKey());
+      case 'POST key': return sendJson(res, 200, await Remote.makeKey(await readJson(req)));
+      case 'POST prefs': return sendJson(res, 200, Remote.setPrefs(await readJson(req)));
+      case 'POST login': return sendJson(res, 200, await Remote.login(await readJson(req)));
+      case 'POST logout': return sendJson(res, 200, Remote.logout(await readJson(req)));
       case 'GET ls': return sendJson(res, 200, await Remote.ls({ host: sp.get('host'), path: sp.get('path') || '' }));
       case 'POST get': return sendJson(res, 200, await Remote.get(await readJson(req)));
-      case 'POST push': { const b = await readJson(req); return sendJson(res, 200, await Remote.push({ local: await safePath(b.local), force: b.force === true })); }
+      case 'POST push': { const b = await readJson(req); return sendJson(res, 200, await Remote.push({ local: await safePath(b.local), force: b.force === true, noBackup: b.noBackup === true })); }
       case 'GET info': return sendJson(res, 200, { info: Remote.info(await safePath(sp.get('path'))) });
       default: throw new HttpError(404, 'not found');
     }

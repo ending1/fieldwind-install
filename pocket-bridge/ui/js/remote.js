@@ -1,19 +1,21 @@
 // FieldWind: files on servers (SFTP, lib/remote.js). Servers sheet, folder tab, open a server
 // file (a copy under ~/remote/<server>/; saving puts it back if the server still has what we took).
 
+let rmHostsCache = null;
 const RM_LOG = /\.(log|out|txt\.\d+|log\.\d+)$|catalina|nohup/i;
 
 async function openRemote(anchor) {
   let r;
-  try { r = await api('GET', '/api/remote/hosts'); } catch (e) { toast(e.message); return; }
+  try { r = await api('GET', '/api/remote/hosts'); rmHostsCache = r.hosts; } catch (e) { toast(e.message); return; }
   const row = (main, sub, onclick, extra) => h('div', { class: 'svc-row fx-place' }, h('span', { class: 'icon' }, '🖥'),
     h('div', { class: 'grow', onclick }, h('div', { class: 'main' }, main), sub ? h('div', { class: 'sub mono' }, sub) : null), extra || null);
   const addr = (x) => (x.user ? x.user + '@' : '') + (x.hostName || x.host) + (x.port && x.port !== 22 ? ':' + x.port : '');
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버 (SFTP)')),
-    ...(r.hosts.length ? r.hosts.map((x) => row(x.name, addr(x) + (x.from === 'config' ? ' · ~/.ssh/config' : ''), () => { closeSheet(); rmBrowse(x.name, load('pocketRmDir:' + x.name) || ''); },
-      x.from === 'app' ? h('button', { class: 'btn small', title: tr('목록에서 빼기'), onclick: async () => { if (!confirm(tr("'{n}' 서버를 목록에서 뺄까요?", { n: x.name }))) return; await api('POST', '/api/remote/remove-host', { name: x.name }); closeSheet(); openRemote(); } }, '✕') : null))
+    ...(r.hosts.length ? r.hosts.map((x) => row(x.name, addr(x) + (x.from === 'config' ? ' · ~/.ssh/config' : '') + rmTags(x), () => { closeSheet(); rmBrowse(x.name, load('pocketRmDir:' + x.name) || ''); },
+      h('button', { class: 'btn small', title: tr('설정'), onclick: () => rmAddHost(x) }, '⚙')))
       : [h('div', { class: 'sheet-note' }, tr('아직 서버가 없습니다. "서버 추가"를 누르세요.'))]),
     h('div', { class: 'sheet-note' }, r.key.exists ? tr('이 휴대폰의 SSH 키로 접속합니다. 처음 접속하는 서버는 "키 등록"부터 하세요.') : tr('SSH 키가 아직 없습니다. "키 등록"에서 만들 수 있습니다.')),
+    h('div', { class: 'sheet-note' }, tr('안 되는 것: sudo가 필요한 파일(root·tomcat 소유), OTP·메뉴를 거치는 접근제어 게이트웨이. 이런 곳은 터미널에서 ssh로 하세요.')),
     h('div', { class: 'sheet-btns' },
       h('button', { class: 'btn', onclick: () => rmKeySheet(null) }, tr('키 등록')),
       h('button', { class: 'btn', onclick: () => rmAddHost() }, tr('서버 추가')),
@@ -21,18 +23,57 @@ async function openRemote(anchor) {
   openSheet('fx', anchor);
 }
 
-function rmAddHost() {
+const rmTags = (x) => [x.auth === 'password' ? ' · ' + tr('비밀번호') + (x.loggedIn ? ' ✓' : '') : '', x.legacy ? ' · ' + tr('옛 서버') : '', x.jump ? ' · ' + tr('경유') + ' ' + x.jump : '', x.encoding === 'euc-kr' ? ' · EUC-KR' : ''].join('');
+
+// Add a server, or change one (⚙): how it logs in, old-server compatibility, jump host, file names.
+function rmAddHost(x) {
+  const edit = Boolean(x);
   const f = (ph, extra) => h('input', { class: 'sheet-input', placeholder: ph, autocapitalize: 'off', spellcheck: 'false', ...(extra || {}) });
-  const name = f(tr('이름 (예: 운영WAS1)')); const host = f(tr('주소 (예: 10.0.0.5)')); const user = f(tr('계정 (예: jeus)')); const port = f(tr('포트 (기본 22)'), { inputmode: 'numeric' });
+  const name = f(tr('이름 (예: 운영WAS1)'), { value: edit ? x.name : '' }); const host = f(tr('주소 (예: 10.0.0.5)'), { value: edit ? x.host : '' });
+  const user = f(tr('계정 (예: jeus)'), { value: edit && x.user ? x.user : '' }); const port = f(tr('포트 (기본 22)'), { inputmode: 'numeric', value: edit && x.port && x.port !== 22 ? String(x.port) : '' });
+  const jump = f(tr('경유 서버 (예: admin@10.0.0.1:22, 없으면 비움)'), { value: edit && x.jump ? x.jump : '' });
+  const auth = h('select', { class: 'sheet-input' }, h('option', { value: 'key' }, tr('키로 접속 (권장)')), h('option', { value: 'password' }, tr('비밀번호로 접속 (키 등록이 막힌 서버)')));
+  auth.value = edit && x.auth === 'password' ? 'password' : 'key';
+  const enc = h('select', { class: 'sheet-input' }, h('option', { value: '' }, tr('파일 이름: 자동')), h('option', { value: 'utf-8' }, tr('파일 이름: UTF-8')), h('option', { value: 'euc-kr' }, tr('파일 이름: EUC-KR (옛 한글 서버)')));
+  enc.value = edit && x.encoding ? x.encoding : '';
+  const legacy = h('input', { type: 'checkbox' }); legacy.checked = Boolean(edit && x.legacy);
+  const config = edit && x.from === 'config';
+  if (config) for (const i of [name, host, user, port]) i.disabled = true;
   const go = async () => {
-    try { await api('POST', '/api/remote/hosts', { name: name.value.trim() || host.value.trim(), host: host.value.trim(), user: user.value.trim(), port: port.value.trim() || 22 }); closeSheet(); openRemote(); }
-    catch (e) { toast(tr('추가하지 못했습니다') + ': ' + e.message); }
+    const b = { name: name.value.trim() || host.value.trim(), auth: auth.value, legacy: legacy.checked, jump: jump.value.trim(), encoding: enc.value };
+    try {
+      if (config) await api('POST', '/api/remote/prefs', b);
+      else {
+        if (edit && x.name !== b.name) await api('POST', '/api/remote/remove-host', { name: x.name });
+        await api('POST', '/api/remote/hosts', { ...b, host: host.value.trim(), user: user.value.trim(), port: port.value.trim() || 22 });
+      }
+      closeSheet(); openRemote();
+    } catch (e) { toast(tr('저장하지 못했습니다') + ': ' + e.message); }
   };
-  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버 추가')), name, host, user, port,
-    h('div', { class: 'sheet-note' }, tr('비밀번호는 여기 저장하지 않습니다. 추가한 뒤 "키 등록"으로 이 휴대폰의 키를 서버에 한 번 등록하면 그다음부터 비밀번호 없이 접속합니다.')),
-    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => openRemote() }, tr('취소')), h('button', { class: 'btn primary', onclick: go }, tr('추가')))];
+  const remove = async () => { if (!confirm(tr("'{n}' 서버를 목록에서 뺄까요?", { n: x.name }))) return; await api('POST', '/api/remote/remove-host', { name: x.name }); closeSheet(); openRemote(); };
+  fx.view = () => [h('div', { class: 'sheet-title' }, edit ? x.name : tr('서버 추가'), config ? h('span', { class: 'muted' }, '~/.ssh/config') : null), name, host, user, port, auth, jump, enc,
+    h('label', { class: 'opt-row' }, legacy, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('옛 서버 호환')), h('div', { class: 'sub' }, tr('옛 AIX·Solaris·SunSSH: ssh-rsa, SHA1 키 교환, CBC 암호를 켭니다. 접속이 "no matching ..."로 실패할 때만')))),
+    h('div', { class: 'sheet-note' }, tr('비밀번호는 저장하지 않습니다. 키로 접속하면 "키 등록"으로 한 번 등록하고, 비밀번호로 접속하면 브리지가 켜져 있는 동안만 기억합니다.')),
+    h('div', { class: 'sheet-btns' }, edit && !config ? h('button', { class: 'btn', onclick: remove }, tr('목록에서 빼기')) : null, h('button', { class: 'btn', onclick: () => openRemote() }, tr('취소')), h('button', { class: 'btn primary', onclick: go }, edit ? tr('저장') : tr('추가')))];
   openSheet('fx');
-  setTimeout(() => name.focus(), 50);
+  if (!edit) setTimeout(() => name.focus(), 50);
+}
+
+// Password for this session (memory in the bridge only), then the same action again.
+function rmPasswordSheet(host, retry) {
+  const pass = h('input', { class: 'sheet-input', type: 'password', placeholder: tr('서버 비밀번호'), autocomplete: 'current-password' });
+  const go = async () => {
+    if (!pass.value) return;
+    const v = pass.value; pass.value = '';
+    try { await api('POST', '/api/remote/login', { host, pass: v }); closeSheet(); toast(tr('접속했습니다 (비밀번호는 브리지가 켜져 있는 동안만 기억)')); if (retry) retry(); }
+    catch (e) { toast(e.body && e.body.auth ? tr('비밀번호가 맞지 않습니다') : e.message); }
+  };
+  pass.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버 비밀번호'), h('span', { class: 'muted' }, host)), pass,
+    h('div', { class: 'sheet-note' }, tr('휴대폰에 저장하지 않습니다. 브리지를 다시 켜면 다시 묻습니다. OTP를 따로 묻는 서버는 터미널에서 접속하세요.')),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => { closeSheet(); rmKeySheet(host); } }, tr('대신 키 등록')), h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: go }, tr('접속')))];
+  openSheet('fx');
+  setTimeout(() => pass.focus(), 50);
 }
 
 // The phone's public key, and ssh-copy-id typed into a terminal (the user types the password there).
@@ -50,7 +91,11 @@ async function rmKeySheet(hostName) {
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('키 등록')),
     k.exists ? h('div', { class: 'sheet-note' }, tr('이 휴대폰의 공개 키입니다. 서버의 ~/.ssh/authorized_keys에 들어가면 비밀번호 없이 접속합니다.')) : h('div', { class: 'sheet-note' }, tr('먼저 이 휴대폰의 키를 만듭니다 (~/.ssh/id_ed25519, 암호 없음: 휴대폰 잠금이 보호합니다).')),
     k.exists ? h('pre', { class: 'rm-pub mono' }, k.pub) : null,
-    k.exists ? h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => copyText(k.pub) }, tr('공개 키 복사'))) : h('div', { class: 'sheet-btns' }, h('button', { class: 'btn primary', onclick: make }, tr('키 만들기'))),
+    ...(k.exists ? k.keys.slice(1).map((x) => h('pre', { class: 'rm-pub mono' }, x.pub)) : []),
+    k.exists ? h('div', { class: 'sheet-btns' },
+      k.keys.some((x) => x.type === 'rsa') ? null : h('button', { class: 'btn', onclick: async () => { try { k = await api('POST', '/api/remote/key', { type: 'rsa' }); renderSheet(); } catch (e) { toast(e.message); } } }, tr('옛 서버용 RSA 키')),
+      h('button', { class: 'btn', onclick: () => copyText(k.keys.map((x) => x.pub).join('\n')) }, tr('공개 키 복사'))) : h('div', { class: 'sheet-btns' }, h('button', { class: 'btn primary', onclick: make }, tr('키 만들기'))),
+    k.exists ? h('div', { class: 'sheet-note' }, tr('OpenSSH 6.5보다 옛 서버(옛 AIX·Solaris)는 ed25519 키를 모릅니다. 그런 서버에는 RSA 키도 만들어 등록하세요.')) : null,
     k.exists ? h('div', { class: 'sheet-title fx-sub-title' }, tr('터미널에서 서버에 등록 (비밀번호 한 번)')) : null,
     ...(k.exists ? r.hosts.filter((x) => !hostName || x.name === hostName).map((x) => h('button', { class: 'opt-row', onclick: () => copyId(x) }, h('span', { class: 'check' }, '›'),
       h('div', { class: 'grow' }, h('div', { class: 'main' }, x.name), h('div', { class: 'sub mono' }, 'ssh-copy-id …')))) : []),
@@ -58,8 +103,13 @@ async function rmKeySheet(hostName) {
   openSheet('fx');
 }
 
-function rmError(e, host) {
-  if (e.body && e.body.auth) { toast(tr('서버가 키를 받지 않습니다. 키를 먼저 등록하세요')); rmKeySheet(host); return; }
+function rmError(e, host, retry) {
+  if (e.body && e.body.auth) {
+    const x = (rmHostsCache || []).find((y) => y.name === host);
+    if (e.body.password || (x && x.auth === 'password')) { rmPasswordSheet(host, retry); return; }
+    toast(tr('서버가 키를 받지 않습니다. 키를 등록하거나 서버 설정(⚙)에서 비밀번호 접속을 고르세요')); rmKeySheet(host); return;
+  }
+  if (e.body && e.body.legacy) { toast(tr('서버가 옛 방식만 압니다. 서버 설정(⚙)에서 "옛 서버 호환"을 켜세요') + ': ' + e.message); return; }
   if (e.body && e.body.hostKey) { toast(tr('서버의 호스트 키가 바뀌었습니다. 서버를 바꾼 게 아니라면 접속하지 마세요') + ': ' + e.message); return; }
   if (e.body && e.body.network) { toast(tr('서버에 닿지 않습니다 (VPN·주소·포트 확인)') + ': ' + e.message); return; }
   toast(e.message);
@@ -72,7 +122,8 @@ async function rmBrowse(host, dir) {
   t.title = '🖥 ' + host; showViewer(); activateTab(t);
   t.el.replaceChildren(h('div', { class: 'sheet-note' }, tr('불러오는 중…')));
   let r;
-  try { r = await api('GET', '/api/remote/ls?' + q({ host, path: dir || '' })); } catch (e) { rmError(e, host); t.el.replaceChildren(h('div', { class: 'sheet-note warn-text' }, e.message)); return; }
+  if (!rmHostsCache) { try { rmHostsCache = (await api('GET', '/api/remote/hosts')).hosts; } catch { /* later */ } }
+  try { r = await api('GET', '/api/remote/ls?' + q({ host, path: dir || '' })); } catch (e) { rmError(e, host, () => rmBrowse(host, dir)); t.el.replaceChildren(h('div', { class: 'sheet-note warn-text' }, e.message)); return; }
   t.rmPath = r.path; store('pocketRmDir:' + host, r.path);
   const up = r.path.replace(/\/[^/]+\/?$/, '') || '/';
   const pathIn = h('input', { class: 'sheet-input mono', value: r.path, autocapitalize: 'off', spellcheck: 'false' });
@@ -81,7 +132,7 @@ async function rmBrowse(host, dir) {
   const join = (n) => (r.path === '/' ? '' : r.path) + '/' + n;
   t.el.replaceChildren(h('div', { class: 'log-view rm-view' },
     h('div', { class: 'vcs-head' }, h('div', { class: 'grow' }, pathIn),
-      h('button', { class: 'btn small', onclick: () => rmBrowse(host, up) }, '↑ ' + tr('위로')),
+      h('button', { class: 'btn small', onclick: () => rmBrowse(host, up) }, tr('↑ 위로')),
       h('button', { class: 'btn small', onclick: () => rmBrowse(host, r.path) }, '↻')),
     h('div', { class: 'rm-list' }, ...(list.length ? list.map((e) => h('div', { class: 'entry rm-row', onclick: () => (e.dir || (e.link && !/\.\w+$/.test(e.name)) ? rmBrowse(host, join(e.name)) : rmOpen(host, join(e.name), e)) },
       h('span', { class: 'icon' }, e.dir ? '📁' : e.link ? '🔗' : '📄'),
@@ -100,38 +151,48 @@ async function rmOpen(host, rpath, e) {
     if (err.body && err.body.unpushed) {
       await openFile(err.body.local);
       const t = tabFor(err.body.local);
-      if (t) { t.remote = { host, path: rpath }; rmAfterSave(t, { ok: false, error: tr('이 사본에 서버에 아직 올리지 않은 수정이 있습니다') }); }
+      if (t) { t.remote = { host, path: rpath }; rmAfterSave(t, err.body.pending ? { ok: false, pending: true, backup: err.body.backup, error: '' } : { ok: false, error: tr('이 사본에 서버에 아직 올리지 않은 수정이 있습니다') }); }
       return;
     }
-    if (err.body && err.body.tooBig) { if (confirm(tr('{s} 파일입니다. 통째로 받아서 로그 보기로 열까요? (읽기만 됩니다)', { s: fmtSize(err.body.size) }))) { try { r = await api('POST', '/api/remote/get', { host, path: rpath, big: true }); } catch (e2) { rmError(e2, host); return; } } else return; }
-    else { rmError(err, host); return; }
+    if (err.body && err.body.tooBig) { if (confirm(tr('{s} 파일입니다. 통째로 받아서 로그 보기로 열까요? (읽기만 됩니다)', { s: fmtSize(err.body.size) }))) { try { r = await api('POST', '/api/remote/get', { host, path: rpath, big: true }); } catch (e2) { rmError(e2, host, () => rmOpen(host, rpath, e)); return; } } else return; }
+    else { rmError(err, host, () => rmOpen(host, rpath, e)); return; }
   }
   if (!r.editable || RM_LOG.test(rpath)) { openLog(r.local); if (!r.editable) toast(tr('큰 파일은 읽기만 됩니다')); return; }
   await openFile(r.local);
   const t = tabFor(r.local);
-  if (t) { t.remote = { host, path: rpath }; toast(tr('서버 파일 사본을 열었습니다. 저장하면 {h}에도 올라갑니다', { h: host })); }
+  if (t) { t.remote = { host, path: rpath, owner: e && e.owner, perms: e && e.perms }; toast(tr('서버 파일 사본을 열었습니다. 저장하면 {h}에도 올라갑니다', { h: host })); }
 }
 
 // After a save of a server copy (the bridge put it back, or could not).
 function rmAfterSave(t, rem) {
   if (!rem) return false;
-  if (rem.ok) { toast(tr('저장됨 · 서버({h})에도 올렸습니다', { h: rem.host })); return true; }
-  const retry = async (force) => {
-    try { const r = await api('POST', '/api/remote/push', { local: t.path, force }); setNote(t, null); toast(tr('서버({h})에 올렸습니다', { h: r.host })); }
-    catch (e) { if (e.body && e.body.remoteChanged) rmAfterSave(t, { ok: false, ...e.body, error: e.message }); else rmError(e, (t.remote || {}).host); }
+  if (rem.ok) { toast(tr('저장됨 · 서버({h})에도 올렸습니다', { h: rem.host }) + (rem.backup ? ' · ' + tr('서버 백업: {b}', { b: rem.backup.split('/').pop() }) : '')); setNote(t, null); return true; }
+  const host = (t.remote || {}).host;
+  const retry = async (opts) => {
+    try { const r = await api('POST', '/api/remote/push', { local: t.path, ...(opts || {}) }); rmAfterSave(t, r); }
+    catch (e) { if (e.body && (e.body.remoteChanged || e.body.backupFailed || e.body.pending || e.body.perm || e.body.verifyFailed)) rmAfterSave(t, { ok: false, ...e.body, error: e.message }); else rmError(e, host, () => retry(opts)); }
   };
+  const bak = rem.backup ? ' ' + tr('서버 백업: {b}', { b: rem.backup.split('/').pop() }) : '';
   if (rem.remoteChanged) {
     const actions = [];
     if (rem.theirs != null) actions.push([tr('차이 보기'), () => showDiff(t, rem.theirs.replace(/\r\n/g, '\n'), t.ed.getText(), tr('서버(지금) → 내 편집'))]);
-    actions.push([tr('서버에 덮어쓰기'), () => { if (confirm(tr('서버에서 바뀐 내용을 내 것으로 덮을까요?'))) retry(true); }, true]);
+    actions.push([tr('서버에 덮어쓰기'), () => { if (confirm(tr('서버에서 바뀐 내용을 내 것으로 덮을까요? (서버의 지금 파일은 .bak으로 남깁니다)'))) retry({ force: true }); }, true]);
     actions.push([tr('서버 것 불러오기'), async () => {
       if (!confirm(tr('내 편집을 버리고 서버의 지금 내용을 불러올까요?'))) return;
       try { const i = (await api('GET', '/api/remote/info?' + q({ path: t.path }))).info; await api('POST', '/api/remote/get', { host: i.host, path: i.path, overwrite: true }); setNote(t, null); t.dirty = false; await checkTab(t); toast(tr('서버 것을 불러왔습니다')); }
-      catch (e) { rmError(e, (t.remote || {}).host); }
+      catch (e) { rmError(e, host); }
     }]);
     setNote(t, { kind: 'warn', text: tr('휴대폰에는 저장했지만 서버에는 올리지 않았습니다: 연 뒤에 서버 파일이 바뀌었습니다 (다른 사람 또는 배포).'), actions });
+  } else if (rem.backupFailed) {
+    setNote(t, { kind: 'warn', text: tr('서버에 백업(.bak)을 만들 수 없어 올리지 않았습니다 (폴더에 쓰기 권한 없음).'), actions: [[tr('백업 없이 올리기'), () => { if (confirm(tr('되돌릴 백업 없이 서버 파일을 덮을까요?'))) retry({ noBackup: true }); }, true]] });
+  } else if (rem.perm) {
+    setNote(t, { kind: 'warn', text: tr('접속 계정으로는 이 파일을 쓸 수 없습니다 (소유자 {o}, 권한 {p}). root·tomcat 소유 파일은 터미널에서 sudo로 고치세요. 휴대폰 사본에는 저장되어 있습니다.', { o: (t.remote && t.remote.owner) || rem.owner || '?', p: rem.perms || (t.remote && t.remote.perms) || '?' }) });
+  } else if (rem.pending) {
+    setNote(t, { kind: 'warn', text: tr('올리는 중에 연결이 끊겼습니다. 서버 파일이 잘린 채일 수 있습니다. 연결되면 바로 다시 올리세요.') + bak, actions: [[tr('다시 올리기'), () => retry(), true]] });
+  } else if (rem.verifyFailed) {
+    setNote(t, { kind: 'warn', text: (rem.restored ? tr('올린 뒤 서버 파일이 내 것과 달라 원래 내용으로 되돌렸습니다.') : tr('올린 뒤 서버 파일이 내 것과 다릅니다. 되돌리지도 못했습니다.')) + bak, actions: [[tr('다시 올리기'), () => retry(), true]] });
   } else {
-    setNote(t, { kind: 'warn', text: tr('휴대폰에는 저장했지만 서버에 올리지 못했습니다') + ': ' + rem.error, actions: [[tr('다시 올리기'), () => retry(false), true]] });
+    setNote(t, { kind: 'warn', text: tr('휴대폰에는 저장했지만 서버에 올리지 못했습니다') + ': ' + rem.error, actions: [[tr('다시 올리기'), () => retry(), true]] });
   }
   return true;
 }
