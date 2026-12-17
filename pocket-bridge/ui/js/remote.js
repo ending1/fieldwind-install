@@ -270,13 +270,13 @@ async function rmUploadSheet(localOrList, opts = {}) {
   const fill = () => { dir.value = opts.rdir || load('pocketRmUpDir:' + sel.value) || load('pocketRmDir:' + sel.value) || ''; };
   sel.onchange = () => { opts.rdir = null; fill(); };
   fill();
-  const go = async (allowBeside) => {
+  const go = async (allowBeside, gapOk) => {
     const rdir = dir.value.trim();
     if (!rdir.startsWith('/')) { toast(tr('서버 폴더는 /로 시작하는 전체 경로로 넣으세요')); return; }
     store('pocketRmUpDir:' + sel.value, rdir);
     closeSheet(); toast(tr('올리는 중…'));
     try {
-      const u = await api('POST', '/api/remote/upload', { host: sel.value, ...(opts.folder ? { folder: opts.folder, changedOnly: changed.checked } : { locals }), rdir, allowBeside: Boolean(allowBeside) });
+      const u = await api('POST', '/api/remote/upload', { host: sel.value, ...(opts.folder ? { folder: opts.folder, changedOnly: changed.checked } : { locals }), rdir, allowBeside: Boolean(allowBeside), gapOk: Boolean(gapOk) });
       if (opts.folder) store('pocketRmChangedOnly', changed.checked ? '1' : '0');
       if (!(u.files || []).length) { toast(tr('바뀐 파일이 없어 올리지 않았습니다 ({n}개 같음)', { n: u.skipped || 0 }) + (u.compared && u.compared.n ? ' · ' + tr('비교하려고 {n}개 {s} 받음', { n: u.compared.n, s: fmtSize(u.compared.bytes) }) : '')); rmServerOnly(u); return; }
       const files = u.files || [u];
@@ -290,14 +290,20 @@ async function rmUploadSheet(localOrList, opts = {}) {
         + (owners.length ? ' · ⚠ ' + tr('파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요', { a: owners[0].oldOwner, b: owners[0].owner }) : ''));
     } catch (e) {
       if (e.body && e.body.backupFallback) {
-        if (confirm(tr('서버 홈(~/.fw-backup)으로 원래 파일을 옮길 수 없습니다 ({r}). 같은 폴더에 숨긴 백업 이름으로 남기고 바꿔 넣을까요? (이미 올린 파일은 다시 올리지 않습니다)\n{p}', { r: e.body.reason || '', p: e.body.backupFallback }))) go(true);
+        if (confirm(tr('서버 홈(~/.fw-backup)으로 원래 파일을 옮길 수 없습니다 ({r}). 같은 폴더에 숨긴 백업 이름으로 남기고 바꿔 넣을까요? (이미 올린 파일은 다시 올리지 않습니다)\n{p}', { r: e.body.reason || '', p: e.body.backupFallback }))) go(true, gapOk);
+        return;
+      }
+      // hard links refused (protected_hardlinks: the old file belongs to another account):
+      // replacing then leaves a moment without the file, which a WAS can notice
+      if (e.body && e.body.linkRefused) {
+        if (confirm(tr('이 서버는 접속 계정이 원래 파일에 하드 링크를 만들지 못하게 합니다 ({r}). 다른 계정(tomcat 등) 소유 파일이면 흔한 일입니다.\n\n이대로 바꿔 넣으면 원래 파일을 백업으로 옮긴 뒤 새 파일을 넣는 아주 짧은 순간 파일이 없습니다. autoDeploy가 켜진 WAS는 그 순간 앱을 내렸다 다시 올릴 수 있습니다. 운영 서버라면 WAS를 멈추고 하세요.\n\n바꿔 넣을까요? (이미 올린 파일은 다시 올리지 않습니다)', { r: e.body.reason || '' }))) go(allowBeside || Boolean(e.body.beside), true);
         return;
       }
       if (e.body && e.body.perm) { toast(tr('이 서버 폴더에는 접속 계정으로 쓸 수 없습니다. root·tomcat 소유 폴더는 터미널에서 sudo로 하세요')); return; }
       if (e.body && e.body.uploadFailed && e.body.restored === false) { alert(tr('올리지 못했고, 아래 파일은 원래대로 되돌리지 못했습니다. 서버의 백업에서 직접 되돌리세요.') + '\n\n' + (e.body.files || []).join('\n') + (e.body.backup ? '\n\n' + tr('백업') + ': ' + e.body.backup : '') + '\n\n' + e.message); return; }
-      if (e.body && e.body.uploadFailed && e.body.network) { if (confirm(tr('바꿔 넣는 도중 연결이 끊겼습니다. 다시 연결해서 서버의 파일을 모두 원래대로 되돌려 두었습니다. 다시 올릴까요?'))) go(allowBeside); return; }
+      if (e.body && e.body.uploadFailed && e.body.network) { if (confirm(tr('바꿔 넣는 도중 연결이 끊겼습니다. 다시 연결해서 서버의 파일을 모두 원래대로 되돌려 두었습니다. 다시 올릴까요?'))) go(allowBeside, gapOk); return; }
       if (e.body && e.body.uploadFailed) { toast(tr('올리지 못해 서버의 파일을 모두 원래대로 되돌려 두었습니다') + ': ' + e.message); return; }
-      rmError(e, sel.value, () => go(allowBeside));
+      rmError(e, sel.value, () => go(allowBeside, gapOk));
     }
   };
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버에 올리기'), h('span', { class: 'muted mono' }, opts.folder ? tr('{f} 폴더째', { f: opts.folder.split('/').pop() }) : locals.length > 1 ? tr('{n}개 파일', { n: locals.length }) : local.split('/').pop())),

@@ -19,16 +19,22 @@ async function easyAutoFallback() {
   if (state.easyFellBack) return;
   state.easyFellBack = true;
   const ok = await applySetting({ permissionMode: 'acceptEdits' });
-  sys(tr('"자동" 모드를 쓸 수 없어 "편집 자동 승인"으로 바꿨습니다. 파일 저장은 바로 하고, 프로그램 실행 전에는 물어봅니다.'));
   // A file save asked before the switch (the CLI asked in its fallback mode): answered as
   // "편집 자동 승인" would have, when it is inside the work folder and nothing looks risky.
+  // Not when every approval is to be confirmed first (that setting is the user's own).
   const cwd = String(state.sessionCwd || '').replace(/\/$/, '');
-  if (ok !== false && cwd) for (const [rid, card] of state.permCards) {
+  const auto = [];
+  if (ok !== false && cwd && confirmMode() !== 'all') for (const [rid, card] of state.permCards) {
     const p = card.perm; const i = (p && p.input) || {};
     const f = String(i.file_path || i.notebook_path || '');
-    if (!p || p.risk || !['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(p.toolName) || !f.startsWith(cwd + '/') || f.split('/').includes('..')) continue;
-    api('POST', `/api/sessions/${state.sessionId}/permissions/${encodeURIComponent(rid)}`, { behavior: 'allow' }).catch(() => {});
+    if (!p || !card.answer || p.risk || !['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(p.toolName) || !f.startsWith(cwd + '/') || f.split('/').includes('..')) continue;
+    auto.push(api('POST', `/api/sessions/${state.sessionId}/permissions/${encodeURIComponent(rid)}`, { behavior: 'allow' }).then(() => true, () => false));
   }
+  const n = (await Promise.all(auto)).filter(Boolean).length;
+  const waiting = confirmMode() === 'all' && [...state.permCards.values()].some((c) => c.answer && c.perm && ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(c.perm.toolName));
+  sys(tr('"자동" 모드를 쓸 수 없어 "편집 자동 승인"으로 바꿨습니다. 파일 저장은 바로 하고, 프로그램 실행 전에는 물어봅니다.')
+    + (n ? ' ' + tr('기다리던 파일 저장 {n}건은 바로 진행했습니다.', { n }) : '')
+    + (waiting ? ' ' + tr('승인 전 확인을 "모든 승인"으로 켜 두어서, 이미 와 있는 파일 저장 카드는 직접 눌러 주세요.') : ''));
 }
 
 function renderEasyRow() {
@@ -80,9 +86,15 @@ function renderEasyStart() {
 async function easyStart(c) {
   const base = (state.info && state.info.defaultCwd) || currentCwd();
   const d = new Date(); const stamp = String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');
-  const dir = base.replace(/\/$/, '') + '/만들기/' + (c ? tr(c.folder) : tr('새작업')) + '-' + stamp;
-  try { await api('POST', '/api/fs/mkdir', { path: base.replace(/\/$/, '') + '/만들기' }).catch(() => {}); await api('POST', '/api/fs/mkdir', { path: dir }); }
-  catch (e) { toast(tr('폴더를 만들지 못했습니다') + ': ' + e.message); return; }
+  const first = base.replace(/\/$/, '') + '/만들기/' + (c ? tr(c.folder) : tr('새작업')) + '-' + stamp;
+  // a second start in the same minute gets "-2", "-3" ... (the folder name is by the minute)
+  let dir = first;
+  await api('POST', '/api/fs/mkdir', { path: base.replace(/\/$/, '') + '/만들기' }).catch(() => {});
+  for (let k = 1; ; k++) {
+    dir = k === 1 ? first : first + '-' + k;
+    try { await api('POST', '/api/fs/mkdir', { path: dir }); break; }
+    catch (e) { if (e.status !== 409 || k >= 20) { toast(tr('폴더를 만들지 못했습니다') + ': ' + e.message); return; } }
+  }
   // The rules for working on a phone go into the folder's CLAUDE.md (Claude reads it), not the box.
   try { await api('PUT', '/api/fs/write', { path: dir + '/CLAUDE.md', content: tr(EASY_CLAUDE_MD), createOnly: true }); } catch { /* the request still works */ }
   startNew(dir);

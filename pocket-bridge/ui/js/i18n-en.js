@@ -1617,6 +1617,9 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "사본을 남길 파일이 너무 많습니다({n}개 넘음). 많은 곳:": "Too many files to keep copies of (over {n}). Where most of them are:",
  "사본 없이 지울 수 있습니다. 이 파일들은 되찾을 수 없습니다. 계속할까요? (아니오: 먼저 정리하거나 커밋)": "You can remove it without copies. These files cannot be brought back. Go on? (No: clean up or commit first)",
  "정말 사본 없이 지울까요? 위 파일들은 휴지통에도 남지 않습니다.": "Really remove without copies? The files above will not be in the trash either.",
- "바꿔 넣는 도중 연결이 끊겼습니다. 다시 연결해서 서버의 파일을 모두 원래대로 되돌려 두었습니다. 다시 올릴까요?": "The line dropped while the files were being swapped. FieldWind reconnected and put every server file back as it was. Upload again?"
+ "바꿔 넣는 도중 연결이 끊겼습니다. 다시 연결해서 서버의 파일을 모두 원래대로 되돌려 두었습니다. 다시 올릴까요?": "The line dropped while the files were being swapped. FieldWind reconnected and put every server file back as it was. Upload again?",
+ "기다리던 파일 저장 {n}건은 바로 진행했습니다.": "The {n} file save(s) that were waiting went ahead.",
+ "승인 전 확인을 \"모든 승인\"으로 켜 두어서, 이미 와 있는 파일 저장 카드는 직접 눌러 주세요.": "Confirming before approval is set to \"every approval\", so press the file save cards already shown yourself.",
+ "이 서버는 접속 계정이 원래 파일에 하드 링크를 만들지 못하게 합니다 ({r}). 다른 계정(tomcat 등) 소유 파일이면 흔한 일입니다.\n\n이대로 바꿔 넣으면 원래 파일을 백업으로 옮긴 뒤 새 파일을 넣는 아주 짧은 순간 파일이 없습니다. autoDeploy가 켜진 WAS는 그 순간 앱을 내렸다 다시 올릴 수 있습니다. 운영 서버라면 WAS를 멈추고 하세요.\n\n바꿔 넣을까요? (이미 올린 파일은 다시 올리지 않습니다)": "This server does not let the login account hard-link the old file ({r}). That is common when the file belongs to another account (tomcat and so on).\n\nReplacing it anyway moves the old file to the backup and then puts the new one in, leaving a very short moment without the file. A WAS with autoDeploy on may undeploy and redeploy the app at that moment. On a production server, stop the WAS first.\n\nReplace it? (Files already uploaded are not sent again)"
 }/*END*/);
 translateStatic();

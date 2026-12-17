@@ -534,6 +534,7 @@ const permOctal = (p) => { if (!/^[-dlcbps][rwxsStT-]{9}$/.test(p || '')) return
 // WAS deploy folders themselves (not served as documents); an app's own folder under them is
 const DEPLOY_DIR = /\/(webapps|autodeploy|deployments|stage|deploy)\/?$/i;
 
+const RETRY = { ms: 25000 }; // tests shorten it
 const BIG_CHECK = 20 * 1024 * 1024; // up to this the uploaded copy is read back and compared
 
 // Server folder listings for a deploy: dir -> entries by name ([] for a folder not there).
@@ -577,7 +578,7 @@ const besideFile = () => path.join(stateDir(), 'beside-backups.json');
 const besideList = (host) => (readJson(besideFile(), {})[host] || []);
 function besideSet(host, list) { const all = readJson(besideFile(), {}); all[host] = [...new Set(list)].slice(-2000); writeJson(besideFile(), all); }
 
-async function upload({ host, local, locals, base, rdir, allowBeside, changedOnly } = {}) {
+async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, changedOnly } = {}) {
   const h = findHost(host);
   if (!rdir || !String(rdir).startsWith('/')) throw new HttpError(400, 'absolute server folder needed');
   const files = (locals && locals.length ? locals : [local]).filter(Boolean);
@@ -655,7 +656,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
   const listAll = () => listDirs(h, dirsNow);
   // 1. temps up in one connection (a temp left by an asked-about try is reused when the same)
   // (reused only when the same size and put up after this file was made; small ones are compared anyway)
-  const reuse = new Set(allowBeside ? items.filter((it) => { const e = at(ls, it.d, '.' + it.name + '.fw-part'); return e && e.size === it.size && e.mtime * 1000 + 60000 >= it.lmtime; }) : []);
+  const reuse = new Set(allowBeside || gapOk ? items.filter((it) => { const e = at(ls, it.d, '.' + it.name + '.fw-part'); return e && e.size === it.size && e.mtime * 1000 + 60000 >= it.lmtime; }) : []);
   const puts = items.filter((it) => !reuse.has(it));
   try { await sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], Math.max(RUN_MS * 2, total / 30000)); }
   catch (e) { await dropTemps(); throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish: ' + e.message, { uploadFailed: true, restored: true, perm: e.status === 403 }); }
@@ -677,7 +678,8 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
 
   // every file back as it was; returns the ones that are not
   // A dropped line is tried again for a few seconds before giving up.
-  const listRetry = async () => { for (let i = 0; ; i++) { try { return await listAll(); } catch (e) { if (i >= 3 || !(e.extra && e.extra.network)) throw e; await new Promise((r) => setTimeout(r, 2000)); } } };
+  // (a phone moving from Wi-Fi to LTE or through a tunnel takes 10-30 s)
+  const listRetry = async () => { const until = Date.now() + RETRY.ms; for (;;) { try { return await listAll(); } catch (e) { if (Date.now() >= until || !(e.extra && e.extra.network)) throw e; await new Promise((r) => setTimeout(r, 3000)); } } };
   const rollback = async (bakOf) => {
     const now = await listRetry().catch(() => null);
     if (!now) return items.filter((it) => it.had);
@@ -715,7 +717,17 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
     ...(how === 'link' ? items.map((it) => ['rename', R(it.temp), R(it.rpath)]) : []),
   ];
   const moveLines = (bakOf) => { const out = []; for (const it of items) { if (it.had) out.push(['rename', R(it.rpath), R(bakOf(it))]); out.push(['rename', R(it.temp), R(it.rpath)]); } return out; };
-  const noLinks = (e) => /does not support|hardlink/i.test(e.message || '');
+  // Hard links refused: not supported, or Linux's protected_hardlinks (an old file owned by
+  // another account, e.g. tomcat's war, cannot be linked by this one). Then the only way is to
+  // move the old file and rename the temp, with a moment without the file: asked first (gapOk).
+  const noLinks = (e) => /does not support|hardlink|\blink [^\n]*(Permission denied|Operation not permitted)/i.test(e.message || '');
+  const gapAsk = async (e, bakOf, extra = {}) => {
+    const left = await rollback(bakOf);
+    if (left.length) throw notBack(left, e);
+    const why = (e.message || '').split('\n').find((l) => /link/i.test(l)) || e.message;
+    return new HttpError(409, 'the server does not let this account hard-link the old file(s) (' + why.trim() + '); replacing them leaves a moment without the file', { linkRefused: true, reason: why.trim(), tempsKept: true, ...extra });
+  };
+  let gap = false;
   const lineDropped = async (e, bakOf) => {
     const left = await rollback(bakOf);
     if (left.length) throw notBack(left, e);
@@ -726,11 +738,14 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
     if (remembered && !allowBeside) throw new HttpError(507, 'beside chosen for this server');
     try { await sftp(h, [['-mkdir', R('.fw-backup')], ...(items.some((it) => it.had) ? swapLines((it) => it.homeBak, 'link') : items.map((it) => ['rename', R(it.temp), R(it.rpath)]))]); } catch (e) {
       if (!noLinks(e)) throw e;
+      if (!gapOk) throw await gapAsk(e, (it) => it.homeBak);
       const left = await rollback((it) => it.homeBak);
       if (left.length) throw notBack(left, e);
       await sftp(h, [['-mkdir', R('.fw-backup')], ...moveLines((it) => it.homeBak)]);
+      gap = true;
     }
   } catch (e) {
+    if (e.extra && e.extra.linkRefused) throw e;
     if (e.extra && e.extra.network) throw await lineDropped(e, (it) => it.homeBak);
     if (e.status !== 507 || !remembered) {
       const left = await rollback((it) => it.homeBak);
@@ -747,7 +762,8 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
     let done = false; let last = e;
     for (const how of ['link', 'move']) {
       const lines = how === 'link' ? swapLines((it) => it.besideBak, 'link') : moveLines((it) => it.besideBak);
-      try { await sftp(h, lines); done = true; break; } catch (e2) {
+      if (how === 'move' && noLinks(last) && !gapOk) throw await gapAsk(last, (it) => it.besideBak, { beside: true });
+      try { await sftp(h, lines); done = true; if (how === 'move') gap = true; break; } catch (e2) {
         if (e2.extra && e2.extra.network) throw await lineDropped(e2, (it) => it.besideBak);
         last = e2;
         const left = await rollback((it) => it.besideBak);
@@ -773,7 +789,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
   const after = await listAll().catch(() => new Map());
   const res = items.map((it) => { const now = at(after, it.d, it.name); return { path: it.rpath, size: it.size, replaced: Boolean(it.had), backup: it.had ? (where === 'home' ? it.homeBak : it.besideBak) : null, mode: it.mode, modeOk: Boolean(now && permOctal(now.perms) === it.mode), ownerChanged: Boolean(it.had && now && it.had.owner !== now.owner), owner: now && now.owner, oldOwner: it.had && it.had.owner, checked: it.size <= BIG_CHECK ? 'content' : 'size' }; });
   const one = res[0];
-  return { ok: true, host: h.name, files: res, made: mk, skipped, compared, serverOnly: serverOnly.slice(0, 200), serverOnlyCount: serverOnly.length, oldBackupsRemoved: oldRemoved, backupWhere: res.some((r) => r.backup) ? where : null, modeFailed: res.filter((r) => !r.modeOk).map((r) => r.path), ...(res.length === 1 ? one : {}) };
+  return { ok: true, host: h.name, files: res, made: mk, skipped, compared, serverOnly: serverOnly.slice(0, 200), serverOnlyCount: serverOnly.length, oldBackupsRemoved: oldRemoved, backupWhere: res.some((r) => r.backup) ? where : null, gap, modeFailed: res.filter((r) => !r.modeOk).map((r) => r.path), ...(res.length === 1 ? one : {}) };
 }
 
 // The backups in ~/.fw-backup of a server (newest first), and removing chosen ones.
@@ -803,4 +819,4 @@ async function removeBackups({ host, names } = {}) {
   return { ok: true, removed: names.length };
 }
 
-module.exports = { upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };
+module.exports = { RETRY, upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };
