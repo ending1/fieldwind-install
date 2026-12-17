@@ -123,7 +123,7 @@ function renderFileBar(count, hiddenCount) {
       h('button', { class: 'btn small', title: tr('바로가기·최근 파일'), onclick: (e) => fxPlaces(e.currentTarget) }, '★'),
       h('button', { class: 'btn small', title: tr('정렬'), onclick: (e) => openFxMenu(fxSortMenu(), e.currentTarget) }, '⇅ ' + sortName),
       h('span', { class: 'fx-count muted' }, tr('항목 {n}개', { n: count }) + (hiddenCount ? ' · ' + tr('숨긴 항목 {n}개', { n: hiddenCount }) : '')),
-      fx.vcs ? h('button', { class: 'btn small vcs-btn', title: tr('버전 관리: 바뀐 파일, 비교, 커밋'), onclick: () => openVcs(fx.path) }, (fx.vcs.kind === 'svn' ? 'SVN' : 'git') + (fx.vcs.files.length ? ' ' + fx.vcs.files.length : ' ✓')) : null,
+      ...(fx.vcs ? [h('button', { class: 'btn small vcs-btn', title: tr('버전 관리: 바뀐 파일, 비교, 커밋'), onclick: () => openVcs(fx.path) }, (fx.vcs.kind === 'svn' ? 'SVN' : 'git') + (fx.vcs.files.length ? ' ' + fx.vcs.files.length : ' ✓'))] : []), // replaceChildren would print a null
       h('button', { class: 'btn small', title: tr('선택'), onclick: () => { fx.selMode = true; renderFileList(); } }, tr('선택')),
       h('button', { class: 'btn small', title: tr('이 폴더 메뉴'), onclick: (e) => openFxMenu(fxFolderMenu(), e.currentTarget) }, '⋯'));
   }

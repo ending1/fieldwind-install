@@ -62,7 +62,7 @@ const canRun = (p) => /\.(py|js|mjs|sh)$/i.test(p || '');
 async function viewFile(p) {
   let r;
   try { r = await api('POST', '/api/view', { path: p }); } catch (e) { toast(tr('열지 못했습니다') + ': ' + e.message); return; }
-  if (NATIVE && NATIVE.openBrowser) NATIVE.openBrowser(r.url, ''); else window.open(r.url, '_blank');
+  if (NATIVE && NATIVE.openBrowser) NATIVE.openBrowser(r.url, 'mobile'); else window.open(r.url, '_blank'); // phone view: made for a phone
 }
 
 function runFile(p) {
