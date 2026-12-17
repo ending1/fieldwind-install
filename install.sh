@@ -395,7 +395,7 @@ LOG=$HOME/pocket-install.log
 WORK=$TMPDIR/pocket-install
 
 c_step=$'\e[1;36m'; c_ok=$'\e[1;32m'; c_err=$'\e[1;31m'; c_off=$'\e[0m'
-step() { printf '\n%s[%s] %s%s\n' "$c_step" "$1" "$2" "$c_off"; echo "=== [$1] $2 $(date +%T)" >>"$LOG"; }
+step() { printf '\n%s[%s] %s%s\n' "$c_step" "$1" "$2" "$c_off"; printf '  %s\n' "$(L '정상 진행 중입니다. 휴대폰 화면을 끄거나 Termux를 닫지 마세요.' 'Working normally. Keep the screen on and Termux open.')"; echo "=== [$1] $2 $(date +%T)" >>"$LOG"; }
 ok() { printf '%s  ✓ %s%s\n' "$c_ok" "$1" "$c_off"; }
 fail() {
   printf '\n%s%s: %s%s\n' "$c_err" "$(L '설치가 중간에 멈췄습니다' 'The install stopped')" "$1" "$c_off"
@@ -412,7 +412,9 @@ run() {
   printf '  %s ' "$what"
   "$@" >>"$LOG" 2>&1 &
   local pid=$! n=0
-  while kill -0 $pid 2>/dev/null; do pause 1; n=$((n + 1)); if [ $((n % 5)) -eq 0 ]; then printf '.'; fi; done
+  while kill -0 $pid 2>/dev/null; do pause 1; n=$((n + 1)); if [ $((n % 5)) -eq 0 ]; then printf '.'; fi
+    # every minute: how long, so a long download does not look stuck
+    if [ $((n % 60)) -eq 0 ]; then printf ' %s ' "$(L "${n}초째, 정상 진행 중" "${n}s, still working")"; fi; done
   if wait $pid; then printf ' %s%s%s\n' "$c_ok" "$(L 완료 done)" "$c_off"; else printf '\n'; fail "$what"; fi
 }
 # Like run, but a failure only warns: for optional parts (the install goes on).

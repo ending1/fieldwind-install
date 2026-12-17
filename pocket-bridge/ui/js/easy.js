@@ -85,16 +85,24 @@ async function easyStart(c) {
 
 // ------------------------------------------------------------------ 보기 / 실행
 
+const verLess = (a, b) => { const pa = String(a || '0').split('.').map(Number); const pb = String(b).split('.').map(Number); for (let k = 0; k < 3; k++) { if ((pa[k] || 0) !== (pb[k] || 0)) return (pa[k] || 0) < (pb[k] || 0); } return false; };
 const canView = (p) => /\.(html?|svg|png|jpe?g|gif|webp|pdf)$/i.test(p || '');
 const canRun = (p) => /\.(py|js|mjs|sh)$/i.test(p || '');
 
 async function viewFile(p) {
   let r;
   try { r = await api('POST', '/api/view', { path: p }); } catch (e) { toast(tr('열지 못했습니다') + ': ' + e.message); return; }
-  if (NATIVE && NATIVE.openBrowser) { NATIVE.openBrowser(r.url, 'mobile'); return; } // phone view: made for a phone
+  if (NATIVE && NATIVE.openBrowser) {
+    // Apps before 0.14.2 do not stop a page from leaving for another site or app.
+    let v = ''; try { v = NATIVE.appVersion ? NATIVE.appVersion() : ''; } catch { /* old */ }
+    if (verLess(v, '0.14.2')) { toast(tr('보기는 앱 0.14.2부터 됩니다 (만든 페이지가 바깥으로 나가지 못하게 막는 기능). 메뉴에서 앱을 업데이트해 주세요.')); return; }
+    NATIVE.openBrowser(r.url, 'mobile'); return; // phone view: made for a phone
+  }
   // A plain browser tab: the app's "leave to another site?" question is not there.
-  if (!confirm(tr('PC 브라우저에서 엽니다. 휴대폰 앱과 달리 이 페이지가 다른 사이트로 이동해도 묻지 못합니다. Claude가 만든 페이지가 맞다면 여세요.'))) return;
-  window.open(r.url, '_blank', 'noopener');
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('PC 브라우저로 열기')),
+    h('div', { class: 'sheet-note big-note' }, tr('PC 브라우저에서 엽니다. 휴대폰 앱과 달리 이 페이지가 다른 사이트로 이동해도 묻지 못합니다. Claude가 만든 페이지가 맞다면 여세요.')),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: () => { closeSheet(); window.open(r.url, '_blank', 'noopener'); } }, tr('열기')))];
+  openSheet('fx');
 }
 
 // Run a script: checks Python/Node first, asks for optional words to add (e.g. --yes), shows the
@@ -112,8 +120,9 @@ async function runFile(p) {
   // only for a file Claude wrote here: a file from elsewhere is "a program I have not seen".
   // Claude wrote it (Write/Edit seen here), or it is in a start folder (만들기/...) and was not
   // put there by the user (📎 / upload): Claude also makes files with commands (cp, python ...).
-  const byClaude = (typeof fxRecentList === 'function' && fxRecentList().some((r) => r.path === p && r.by === 'claude'))
-    || (/\/만들기\/[^/]+\//.test(p) && !easyUploaded().includes(p) && !(await easyInInbox(name)));
+  // The bridge records what Claude wrote and what changed during its turns (not uploads).
+  let byClaude = typeof fxRecentList === 'function' && fxRecentList().some((r) => r.path === p && r.by === 'claude') && !easyUploaded().includes(p);
+  if (!byClaude) { try { byClaude = (await api('GET', '/api/claude-made?' + q({ path: p }))).made; } catch { /* older bridge */ } }
   let buttons = [];
   if (byClaude) try {
     const f = await api('GET', '/api/fs/read?' + q({ path: p }));
@@ -225,13 +234,16 @@ function viewRunButtons(p, stop) {
 
 const baseNm = (p) => String(p || '').split('/').pop();
 // The usual wrapping Claude adds is taken off first ("cd <dir> && ...", "2>&1", "| tail -3").
+// (a cd whose folder has $ or a backtick in it is kept: that runs a command)
 const easyUnwrap = (c) => String(c || '').trim()
-  .replace(/^cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*&&\s*/, '')
+  .replace(/^cd\s+("[^"$`]*"|'[^']*'|[^\s;&|$`"']+)\s*&&\s*/, '')
   .replace(/\s+2>&1/g, '')
   .replace(/\s*\|\s*(tail|head)(\s+-n)?\s+-?\d+\s*$/, '');
 // Several commands in one? Single quotes hide nothing from the shell; double quotes still run
 // $( ) and backticks, so only double-quoted text without them is set aside.
-const easyCompound = (c) => /;|&&|\|\||\||\$\(|`|\n|>\s*\S/.test(easyUnwrap(c).replace(/'[^']*'/g, "''").replace(/"[^"$`]*"/g, '""'));
+const easyCompound = (c) => /;|&|\||\$\(|`|\n|>\s*\S|<\(/.test(easyUnwrap(c).replace(/'[^']*'/g, "''").replace(/"[^"$`]*"/g, '""'));
+// The folder a leading "cd <dir> &&" goes to (shown when it is not the work folder).
+const easyCdTarget = (c) => { const m = /^\s*cd\s+("([^"$`]*)"|'([^']*)'|([^\s;&|$`"']+))\s*&&/.exec(String(c || '')); return m ? (m[2] || m[3] || m[4] || '') : null; };
 function easyPermSummary(p) {
   const i = p.input || {};
   switch (p.toolName) {
@@ -242,13 +254,9 @@ function easyPermSummary(p) {
       const c = easyUnwrap(i.command);
       // several commands in one: no short summary that could hide the rest (details open, see chat.js)
       if (easyCompound(c)) return tr('여러 명령을 한꺼번에 실행하려고 합니다. 아래 내용을 확인하세요');
-      const pk = /\b(?:pip3?|python3? -m pip)\s+install\s+([^;&|]+)|\bpkg\s+install\s+(?:-y\s+)?([^;&|]+)|\bnpm\s+(?:i|install)\s+([^;&|]+)|\bapt(?:-get)?\s+install\s+(?:-y\s+)?([^;&|]+)/.exec(c);
-      if (pk) return tr('필요한 부품을 설치하려고 합니다: {p}', { p: (' ' + (pk[1] || pk[2] || pk[3] || pk[4] || '')).replace(/\s-\S+/g, '').trim().slice(0, 60) });
-      const run = /\b(?:python3?|node|bash)\s+(['"]?)([^\s'";&|]+\.(?:py|js|mjs|sh))\1/.exec(c);
-      if (run) return tr('만든 프로그램을 시험 실행하려고 합니다: {f}', { f: baseNm(run[2]) });
-      if (/^\s*(mkdir|cp|mv|ls|cat|head|tail|touch|wc)\b/.test(c)) return tr('파일·폴더를 살펴보거나 정리하려고 합니다');
-      const d = String(i.description || '');
-      return tr('명령을 실행하려고 합니다') + (/[가-힣]/.test(d) ? ': ' + d : '');
+      const cdTo = easyCdTarget(i.command); const work = state.sessionCwd || state.newCwd || '';
+      const where = cdTo && cdTo.startsWith('/') && !(work && (cdTo === work || cdTo.startsWith(work + '/'))) ? ' ' + tr('(다른 폴더: {d})', { d: fxShort(cdTo) }) : '';
+      return easyBashSummary(c, i) + where;
     }
     case 'WebFetch': return tr('인터넷 페이지를 읽으려고 합니다: {u}', { u: String(i.url || '').replace(/^https?:\/\//, '').split('/')[0] });
     case 'WebSearch': return tr('인터넷에서 찾아보려고 합니다: {q}', { q: i.query || '' });
@@ -258,6 +266,16 @@ function easyPermSummary(p) {
       if (/^mcp__/.test(p.toolName)) { const [, srv, op] = p.toolName.split('__'); return tr('{s} 서비스에 요청하려고 합니다 ({o})', { s: srv, o: op }); }
       return tr('{t}을(를) 쓰려고 합니다', { t: toolLabel(p.toolName) });
   }
+}
+
+function easyBashSummary(c, i) {
+      const pk = /\b(?:pip3?|python3? -m pip)\s+install\s+([^;&|]+)|\bpkg\s+install\s+(?:-y\s+)?([^;&|]+)|\bnpm\s+(?:i|install)\s+([^;&|]+)|\bapt(?:-get)?\s+install\s+(?:-y\s+)?([^;&|]+)/.exec(c);
+      if (pk) return tr('필요한 부품을 설치하려고 합니다: {p}', { p: (' ' + (pk[1] || pk[2] || pk[3] || pk[4] || '')).replace(/\s-\S+/g, '').trim().slice(0, 60) });
+      const run = /\b(?:python3?|node|bash)\s+(['"]?)([^\s'";&|]+\.(?:py|js|mjs|sh))\1/.exec(c);
+      if (run) return tr('만든 프로그램을 시험 실행하려고 합니다: {f}', { f: baseNm(run[2]) });
+      if (/^\s*(mkdir|cp|mv|ls|cat|head|tail|touch|wc)\b/.test(c)) return tr('파일·폴더를 살펴보거나 정리하려고 합니다');
+      const d = String(i.description || '');
+      return tr('명령을 실행하려고 합니다') + (/[가-힣]/.test(d) ? ': ' + d : '');
 }
 
 // ------------------------------------------------------------------ errors in plain Korean

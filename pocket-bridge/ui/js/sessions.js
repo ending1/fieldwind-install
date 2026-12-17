@@ -10,6 +10,7 @@ async function newSession(cwd) {
   if (body.runAs === 'root' && body.permissionMode === 'bypassPermissions') body.permissionMode = 'manual';
   if (prefs.model && prefs.model !== 'default') body.model = prefs.model;
   if (prefs.effort) body.effort = prefs.effort;
+  if (state.newWorktree) { body.worktree = state.newWorktree; state.newWorktree = null; } // claude --worktree
   const s = await api('POST', '/api/sessions', body);
   await connect(s.id);
 }

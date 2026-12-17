@@ -505,6 +505,16 @@ body.wide .sym-row:hover { background: var(--panel2); }
 .easy-sum { font-size: 15px; font-weight: 600; margin: 6px 0 8px; }
 .easy-detail summary, .easy-raw summary { cursor: pointer; font-size: 12px; opacity: .8; }
 .easy-raw pre { white-space: pre-wrap; font-size: 11px; max-height: 200px; overflow: auto; }
+.ask-q { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 10px; }
+.ask-head { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.ask-chip { font-size: 11px; padding: 2px 6px; border-radius: 6px; background: var(--line); font-weight: 500; }
+.ask-q .opt { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 2px; }
+.ask-desc { font-size: 12px; opacity: .75; font-weight: 400; }
+.ask-other { margin: 0; }
+.elicit-field { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.elicit-field .sheet-input { margin: 0; width: 100%; }
+.elicit.done { opacity: .7; }
+.big-note { font-size: 16px; line-height: 1.5; }
 .easy-hide { display: none !important; }
 .easy-only { display: none; } .easy-only.easy-show { display: inline-flex; }
 .run-made { margin: 6px 8px; padding: 10px; border-radius: 8px; background: #1f3a2e; font-size: 14px; display: flex; flex-direction: column; gap: 6px; }

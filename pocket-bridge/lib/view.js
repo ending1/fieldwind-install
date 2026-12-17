@@ -17,6 +17,8 @@ const tickets = new Map(); // ticket -> { root, until }
 const HIDDEN = /(^|[\\/])\.[^\\/]/; // .env, .git, .svn, .ssh ...
 const SECRET = /(^|[\\/])(WEB-INF|META-INF)([\\/]|$)|\.(properties|pem|key|p12|pfx|jks|keystore|kdbx|env|ini|conf|cfg|yml|yaml|toml|sqlite|db|xml|sql|bak|old|orig|log|dump|dmp|war|jar|class|java|jsp|csv|tsv|xlsx|xls)$|(^|[\\/])(id_(rsa|ed25519|ecdsa)|credentials[^\\/]*|secrets?[^\\/]*)$/i;
 
+const NO_RTC = '<script>(function(){for(var k of ["RTCPeerConnection","webkitRTCPeerConnection","RTCDataChannel","RTCSessionDescription","RTCIceCandidate"]){try{Object.defineProperty(window,k,{value:undefined,writable:false,configurable:false})}catch(e){}}})()</script>\n';
+
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -58,15 +60,19 @@ async function handle(req, res) {
   let st;
   try { st = await fsp.stat(real); } catch { return send(404, '파일이 없습니다'); }
   if (st.isDirectory()) { real = path.join(real, 'index.html'); try { st = await fsp.stat(real); } catch { return send(404, '이 폴더에 index.html이 없습니다'); } }
+  const isHtml = /\.html?$/i.test(real);
   res.writeHead(200, {
     'Content-Type': TYPES[path.extname(real).toLowerCase()] || 'application/octet-stream',
-    'Content-Length': st.size, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    'Content-Length': st.size + (isHtml ? Buffer.byteLength(NO_RTC) : 0), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
     // A page cannot send data out (fetch, forms, frames); pictures only from the folder or data:.
     // Outside requests only to well-known library CDNs and Google Fonts (a script URL elsewhere
     // could carry data out in its query).
     'Content-Security-Policy': "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; connect-src 'self'; img-src 'self' data: blob:; frame-src 'none'; form-action 'none'; base-uri 'self'",
   });
   if (req.method === 'HEAD') return res.end();
+  // Pages: WebRTC (its STUN addresses) is another way out that CSP does not cover; switched off
+  // before the page's own scripts run.
+  if (/\.html?$/i.test(real)) { res.write(NO_RTC); }
   fs.createReadStream(real).pipe(res);
 }
 

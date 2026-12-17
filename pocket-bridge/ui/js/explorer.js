@@ -216,6 +216,7 @@ function fxFolderMenu() {
     { label: tr('새로 고침'), fn: refreshDir },
     '-',
     easyOn() ? null : { label: tr('빌드·실행…'), sub: tr('mvn, ant, gradle, npm … 출력의 파일:줄을 누르면 그 줄로'), keep: true, fn: () => openBuildMenu(fx.path) },
+    fx.vcs && fx.vcs.kind === 'git' && !easyOn() ? { label: tr('새 git worktree에서 새 세션…'), sub: tr('이 저장소의 새 작업 트리(새 브랜치)에서 Claude가 일합니다. 지금 작업 중인 파일은 건드리지 않습니다'), fn: () => fxWorktreeSession(fx.path) } : null,
     fx.vcs && !easyOn() ? { label: tr('버전 관리 ({kind})', { kind: fx.vcs.kind === 'svn' ? 'SVN' : 'git' }), sub: tr('바뀐 파일, 저장소 버전과 비교, 커밋, 되돌리기, 업데이트'), fn: () => openVcs(fx.path) } : null,
     fxPinItem(fx.path),
     { label: tr('여기서 새 세션'), fn: () => fxNewSessionIn(fx.path) },
@@ -631,3 +632,18 @@ fxPress($('#file-list'), () => {}, (ev) => {
   if (ev.target && ev.target.closest && ev.target.closest('.entry')) return; // the row has its own menu
   openFxMenu(fxFolderMenu(), fxAnchor(ev) || $('#file-bar'));
 });
+
+// A new session in a new git worktree (claude --worktree [name]): the next message starts it.
+function fxWorktreeSession(dir) {
+  const name = h('input', { class: 'sheet-input', placeholder: tr('이름 (비우면 Claude가 정함, 예: fix-login)'), autocapitalize: 'off', spellcheck: 'false' });
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('새 git worktree에서 새 세션'), h('span', { class: 'muted mono' }, fxShort(dir))), name,
+    h('div', { class: 'sheet-note' }, tr('Claude Code가 이 저장소 옆에 새 작업 트리와 브랜치를 만들고 그 안에서 일합니다. 끝나면 그 브랜치를 합치거나 지우면 됩니다.')),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: () => {
+      const v = name.value.trim();
+      if (v && !/^[\w.-]{1,40}$/.test(v)) { toast(tr('이름은 영문, 숫자, . _ - 만 쓸 수 있습니다')); return; }
+      closeSheet(); fxClearSel(); fxNewSessionIn(dir); state.newWorktree = v || true;
+      toast(tr('첫 메시지를 보내면 새 worktree에서 세션이 시작됩니다'));
+    } }, tr('시작')))];
+  openSheet('fx');
+  setTimeout(() => name.focus(), 50);
+}

@@ -36,6 +36,7 @@ const LogView = require('./lib/logview');
 const Vcs = require('./lib/vcs');
 const Guard = require('./lib/guard');
 const View = require('./lib/view');
+const Made = require('./lib/made');
 const Remote = require('./lib/remote');
 const Build = require('./lib/build');
 const History = require('./lib/history');
@@ -53,7 +54,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.50.3';
+const VERSION = '0.51.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -96,8 +97,9 @@ function setPrefs(b) {
 const sessions = new Map(); // id -> Session
 
 class Session {
-  constructor({ cwd, resume, model, effort, permissionMode, previous, runAs }) {
+  constructor({ cwd, resume, model, effort, permissionMode, previous, runAs, worktree }) {
     this.id = resume || crypto.randomUUID();
+    this.worktree = worktree || null; // a new git worktree for this session (claude --worktree)
     // 'user' or 'root' (only means something on the phone, where the bridge is root).
     this.runAs = CLAUDE_USER ? (runAs === 'root' || runAs === 'user' ? runAs : CONFIG.runAs) : (BRIDGE_IS_ROOT ? 'root' : 'user');
     this.cwd = cwd;
@@ -145,6 +147,7 @@ class Session {
       '--permission-mode', this.permissionMode,
       '--permission-prompts', 'host', '--permission-prompt-tool', 'stdio'];
     if (this.resumed) args.push('--resume', this.id); else args.push('--session-id', this.id);
+    if (this.worktree && !this.resumed) args.push('--worktree', ...(this.worktree === true ? [] : [this.worktree]));
     if (this.model) args.push('--model', this.model);
     if (this.effort) args.push('--effort', this.effort);
     // Files shared to the app and photo/file attachments land in the inbox: Claude reads them
@@ -158,7 +161,9 @@ class Session {
     args.push('--append-system-prompt', (asUser ? I18n.tr(USER_NOTE) + '\n\n' : '') + I18n.tr(Inspect.INSPECT_NOTE));
 
     // File checkpoints: lets the app list Claude's changes and put files back (rewind_files).
-    const env = { ...process.env, DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true' };
+    // POCKET_SESSION: commands inherit it, so Stop can find the ones that left the process tree
+    // (nohup ... &, a server's startup.sh) after their shell ended.
+    const env = { ...process.env, DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true', POCKET_SESSION: this.id };
     const opts0 = { cwd: this.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] };
     const opts = asUser ? runAsUser(opts0) : opts0;
     this.proc = spawn(CONFIG.claudeBin, args, opts);
@@ -350,6 +355,12 @@ class Session {
         };
         this.pending.set(m.request_id, p);
         this.push({ kind: 'permission_request', ...p });
+      } else if (r.subtype === 'elicitation') {
+        // An MCP server asks the user something (a form, or a page to open, e.g. a new sign-in).
+        const e = { requestId: m.request_id, server: r.mcp_server_name, message: r.message, mode: r.mode === 'url' ? 'url' : 'form', url: r.url, schema: r.requested_schema, order: r.property_order, title: r.title || r.display_name, description: r.description, ts: Date.now() };
+        this.elicitations = this.elicitations || new Map();
+        this.elicitations.set(m.request_id, e);
+        this.push({ kind: 'elicitation', ...e });
       } else {
         // Hooks, MCP-over-control etc. are not supported: answer so the CLI does not hang.
         this.tryWrite({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'not supported by pocket-bridge: ' + r.subtype } });
@@ -389,15 +400,20 @@ class Session {
     }
     if (m.type === 'result') {
       this.status = 'idle';
+      if (this.turnStart && this.cwd) { const since = this.turnStart - 2000; this.turnStart = 0; Made.scan(this.cwd, since).catch(() => {}); }
       this.turns++;
       this.lastResult = { n: this.turns, ok: m.subtype === 'success' && !m.is_error, subtype: m.subtype || null,
         text: typeof m.result === 'string' ? m.result.slice(0, 400) : '', ms: m.duration_ms || null, ts: Date.now() };
       saveLive();
     }
+    if (m.type === 'assistant' && m.message && Array.isArray(m.message.content)) {
+      for (const c of m.message.content) if (c.type === 'tool_use' && ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(c.name) && c.input && (c.input.file_path || c.input.notebook_path)) Made.note(c.input.file_path || c.input.notebook_path);
+    }
     this.push({ kind: 'claude', data: m });
   }
 
   sendUser(text, images, attachId) {
+    if (!this.turnStart) this.turnStart = Date.now(); // files changed from here on count as Claude's (lib/made.js)
     if (text == null) text = '';
     if (typeof text !== 'string') throw new HttpError(400, 'text must be a string');
     const imgs = checkImages(images);
@@ -452,6 +468,18 @@ class Session {
     if (setMode && behavior === 'allow') { this.permissionMode = normMode('acceptEdits'); this.pushSettings(); } // the chip, before the CLI says so
     this.lastActivity = Date.now();
     this.push(response.updatedPermissions ? { kind: 'permission_resolved', requestId, behavior, ...(always ? { always: always.scope } : { mode: 'acceptEdits' }) } : { kind: 'permission_resolved', requestId, behavior });
+  }
+
+  // The answer to an MCP server's question: accept (with the form's content), decline or cancel.
+  answerElicitation(requestId, { action, content } = {}) {
+    const e = this.elicitations && this.elicitations.get(requestId);
+    if (!e) throw new HttpError(404, 'no pending question ' + requestId);
+    if (!['accept', 'decline', 'cancel'].includes(action)) throw new HttpError(400, 'action: accept, decline or cancel');
+    if (content != null && (typeof content !== 'object' || Array.isArray(content))) throw new HttpError(400, 'content must be an object');
+    const response = { action, ...(action === 'accept' && content ? { content } : {}) };
+    this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
+    this.elicitations.delete(requestId);
+    this.push({ kind: 'elicitation_resolved', requestId, action });
   }
 
   // Stop = stop everything: interrupt the turn, then end commands it left running
@@ -536,8 +564,29 @@ function commandProcs(s) {
   if (!s.proc || s.status === 'exited') return [];
   const under = new Set();
   const out = [];
-  for (const p of descendants(s.proc.pid)) {
+  const tree = descendants(s.proc.pid);
+  for (const p of tree) {
     if (WRAPPER.test(p.cmd) || under.has(p.ppid)) { under.add(p.pid); out.push(p); }
+  }
+  // Commands that left the tree (reparented after nohup/&): found by the session's mark in their
+  // environment. MCP servers are still in the tree, so they are not among them.
+  const inTree = new Set([s.proc.pid, ...tree.map((p) => p.pid)]);
+  for (const p of orphansOf(s.id)) if (!inTree.has(p.pid)) out.push(p);
+  return out;
+}
+
+// Processes outside the session's tree whose environment carries POCKET_SESSION=<id>.
+function orphansOf(id) {
+  const mark = Buffer.from('\0POCKET_SESSION=' + id + '\0');
+  const out = [];
+  for (const name of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(name) || Number(name) === process.pid) continue;
+    try {
+      const env = Buffer.concat([Buffer.from('\0'), fs.readFileSync(`/proc/${name}/environ`), Buffer.from('\0')]);
+      if (env.indexOf(mark) < 0) continue;
+      const cmd = fs.readFileSync(`/proc/${name}/cmdline`, 'utf8').split('\0').filter(Boolean).join(' ');
+      out.push({ pid: Number(name), ppid: 1, cmd, orphan: true });
+    } catch { /* gone or not ours */ }
   }
   return out;
 }
@@ -839,7 +888,8 @@ async function handle(req, res) {
       if (existing && existing.status !== 'exited') return sendJson(res, 200, existing.summary());
       const live = [...sessions.values()].filter((x) => x.status !== 'exited').length;
       if (live >= CONFIG.maxLiveSessions) throw new HttpError(429, `too many live sessions (max ${CONFIG.maxLiveSessions}); close one first`);
-      const s = new Session({ cwd, resume: b.resume, model: b.model, effort: b.effort, permissionMode: b.permissionMode, previous: existing || null, runAs: b.runAs || (existing && existing.runAs) });
+      if (b.worktree != null && b.worktree !== true && !(typeof b.worktree === 'string' && /^[\w.-]{1,40}$/.test(b.worktree))) throw new HttpError(400, 'worktree: true or a name (letters, digits, . _ -)');
+      const s = new Session({ cwd, resume: b.resume, model: b.model, effort: b.effort, permissionMode: b.permissionMode, previous: existing || null, runAs: b.runAs || (existing && existing.runAs), worktree: b.resume ? null : b.worktree });
       if (s.rootBypass) throw new HttpError(400, 'skipping all permission checks needs the normal user, not root');
       // Snapshot the earlier turns before the CLI starts appending new ones, so
       // history and live events never overlap.
@@ -880,6 +930,7 @@ async function handle(req, res) {
       s.sendUser(b.text, b.images, b.attachId);
       return sendJson(res, 202, { ok: true, seq: s.seq });
     }
+    if (parts[3] === 'elicitation' && parts[4] && method === 'POST') { s.answerElicitation(parts[4], await readJson(req)); return sendJson(res, 200, { ok: true }); }
     if (parts[3] === 'permissions' && parts[4] && method === 'POST') { s.answer(parts[4], await readJson(req)); return sendJson(res, 200, { ok: true }); }
     if (parts[3] === 'interrupt' && method === 'POST') { s.interrupt(); return sendJson(res, 202, { ok: true }); }
     if (parts[3] === 'changes' && parts.length === 4 && method === 'GET') return sendJson(res, 200, await Changes.sessionChanges(s));
@@ -949,6 +1000,7 @@ async function handle(req, res) {
   // --- models and plan usage
   if (method === 'GET' && url.pathname === '/api/models') return sendJson(res, 200, { models: Models.MODELS });
   if (method === 'GET' && url.pathname === '/api/commands') return sendJson(res, 200, { commands: COMMANDS });
+  if (method === 'GET' && url.pathname === '/api/claude-made') return sendJson(res, 200, { made: Made.isMade(await safePath(url.searchParams.get('path'))) });
   if (method === 'POST' && url.pathname === '/api/view') return sendJson(res, 200, await View.viewUrl((await readJson(req)).path));
   // Claude Code's own files for /memory, /permissions, /hooks, /agents (opened in the editor).
   if (method === 'GET' && url.pathname === '/api/claude-files') {
@@ -1180,7 +1232,7 @@ async function handle(req, res) {
         }
         return sendJson(res, 200, r);
       }
-      case 'POST upload': return sendJson(res, 201, await Files.fsUpload(req, p, url.searchParams.get('overwrite') === '1'));
+      case 'POST upload': { const r = await Files.fsUpload(req, p, url.searchParams.get('overwrite') === '1'); Made.noteUpload(r.path || await safePath(p)); return sendJson(res, 201, r); }
       case 'POST mkdir': return sendJson(res, 201, await Files.fsMkdir((await readJson(req)).path));
       case 'POST newfile': return sendJson(res, 201, await FileOps.fsNewFile(await readJson(req)));
       case 'POST rename': return sendJson(res, 200, await FileOps.fsRename(await readJson(req)));

@@ -224,6 +224,8 @@ function permDetail(p) {
     case 'MultiEdit': return h('div', null, h('div', { class: 'sys' }, i.file_path), ...(i.edits || []).map((e) => diffView(e.old_string, e.new_string)));
     case 'Write': return h('div', null, h('div', { class: 'sys' }, i.file_path), h('pre', null, String(i.content || '').split('\n').slice(0, 60).join('\n')));
     case 'ExitPlanMode': return h('div', { class: 'plan-md' }, renderMarkdown(String(i.plan || '')));
+    case 'AskUserQuestion': if (Array.isArray(i.questions)) return null; // the questions are the buttons below
+      return h('pre', null, JSON.stringify(i, null, 2));
     default: return h('pre', null, JSON.stringify(i, null, 2));
   }
 }
@@ -280,6 +282,50 @@ function editThenAllow(p, field, answer) {
   setTimeout(() => ta.focus(), 60);
 }
 
+// An MCP server asks the user something: a form (fields from its schema), or a page to open
+// (a sign-in, say) and then "done".
+function addElicitCard(e) {
+  if (document.querySelector(`.elicit[data-id="${CSS.escape(e.requestId)}"]`)) return;
+  const send = async (action, content) => {
+    try { await api('POST', `/api/sessions/${state.sessionId}/elicitation/${encodeURIComponent(e.requestId)}`, { action, ...(content ? { content } : {}) }); }
+    catch (err) { toast(tr('응답 실패') + ': ' + err.message); }
+  };
+  const fields = [];
+  const props = (e.schema && e.schema.properties) || {};
+  const required = new Set((e.schema && e.schema.required) || []);
+  for (const key of (e.order && e.order.length ? e.order : Object.keys(props))) {
+    const f = props[key] || {};
+    const label = (f.title || key) + (required.has(key) ? ' *' : '');
+    let input;
+    if (Array.isArray(f.enum)) input = h('select', { class: 'sheet-input' }, h('option', { value: '' }, ''), ...f.enum.map((v, k) => h('option', { value: String(v) }, (f.enumNames && f.enumNames[k]) || String(v))));
+    else if (f.type === 'boolean') input = h('input', { type: 'checkbox' });
+    else input = h('input', { class: 'sheet-input', type: f.type === 'number' || f.type === 'integer' ? 'number' : f.format === 'email' ? 'email' : 'text', autocapitalize: 'off' });
+    fields.push({ key, f, input });
+  }
+  const collect = () => {
+    const c = {};
+    for (const { key, f, input } of fields) {
+      if (f.type === 'boolean') c[key] = input.checked;
+      else if (input.value === '') { if (required.has(key)) return null; }
+      else c[key] = f.type === 'number' || f.type === 'integer' ? Number(input.value) : input.value;
+    }
+    return c;
+  };
+  const url = e.mode === 'url' && /^https?:\/\//.test(e.url || '') ? e.url : null;
+  const card = h('div', { class: 'perm elicit', 'data-id': e.requestId },
+    h('h4', null, tr('{s} 서비스의 요청', { s: e.server || 'MCP' }) + (e.title ? ' · ' + e.title : '')),
+    e.message ? h('div', { class: 'detail' }, renderMarkdown(String(e.message))) : null,
+    url ? h('div', { class: 'sys mono' }, url) : null,
+    ...fields.map(({ key, f, input }) => h('label', { class: 'elicit-field' }, h('div', { class: 'main' }, (f.title || key) + (required.has(key) ? ' *' : '')), f.description ? h('div', { class: 'sub' }, f.description) : null, input)),
+    h('div', { class: 'actions' },
+      url ? h('button', { class: 'btn', onclick: () => window.open(url, '_blank', 'noopener') }, tr('페이지 열기')) : null,
+      h('button', { class: 'btn ok', onclick: () => { if (url) { send('accept'); return; } const c = collect(); if (!c) { toast(tr('* 표시한 칸을 채우세요')); return; } send('accept', c); } }, url ? tr('마쳤습니다') : tr('보내기')),
+      h('button', { class: 'btn', onclick: () => send('decline') }, tr('거절')),
+      h('button', { class: 'btn danger', onclick: () => send('cancel') }, tr('취소'))),
+    h('div', { class: 'sys elicit-state' }));
+  log().append(card); scrollDown(); updateEmpty();
+}
+
 // Plan mode: "keep planning" with what to change, sent back to Claude as the reason.
 function planFeedback(answer) {
   const ta = h('textarea', { class: 'allow-edit', rows: '5', placeholder: tr('예: 3단계는 빼고, 테스트를 먼저 쓰세요') });
@@ -325,20 +371,51 @@ function addPermCard(p) {
     }
   };
   const actions = h('div', { class: 'actions' });
-  // AskUserQuestion: answer by allowing with the chosen options filled in (format not verified yet).
+  // AskUserQuestion: the CLI's own answer format — allow with updatedInput.answers, one string
+  // per question (several choices joined by ", "; "Other" is the typed text). Not checked against
+  // the real CLI yet: the fake CLI in test/flow-test.js checks what is sent.
   if (p.toolName === 'AskUserQuestion' && Array.isArray(p.input?.questions)) {
-    const answers = {};
-    for (const qq of p.input.questions) {
-      actions.append(h('div', { class: 'sys' }, qq.question));
-      for (const o of qq.options || []) {
-        actions.append(h('button', { class: 'btn opt', onclick: (ev) => {
-          answers[qq.question] = o.label;
-          for (const b of ev.target.parentNode.querySelectorAll('.opt')) if (b.dataset.q === qq.question) b.classList.remove('primary');
-          ev.target.classList.add('primary');
-        }, 'data-q': qq.question }, o.label + (o.description ? ' — ' + o.description : '')));
+    const picked = new Map(); // question -> Set of labels
+    const other = new Map(); // question -> textarea
+    const send = h('button', { class: 'btn ok', disabled: true }, tr('답변 보내기'));
+    const answersNow = () => {
+      const a = {};
+      for (const qq of p.input.questions) {
+        const labels = [...(picked.get(qq.question) || [])];
+        const typed = (other.get(qq.question) || {}).value ? other.get(qq.question).value.trim() : '';
+        const all = typed ? [...labels, typed] : labels;
+        if (!all.length) return null;
+        a[qq.question] = all.join(', ');
       }
+      return a;
+    };
+    const refresh = () => { send.disabled = !answersNow(); };
+    for (const qq of p.input.questions) {
+      const multi = Boolean(qq.multiSelect);
+      picked.set(qq.question, new Set());
+      const box = h('div', { class: 'ask-q' }, h('div', { class: 'ask-head' }, qq.header ? h('span', { class: 'ask-chip' }, qq.header) : null, h('span', null, qq.question)),
+        multi ? h('div', { class: 'sub' }, tr('여러 개 고를 수 있습니다')) : null);
+      for (const o of qq.options || []) {
+        const b = h('button', { class: 'btn opt', onclick: () => {
+          const set = picked.get(qq.question);
+          if (multi) { if (set.has(o.label)) set.delete(o.label); else set.add(o.label); }
+          else { set.clear(); set.add(o.label); const ta = other.get(qq.question); if (ta) ta.value = ''; }
+          for (const x of box.querySelectorAll('.opt')) x.classList.toggle('primary', set.has(x.dataset.label));
+          refresh();
+        }, 'data-label': o.label }, h('span', { class: 'ask-label' }, o.label), o.description ? h('span', { class: 'ask-desc' }, o.description) : null);
+        box.append(b);
+      }
+      const ta = h('textarea', { class: 'allow-edit ask-other', rows: '2', placeholder: tr('기타 (직접 입력)') });
+      ta.addEventListener('input', () => {
+        if (!multi && ta.value.trim()) { picked.get(qq.question).clear(); for (const x of box.querySelectorAll('.opt')) x.classList.remove('primary'); }
+        refresh();
+      });
+      other.set(qq.question, ta);
+      box.append(ta);
+      actions.append(box);
     }
-    actions.append(h('button', { class: 'btn ok', onclick: () => answer('allow', { updatedInput: { ...p.input, answers } }) }, tr('답변 보내기')));
+    send.onclick = () => { const a = answersNow(); if (a) answer('allow', { updatedInput: { ...p.input, answers: a } }); };
+    actions.append(send);
   } else if (p.toolName === 'ExitPlanMode') {
     // As on the PC: go ahead with edits allowed, go ahead asking for each edit, or keep planning.
     actions.append(h('button', { class: 'btn ok', onclick: () => answer('allow', { setMode: 'acceptEdits' }) }, tr('진행 · 편집 자동 승인')));
@@ -357,7 +434,7 @@ function addPermCard(p) {
   if (choices.length) actions.append(h('button', { class: 'btn', onclick: () => list.classList.toggle('hidden') }, tr('계속 허용…')));
   actions.append(h('button', { class: 'btn danger', onclick: () => answer('deny') }, tr('거부')));
   const easy = easyOn() && p.toolName !== 'ExitPlanMode' && p.toolName !== 'AskUserQuestion';
-  const card = h('div', { class: 'perm' + (p.risk ? ' risky' : '') }, h('h4', null, tr('승인 요청') + ' · ' + (easyOn() ? toolLabel(p.toolName) : p.toolName)), p.risk ? h('div', { class: 'risk' }, '⚠ ' + p.risk) : null,
+  const card = h('div', { class: 'perm' + (p.risk ? ' risky' : '') }, h('h4', null, p.toolName === 'AskUserQuestion' ? tr('Claude의 질문') : tr('승인 요청') + ' · ' + (easyOn() ? toolLabel(p.toolName) : p.toolName)), p.risk ? h('div', { class: 'risk' }, '⚠ ' + p.risk) : null,
     easy ? h('div', { class: 'easy-sum' }, easyPermSummary(p)) : null,
     easy ? h('details', { class: 'detail easy-detail', ...(p.risk || (p.toolName === 'Bash' && easyCompound((p.input || {}).command)) ? { open: '' } : {}) }, h('summary', null, tr('자세히 보기')), permDetail(p)) : h('div', { class: 'detail' }, permDetail(p)), actions, choices.length ? list : null);
   // Keyboard (wide screens): Y allows, N denies the oldest open request.
@@ -401,6 +478,8 @@ function onEvent(e) {
     }
     case 'permission_request': addPermCard(e); tick(); break;
     case 'permission_resolved': resolvePerm(e); tick(); break;
+    case 'elicitation': addElicitCard(e); tick(); break;
+    case 'elicitation_resolved': { const c = document.querySelector(`.elicit[data-id="${CSS.escape(e.requestId)}"]`); if (c) { c.classList.add('done'); for (const b of c.querySelectorAll('button, input, select, textarea')) b.disabled = true; const st = c.querySelector('.elicit-state'); if (st) st.textContent = e.action === 'accept' ? tr('보냈습니다') : e.action === 'decline' ? tr('거절했습니다') : tr('취소했습니다'); } break; }
     case 'interrupt_sent': sys(tr('중지 요청함')); break;
     case 'procs_killed': sys(tr('실행 중이던 명령 {n}개를 종료했습니다', { n: e.count })); pollProcs(); break;
     case 'renamed':
@@ -567,6 +646,7 @@ function startNew(cwd) {
   state.cur = null; state.title = null; state.sessionCwd = null; state.suggestStale = false; setSuggestion(null);
   state.toolCards.clear(); state.permCards.clear(); state.subSteps.clear(); state.todos = null; state.seenUuids.clear(); state.ctxTokens = 0; state.compactOffered = false; renderCtx();
   state.newCwd = cwd || state.newCwd || state.info.defaultCwd;
+  state.newWorktree = null; // set again by "새 git worktree에서 새 세션" after this
   log().replaceChildren();
   $('#btn-changes').classList.add('hidden'); chg.data = null;
   setHeader(tr('새 세션'), '');
