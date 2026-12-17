@@ -2,6 +2,7 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ "PC 브라우저에서 엽니다. 휴대폰 앱과 달리 이 페이지가 다른 사이트로 이동해도 묻지 못합니다. Claude가 만든 페이지가 맞다면 여세요.": "This opens in the PC browser. Unlike the phone app, it cannot ask when the page goes to another site. Open it only if Claude made the page.",
  "\"자동\" 모드를 쓸 수 없어 \"편집 자동 승인\"으로 바꿨습니다. 파일 저장은 바로 하고, 프로그램 실행 전에는 물어봅니다.": "\"Auto\" mode is not available, so it switched to \"accept edits\": files are saved at once, and programs are asked before they run.",
  "여러 명령을 한꺼번에 실행하려고 합니다. 아래 내용을 확인하세요": "Wants to run several commands at once. Check them below",
  "Claude가 이 폴더에 만든 프로그램입니다. 실행 중에 글자를 입력받을 수는 없습니다.": "Claude made this program in this folder. It cannot take typed input while running.",

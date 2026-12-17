@@ -1014,6 +1014,7 @@ async function uploadFiles(files) {
   for (const f of files) {
     try {
       await api('POST', '/api/fs/upload?' + q({ path: state.filesPath + '/' + f.name }), f);
+      if (typeof easyNoteUpload === 'function') easyNoteUpload(state.filesPath + '/' + f.name); // not Claude's (easy Run)
       toast(tr('업로드') + ': ' + f.name);
     } catch (e) { toast(f.name + ': ' + (e.status === 409 ? tr('같은 이름의 파일이 있습니다') : e.message)); }
   }

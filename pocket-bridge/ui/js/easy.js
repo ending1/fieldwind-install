@@ -49,6 +49,7 @@ const EASY_CLAUDE_MD = `# 이 폴더에서 일하는 방법
   \`# 실행 버튼: 목록만 보기= | 실제로 바꾸기=--yes\`
   (버튼 이름=덧붙일 말, | 로 구분, 덧붙일 말이 없으면 = 뒤를 비움)
 - 필요한 부품(pip 패키지 등)은 직접 설치하고, 무엇을 설치했는지 한 줄로 알려 주세요.
+- 명령은 한 번에 하나씩 실행하세요 (; && | 로 여러 개를 잇지 마세요). 사용자가 승인 카드에서 무엇을 하는지 알아볼 수 있어야 합니다.
 `;
 
 function renderEasyStart() {
@@ -90,7 +91,10 @@ const canRun = (p) => /\.(py|js|mjs|sh)$/i.test(p || '');
 async function viewFile(p) {
   let r;
   try { r = await api('POST', '/api/view', { path: p }); } catch (e) { toast(tr('열지 못했습니다') + ': ' + e.message); return; }
-  if (NATIVE && NATIVE.openBrowser) NATIVE.openBrowser(r.url, 'mobile'); else window.open(r.url, '_blank'); // phone view: made for a phone
+  if (NATIVE && NATIVE.openBrowser) { NATIVE.openBrowser(r.url, 'mobile'); return; } // phone view: made for a phone
+  // A plain browser tab: the app's "leave to another site?" question is not there.
+  if (!confirm(tr('PC 브라우저에서 엽니다. 휴대폰 앱과 달리 이 페이지가 다른 사이트로 이동해도 묻지 못합니다. Claude가 만든 페이지가 맞다면 여세요.'))) return;
+  window.open(r.url, '_blank', 'noopener');
 }
 
 // Run a script: checks Python/Node first, asks for optional words to add (e.g. --yes), shows the
@@ -106,7 +110,10 @@ async function runFile(p) {
   }
   // Buttons from the program's "# 실행 버튼: name=args | name=args" line (asked for in CLAUDE.md),
   // only for a file Claude wrote here: a file from elsewhere is "a program I have not seen".
-  const byClaude = typeof fxRecentList === 'function' && fxRecentList().some((r) => r.path === p && r.by === 'claude');
+  // Claude wrote it (Write/Edit seen here), or it is in a start folder (만들기/...) and was not
+  // put there by the user (📎 / upload): Claude also makes files with commands (cp, python ...).
+  const byClaude = (typeof fxRecentList === 'function' && fxRecentList().some((r) => r.path === p && r.by === 'claude'))
+    || (/\/만들기\/[^/]+\//.test(p) && !easyUploaded().includes(p) && !(await easyInInbox(name)));
   let buttons = [];
   if (byClaude) try {
     const f = await api('GET', '/api/fs/read?' + q({ path: p }));
@@ -133,6 +140,20 @@ async function runFile(p) {
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), buttons.length ? null : h('button', { class: 'btn primary', onclick: () => go(args.value.trim()) }, tr('실행')))];
   openSheet('fx');
 }
+
+// A file with the same name among the received attachments (pocket-inbox): copied by Claude from
+// something the user received, so not "Claude's".
+async function easyInInbox(name) {
+  try {
+    const inbox = ((await api('GET', '/api/fs/places')).places || []).find((pl) => pl.key === 'inbox');
+    if (!inbox) return false;
+    return (await api('GET', '/api/fs/list?' + q({ path: inbox.path }))).entries.some((e) => e.name === name);
+  } catch { return false; }
+}
+
+// Files the user put in (📎 / upload): never taken for Claude's.
+const easyUploaded = () => { try { return JSON.parse(load('pocketUploaded') || '[]'); } catch { return []; } };
+function easyNoteUpload(p) { const l = easyUploaded().filter((x) => x !== p); l.push(p); store('pocketUploaded', JSON.stringify(l.slice(-200))); }
 
 // Files in the folder and one level of subfolders (output/ ...): relative name -> mtime.
 async function runSnapshot(dir) {
@@ -203,7 +224,14 @@ function viewRunButtons(p, stop) {
 // ------------------------------------------------------------------ approval cards in one line
 
 const baseNm = (p) => String(p || '').split('/').pop();
-const easyCompound = (c) => /;|&&|\|\||\||\$\(|`|\n|>\s*\S/.test(String(c || '').replace(/'[^']*'|"[^"]*"/g, ''));
+// The usual wrapping Claude adds is taken off first ("cd <dir> && ...", "2>&1", "| tail -3").
+const easyUnwrap = (c) => String(c || '').trim()
+  .replace(/^cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)\s*&&\s*/, '')
+  .replace(/\s+2>&1/g, '')
+  .replace(/\s*\|\s*(tail|head)(\s+-n)?\s+-?\d+\s*$/, '');
+// Several commands in one? Single quotes hide nothing from the shell; double quotes still run
+// $( ) and backticks, so only double-quoted text without them is set aside.
+const easyCompound = (c) => /;|&&|\|\||\||\$\(|`|\n|>\s*\S/.test(easyUnwrap(c).replace(/'[^']*'/g, "''").replace(/"[^"$`]*"/g, '""'));
 function easyPermSummary(p) {
   const i = p.input || {};
   switch (p.toolName) {
@@ -211,7 +239,7 @@ function easyPermSummary(p) {
     case 'Edit': case 'MultiEdit': return tr('파일의 일부를 고치려고 합니다: {f}', { f: baseNm(i.file_path) });
     case 'NotebookEdit': return tr('노트북을 고치려고 합니다: {f}', { f: baseNm(i.notebook_path) });
     case 'Bash': {
-      const c = String(i.command || '');
+      const c = easyUnwrap(i.command);
       // several commands in one: no short summary that could hide the rest (details open, see chat.js)
       if (easyCompound(c)) return tr('여러 명령을 한꺼번에 실행하려고 합니다. 아래 내용을 확인하세요');
       const pk = /\b(?:pip3?|python3? -m pip)\s+install\s+([^;&|]+)|\bpkg\s+install\s+(?:-y\s+)?([^;&|]+)|\bnpm\s+(?:i|install)\s+([^;&|]+)|\bapt(?:-get)?\s+install\s+(?:-y\s+)?([^;&|]+)/.exec(c);
