@@ -119,7 +119,8 @@ async function vcsLog(p, n) {
     if (r.code) fail(r, 'git log');
     return { ...w, entries: r.out.split('\n').filter(Boolean).map((l) => { const [rev, author, date, msg] = l.split('\x1f'); return { rev, author, date, msg }; }) };
   }
-  const r = await run('svn', ['log', '-l', String(n), '--non-interactive', ...(target.length ? target : [w.root])], w.root);
+  // -r HEAD:1: the repository's newest first (the working copy may be at an older revision after a commit)
+  const r = await run('svn', ['log', '-r', 'HEAD:1', '-l', String(n), '--non-interactive', ...(target.length ? target : [w.root])], w.root);
   if (r.code) fail(r, 'svn log');
   const entries = [];
   for (const block of r.out.split(/^-{20,}$/m)) {
