@@ -81,9 +81,18 @@ setTimeout(async () => {
 }, 60000).unref();
 
 // Every file changed since the first message this session knows, with what can be done about it.
-async function sessionChanges(s) {
+// last: only what changed since the latest request sent here (one turn's review).
+async function sessionChanges(s, { last } = {}) {
   needAlive(s);
   const ids = promptIds(s);
+  if (last) {
+    const lp = s.prompts[s.prompts.length - 1];
+    const p = lp && ids.find((x) => x.id === lp.id);
+    if (!p) return { since: null, files: [], insertions: 0, deletions: 0, last: true };
+    const x = await s.controlP({ subtype: 'rewind_files', user_message_id: p.id, dry_run: true }, REWIND_TIMEOUT_MS);
+    if (!x.canRewind) return { since: null, files: [], insertions: 0, deletions: 0, last: true, note: x.error || null };
+    return listed(s, x, p, true);
+  }
   // The first few earlier messages, then the first one sent here: messages from before
   // checkpoints were on have none, and the CLI says so (canRewind false).
   const tries = ids.slice(0, 6);
@@ -96,6 +105,11 @@ async function sessionChanges(s) {
     if (!r) r = x;
   }
   if (!since) { s.lastChanges = new Set(); return { since: null, files: [], insertions: 0, deletions: 0, note: ids.length ? (r && r.error) || null : null }; }
+  return listed(s, r, since, false);
+}
+
+// The files of a dry-run rewind, with what happened to each (made, changed, deleted).
+async function listed(s, r, since, last) {
   const files = [];
   for (const f of (r.filesChanged || []).slice(0, 500)) {
     if (typeof f !== 'string' || !path.isAbsolute(f)) continue;
@@ -105,9 +119,10 @@ async function sessionChanges(s) {
     try { await safePath(f, { mustExist: false }); } catch { canRevert = false; } // writes stay inside the roots
     files.push({ path: f, status: created === null ? 'unknown' : created ? 'created' : !now ? 'deleted' : 'modified', canRevert });
   }
-  s.lastChanges = new Set(files.map((f) => f.path));
-  s.changesSince = since;
-  return { since: { id: since.id, text: since.text }, files, insertions: r.insertions || 0, deletions: r.deletions || 0 };
+  // the diff and revert of any listed file work from either list
+  s.lastChanges = new Set([...(last && s.lastChanges ? s.lastChanges : []), ...files.map((f) => f.path)]);
+  if (!last || !s.changesSince) s.changesSince = last ? (promptIds(s)[0] || since) : since;
+  return { since: { id: since.id, text: since.text }, files, insertions: r.insertions || 0, deletions: r.deletions || 0, last };
 }
 
 async function readSmall(p) {

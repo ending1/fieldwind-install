@@ -220,6 +220,7 @@ function fxFolderMenu() {
     '-',
     easyOn() ? null : { label: tr('빌드·실행…'), sub: tr('mvn, ant, gradle, npm … 출력의 파일:줄을 누르면 그 줄로'), keep: true, fn: () => openBuildMenu(fx.path) },
     fx.vcs && fx.vcs.kind === 'git' && !easyOn() ? { label: tr('새 git worktree에서 새 세션…'), sub: tr('이 저장소의 새 작업 트리(새 브랜치)에서 Claude가 일합니다. 지금 작업 중인 파일은 건드리지 않습니다'), fn: () => fxWorktreeSession(fx.path) } : null,
+    fx.vcs && fx.vcs.kind === 'git' && !easyOn() ? { label: tr('git worktree 목록…'), sub: tr('작업 트리별 브랜치, 커밋 안 한 파일, main과의 차이, 지우기'), fn: () => worktreesSheet(fx.path) } : null,
     fx.vcs && !easyOn() ? { label: tr('버전 관리 ({kind})', { kind: fx.vcs.kind === 'svn' ? 'SVN' : 'git' }), sub: tr('바뀐 파일, 저장소 버전과 비교, 커밋, 되돌리기, 업데이트'), fn: () => openVcs(fx.path) } : null,
     fxPinItem(fx.path),
     { label: tr('여기서 새 세션'), fn: () => fxNewSessionIn(fx.path) },

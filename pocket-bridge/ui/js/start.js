@@ -415,7 +415,14 @@ async function claudeFilesSheet(cmd) {
     }
     openFiles(true); await openFile(it.path);
   };
+  // hooks: what the CLI asked that the bridge does not handle (kinds and counts)
+  let ctl = null;
+  if (cmd === 'hooks') { try { ctl = await api('GET', '/api/control-requests'); } catch { /* none */ } }
+  const ctlRows = ctl && Object.keys(ctl.kinds).length ? [h('div', { class: 'sheet-note' }, tr('브리지가 처리하지 못한 Claude 요청 (훅 등): 거절로 답했습니다')),
+    ...Object.entries(ctl.kinds).map(([k, v]) => h('div', { class: 'opt-row' }, h('span', { class: 'check' }, '⚠'), h('div', { class: 'grow' }, h('div', { class: 'main mono' }, k), h('div', { class: 'sub' }, tr('{n}번 · 마지막 {t}', { n: v.n, t: new Date(v.last).toLocaleString() }) + (v.keys && v.keys.length ? ' · ' + v.keys.join(', ') : ''))))),
+    h('div', { class: 'sheet-note muted mono' }, fxShort(ctl.file))] : [];
   fx.view = () => [h('div', { class: 'sheet-title' }, '/' + cmd, h('span', { class: 'muted' }, tr(SLASH_APP[cmd]))),
+    ...ctlRows,
     ...list.map((it) => h('button', { class: 'opt-row', onclick: () => open(it) }, h('span', { class: 'check' }, it.exists ? '✎' : '+'),
       h('div', { class: 'grow' }, h('div', { class: 'main' }, tr(LABEL[it.key] || it.key)), h('div', { class: 'sub mono' }, fxShort(it.path) + (it.exists ? '' : ' · ' + tr('없음: 만들어서 엽니다')))))),
     h('div', { class: 'sheet-note' }, cmd === 'memory' ? tr('바꾼 내용은 다음 세션부터 읽힙니다.') : cmd === 'agents' ? tr('폴더 안의 .md 파일 하나가 서브에이전트 하나입니다.') : tr('바꾼 규칙은 다음 요청부터 적용됩니다. 이 파일은 Claude가 고치려 하면 위험한 승인으로 묻습니다.')),

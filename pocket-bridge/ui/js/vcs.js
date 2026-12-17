@@ -274,3 +274,52 @@ async function vcsShowRevision(root, rev) {
   t.kind = 'rev';
   renderBar();
 }
+
+
+// ------------------------------------------------------------------ git worktrees
+// The repository's worktrees: branch, uncommitted files, commits ahead/behind the main branch;
+// open the folder, start a session there, see what it changed, remove it (and its branch).
+const WT_ST = { M: '수정', A: '추가', D: '삭제', R: '이름 바뀜', C: '복사', T: '종류 바뀜', '?': '새 파일(추적 안 함)' };
+async function worktreesSheet(dir) {
+  let r;
+  try { r = await api('GET', '/api/vcs/worktrees?' + q({ path: dir })); } catch (e) { toast(e.message); return; }
+  const remove = async (w) => {
+    const delBranch = w.branch && w.branch !== r.mainBranch && confirm(tr("브랜치 '{b}'도 지울까요? (main에 합쳐지지 않은 커밋이 있으면 지우지 않고 남깁니다)", { b: w.branch }));
+    if (!confirm(tr('worktree를 지울까요? 폴더가 없어집니다.') + '\n\n' + w.path + (w.dirty ? '\n\n' + tr('커밋 안 한 파일 {n}개', { n: w.dirty }) : ''))) return;
+    let force = false;
+    for (;;) {
+      try {
+        const x = await api('POST', '/api/vcs/worktree-remove', { root: r.root, wt: w.path, force, deleteBranch: delBranch });
+        toast(tr('지웠습니다') + (x.branch ? ' · ' + (x.branch.removed ? tr('브랜치도 지움') : tr('브랜치는 남김: {w}', { w: x.branch.why || '' })) : ''));
+        worktreesSheet(dir); return;
+      } catch (e) {
+        if (!force && e.body && e.body.dirty && confirm(tr('커밋 안 한 파일이 있습니다. 그 내용까지 버리고 지울까요? 되돌릴 수 없습니다.'))) { force = true; continue; }
+        toast(e.message); return;
+      }
+    }
+  };
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('git worktree'), h('span', { class: 'muted mono' }, fxShort(r.root))),
+    ...r.worktrees.map((w) => h('div', { class: 'svc-row wt-row' },
+      h('div', { class: 'grow' },
+        h('div', { class: 'main' }, (w.main ? '★ ' : '') + (w.branch || (w.detached ? tr('(브랜치 없음)') : '?')) + (w.locked ? ' 🔒' : '') + (w.prunable ? ' ' + tr('(폴더 없음)') : '')),
+        h('div', { class: 'sub mono' }, fxShort(w.path)),
+        h('div', { class: 'sub' }, [w.main ? tr('기본 작업 트리') : null, w.ahead != null ? tr('main보다 커밋 +{a} −{b}', { a: w.ahead, b: w.behind }) : null, w.dirty ? tr('커밋 안 한 파일 {n}개', { n: w.dirty }) : w.dirty === 0 ? tr('깨끗함') : null, w.inside ? null : tr('허용된 폴더 밖')].filter(Boolean).join(' · '))),
+      w.inside && !w.prunable ? h('button', { class: 'btn small', onclick: () => { closeSheet(); openDir(w.path); } }, tr('열기')) : null,
+      w.inside && !w.prunable ? h('button', { class: 'btn small', onclick: () => { closeSheet(); fxNewSessionIn(w.path); } }, tr('새 세션')) : null,
+      !w.main && w.inside && !w.prunable ? h('button', { class: 'btn small', onclick: () => worktreeDiffSheet(r.root, w, dir) }, tr('차이')) : null,
+      !w.main && w.inside ? h('button', { class: 'btn small danger', onclick: () => remove(w) }, tr('지우기')) : null)),
+    h('div', { class: 'sheet-note muted' }, tr('차이는 main 브랜치와 갈라진 지점부터 지금까지입니다 (커밋 안 한 파일 포함). 커밋·합치기는 그 worktree에서 Claude에게 맡기거나 터미널에서 하세요.')),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
+  openSheet('fx');
+}
+async function worktreeDiffSheet(root, w, dir) {
+  let d;
+  try { d = await api('GET', '/api/vcs/worktree-diff?' + q({ path: root, wt: w.path })); } catch (e) { toast(e.message); return; }
+  const files = d.files.map((f) => ({ path: d.wt + '/' + f.path, rel: f.path, status: f.status, badge: tr(WT_ST[f.status] || f.status) }));
+  const review = (i) => { closeSheet(); reviewTab('wt-review', tr('worktree 차이'), files, i, (f) => api('GET', '/api/vcs/worktree-file?' + q({ path: root, wt: d.wt, base: d.base, file: f.rel })), null, tr('{m}와 갈라진 지점 → 지금', { m: d.mainBranch })); };
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('worktree 차이'), h('span', { class: 'muted mono' }, (d.branch || '') + ' ← ' + d.mainBranch)),
+    files.length ? h('button', { class: 'btn primary chg-review', onclick: () => review(0) }, tr('차례로 검토 ({n}개)', { n: files.length })) : h('div', { class: 'sheet-note' }, tr('main과 다른 파일이 없습니다.')),
+    ...files.slice(0, 300).map((f, i) => h('button', { class: 'opt-row', onclick: () => review(i) }, h('span', { class: 'check' }, f.status), h('div', { class: 'grow' }, h('div', { class: 'main' }, baseName(f.rel)), h('div', { class: 'sub mono' }, f.rel)))),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => worktreesSheet(dir) }, tr('뒤로')), h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
+  openSheet('fx');
+}

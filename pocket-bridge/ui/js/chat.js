@@ -522,6 +522,12 @@ function onEvent(e) {
       else sys(tr('브리지 오류') + ': ' + e.message, 'err');
       break;
     case 'bridge_warning': sys(e.message); break;
+    case 'cwd':
+      // Claude moved into a worktree (EnterWorktree) or back: the files and changes follow
+      state.sessionCwd = e.cwd;
+      sys(e.why === 'worktree' ? tr('작업 폴더가 worktree로 바뀌었습니다: {p}', { p: shortPath(e.cwd) }) + (e.branch ? ' (' + e.branch + ')' : '') : tr('작업 폴더가 원래 자리로 돌아왔습니다: {p}', { p: shortPath(e.cwd) }));
+      if (typeof chg !== 'undefined') chg.data = null;
+      break;
     case 'claude': onClaude(e.data, e.ts); break;
     default: break;
   }

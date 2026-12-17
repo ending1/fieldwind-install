@@ -344,4 +344,98 @@ async function vcsLogout({ root } = {}) {
 
 const loginState = (root) => ({ memory: SVN_LOGINS.has(root), user: SVN_LOGINS.has(root) ? SVN_LOGINS.get(root).user : null });
 
-module.exports = { vcsLogin, vcsLogout, loginState, parseSvnUpdate, detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, vcsResolve, vcsRevision, parseSvnStatus, parseGitStatus };
+// ---------------------------------------------------------------- git worktrees
+// The worktrees of the repository a folder is in (claude --worktree, EnterWorktree, or made by
+// hand): each with its branch, uncommitted files and commits not in the main worktree's branch.
+// Removing one (never the main one) and, with it, its branch if that is fully merged (or force).
+function parseWorktrees(out) {
+  const list = []; let cur = null;
+  for (const ln of out.split('\n')) {
+    if (ln.startsWith('worktree ')) { cur = { path: ln.slice(9), branch: null, head: null, locked: false, prunable: false, detached: false }; list.push(cur); }
+    else if (!cur) continue;
+    else if (ln.startsWith('HEAD ')) cur.head = ln.slice(5);
+    else if (ln.startsWith('branch ')) cur.branch = ln.slice(7).replace(/^refs\/heads\//, '');
+    else if (ln === 'detached') cur.detached = true;
+    else if (ln.startsWith('locked')) cur.locked = true;
+    else if (ln.startsWith('prunable')) cur.prunable = true;
+  }
+  return list;
+}
+async function worktreeRepo(dir) {
+  const w = await need(dir);
+  if (w.kind !== 'git') throw new HttpError(400, 'not a git working copy');
+  const r = await run('git', ['worktree', 'list', '--porcelain'], w.root);
+  if (r.code) fail(r, 'git worktree list');
+  const list = parseWorktrees(r.out);
+  if (!list.length) throw new HttpError(500, 'no worktrees listed');
+  return { list, main: list[0] };
+}
+async function worktrees(dir) {
+  const { list, main } = await worktreeRepo(dir);
+  const out = [];
+  for (const wt of list.slice(0, 40)) {
+    const x = { ...wt, main: wt === main, inside: inRoots(wt.path), dirty: null, ahead: null, behind: null };
+    if (!wt.prunable) {
+      const st = await run('git', ['status', '--porcelain'], wt.path, { ms: 15000 });
+      if (!st.code) x.dirty = st.out.split('\n').filter(Boolean).length;
+      if (wt !== main && main.branch && wt.head) {
+        const c = await run('git', ['rev-list', '--left-right', '--count', main.branch + '...' + wt.head], main.path, { ms: 15000 });
+        const m = /^(\d+)\s+(\d+)/.exec(c.out || ''); if (m) { x.behind = Number(m[1]); x.ahead = Number(m[2]); }
+      }
+    }
+    out.push(x);
+  }
+  return { root: main.path, mainBranch: main.branch, worktrees: out };
+}
+async function worktreeRemove({ root, wt, force, deleteBranch } = {}) {
+  const { list, main } = await worktreeRepo(root);
+  const t = list.find((x) => x.path === wt);
+  if (!t) throw new HttpError(404, 'no such worktree: ' + wt);
+  if (t === main) throw new HttpError(400, 'the main worktree is not removed here');
+  if (!inRoots(t.path)) throw new HttpError(403, 'the worktree is outside the allowed folders');
+  if (t.locked) throw new HttpError(409, 'the worktree is locked (git worktree unlock first)', { locked: true });
+  const r = await run('git', ['worktree', 'remove', ...(force ? ['--force'] : []), t.path], main.path);
+  if (r.code) {
+    if (/modified or untracked|contains modified|is dirty/i.test(r.err)) throw new HttpError(409, 'the worktree has uncommitted files', { dirty: true });
+    fail(r, 'git worktree remove');
+  }
+  let branch = null;
+  if (deleteBranch && t.branch && t.branch !== main.branch) {
+    const b = await run('git', ['branch', force ? '-D' : '-d', t.branch], main.path);
+    branch = b.code ? { name: t.branch, kept: true, why: (b.err || '').trim().split('\n').pop() } : { name: t.branch, removed: true };
+  }
+  return { ok: true, removed: t.path, branch };
+}
+// What a worktree changed against the main branch (from where they parted), uncommitted
+// files included: the list, then one file's two sides.
+async function worktreeDiff({ root, wt } = {}) {
+  const { list, main } = await worktreeRepo(root);
+  const t = list.find((x) => x.path === wt);
+  if (!t || t === main) throw new HttpError(404, 'no such worktree: ' + wt);
+  if (!inRoots(t.path)) throw new HttpError(403, 'the worktree is outside the allowed folders');
+  if (!main.branch) throw new HttpError(409, 'the main worktree is not on a branch');
+  const mb = await run('git', ['merge-base', main.branch, 'HEAD'], t.path);
+  if (mb.code) fail(mb, 'git merge-base');
+  const base = mb.out.trim();
+  const d = await run('git', ['diff', '--name-status', base], t.path);
+  if (d.code) fail(d, 'git diff');
+  const files = d.out.split('\n').filter(Boolean).map((ln) => { const [st, ...rest] = ln.split('\t'); return { status: st[0], path: rest[rest.length - 1] }; });
+  const un = await run('git', ['ls-files', '--others', '--exclude-standard'], t.path);
+  for (const f of (un.out || '').split('\n').filter(Boolean)) if (!files.some((x) => x.path === f)) files.push({ status: '?', path: f });
+  return { root: main.path, wt: t.path, branch: t.branch, base, mainBranch: main.branch, files: files.slice(0, 1000) };
+}
+async function worktreeFile({ root, wt, base, file } = {}) {
+  const { list } = await worktreeRepo(root);
+  const t = list.find((x) => x.path === wt);
+  if (!t) throw new HttpError(404, 'no such worktree');
+  if (!inRoots(t.path)) throw new HttpError(403, 'the worktree is outside the allowed folders');
+  if (!/^[0-9a-f]{7,64}$/.test(base || '') || typeof file !== 'string' || file.startsWith('/') || file.split('/').includes('..')) throw new HttpError(400, 'bad request');
+  const b = await run('git', ['show', base + ':' + file], t.path, { buffer: true });
+  let after = null;
+  try { after = await fsp.readFile(path.join(t.path, file)); } catch { /* deleted */ }
+  const txt = (buf) => (buf == null ? null : buf.length > 1024 * 1024 ? { tooBig: true } : buf.includes(0) ? { binary: true } : { text: decodeText(buf).text });
+  const B = b.code ? null : txt(b.out); const A = txt(after);
+  return { file, before: B && B.text != null ? B.text : null, after: A && A.text != null ? A.text : null, tooBig: Boolean((B && B.tooBig) || (A && A.tooBig)), binary: Boolean((B && B.binary) || (A && A.binary)) };
+}
+
+module.exports = { worktrees, worktreeRemove, worktreeDiff, worktreeFile, parseWorktrees, vcsLogin, vcsLogout, loginState, parseSvnUpdate, detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, vcsResolve, vcsRevision, parseSvnStatus, parseGitStatus };

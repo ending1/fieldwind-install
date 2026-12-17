@@ -54,7 +54,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.55.1';
+const VERSION = '0.56.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -103,6 +103,7 @@ class Session {
     // 'user' or 'root' (only means something on the phone, where the bridge is root).
     this.runAs = CLAUDE_USER ? (runAs === 'root' || runAs === 'user' ? runAs : CONFIG.runAs) : (BRIDGE_IS_ROOT ? 'root' : 'user');
     this.cwd = cwd;
+    this.startCwd = cwd; // where the session began (ExitWorktree goes back here)
     this.resumed = Boolean(resume);
     this.model = model || null; // what was asked for (an alias such as "opus" or a full name)
     this.effort = effort || null;
@@ -363,8 +364,10 @@ class Session {
         this.elicitations.set(m.request_id, e);
         this.push({ kind: 'elicitation', ...e });
       } else {
-        // Hooks, MCP-over-control etc. are not supported: answer so the CLI does not hang.
+        // Hooks, MCP-over-control etc. are not supported: answer so the CLI does not hang, and
+        // keep a record (kind and keys, not the content) so what to support next is known.
         this.tryWrite({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'not supported by pocket-bridge: ' + r.subtype } });
+        noteControl(r.subtype, Object.keys(r || {}));
         this.push({ kind: 'bridge_warning', message: 'unsupported control request: ' + r.subtype });
       }
       return;
@@ -417,6 +420,26 @@ class Session {
     if (m.type === 'assistant' && m.message && Array.isArray(m.message.content)) {
       for (const c of m.message.content) if (c.type === 'tool_use' && ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(c.name) && c.input && (c.input.file_path || c.input.notebook_path)) {
         this.writes = this.writes || new Map(); this.writes.set(c.id, c.input.file_path || c.input.notebook_path);
+      }
+      for (const c of m.message.content) if (c.type === 'tool_use' && (c.name === 'EnterWorktree' || c.name === 'ExitWorktree')) (this.wtCalls = this.wtCalls || new Map()).set(c.id, c.name);
+    }
+    // Claude moved into a worktree (or back) during the session: the session's folder follows,
+    // so the changes list, resume, the explorer and the files Claude made use the real place.
+    if (m.type === 'user' && m.message && Array.isArray(m.message.content) && this.wtCalls) {
+      for (const c of m.message.content) if (c.type === 'tool_result' && this.wtCalls.has(c.tool_use_id)) {
+        const name = this.wtCalls.get(c.tool_use_id); this.wtCalls.delete(c.tool_use_id);
+        if (c.is_error) continue;
+        const r = m.tool_use_result && typeof m.tool_use_result === 'object' ? m.tool_use_result : {};
+        const text = Array.isArray(c.content) ? c.content.map((x) => x.text || '').join('\n') : String(c.content || '');
+        let to = name === 'EnterWorktree' ? r.worktreePath : (r.restoredCwd || r.originalCwd);
+        if (!to && name === 'EnterWorktree') { const mm = /(\/[^\s'"`]+)/.exec(text); to = mm && mm[1]; } // older CLIs: the path in the text
+        if (!to && name === 'ExitWorktree') to = this.startCwd;
+        to = typeof to === 'string' ? to.replace(/[.,)]+$/, '') : null;
+        let isDir = false; try { isDir = Boolean(to) && fs.statSync(to).isDirectory(); } catch { /* no */ }
+        if (isDir && to !== this.cwd && inRoots(to)) {
+          this.cwd = to; saveLive();
+          this.push({ kind: 'cwd', cwd: to, why: name === 'EnterWorktree' ? 'worktree' : 'back', branch: r.worktreeBranch || null });
+        }
       }
     }
     if (m.type === 'user' && m.message && Array.isArray(m.message.content) && this.writes) {
@@ -637,6 +660,25 @@ function getSession(id) {
 // killing Termux) resumes them. Written on every status change, so it is current also
 // when the bridge dies without a chance to save. Sessions closed on purpose are left out.
 const LIVE_FILE = path.join(CONFIG.stateDir, 'live.json');
+
+// Control requests from the CLI that the bridge does not handle: one JSON line each (time,
+// kind, the request's keys; never its content), the file kept under 256 KB.
+const CONTROL_LOG = path.join(CONFIG.stateDir, 'control-requests.log');
+function noteControl(subtype, keys) {
+  try {
+    const st = fs.statSync(CONTROL_LOG, { throwIfNoEntry: false });
+    if (st && st.size > 256 * 1024) fs.renameSync(CONTROL_LOG, CONTROL_LOG + '.1');
+    fs.appendFileSync(CONTROL_LOG, JSON.stringify({ t: new Date().toISOString(), subtype: String(subtype || '?').slice(0, 60), keys: keys.slice(0, 20).map((k) => String(k).slice(0, 40)) }) + '\n', { mode: 0o600 });
+  } catch { /* not kept */ }
+}
+function controlSummary() {
+  const by = {};
+  for (const f of [CONTROL_LOG + '.1', CONTROL_LOG]) {
+    let txt = ''; try { txt = fs.readFileSync(f, 'utf8'); } catch { continue; }
+    for (const ln of txt.split('\n')) { try { const j = JSON.parse(ln); const b = by[j.subtype] = by[j.subtype] || { n: 0, last: null, keys: j.keys }; b.n++; b.last = j.t; } catch { /* skip */ } }
+  }
+  return { file: CONTROL_LOG, kinds: by };
+}
 const RESTORE_MAX_AGE_MS = 24 * 3600 * 1000;
 let shuttingDown = false;
 let liveTimer = null;
@@ -956,7 +998,7 @@ async function handle(req, res) {
     if (parts[3] === 'elicitation' && parts[4] && method === 'POST') { s.answerElicitation(parts[4], await readJson(req)); return sendJson(res, 200, { ok: true }); }
     if (parts[3] === 'permissions' && parts[4] && method === 'POST') { s.answer(parts[4], await readJson(req)); return sendJson(res, 200, { ok: true }); }
     if (parts[3] === 'interrupt' && method === 'POST') { s.interrupt(); return sendJson(res, 202, { ok: true }); }
-    if (parts[3] === 'changes' && parts.length === 4 && method === 'GET') return sendJson(res, 200, await Changes.sessionChanges(s));
+    if (parts[3] === 'changes' && parts.length === 4 && method === 'GET') return sendJson(res, 200, await Changes.sessionChanges(s, { last: url.searchParams.get('scope') === 'last' }));
     if (parts[3] === 'changes' && parts[4] === 'file' && parts.length === 5 && method === 'GET') return sendJson(res, 200, await Changes.changeFile(s, url.searchParams.get('path')));
     if (parts[3] === 'changes' && parts[4] === 'revert' && parts.length === 5 && method === 'POST') return sendJson(res, 200, await Changes.revertFile(s, (await readJson(req)).path));
     if (parts[3] === 'rewind' && parts.length === 4 && method === 'POST') { const b = await readJson(req); return sendJson(res, 200, await Changes.rewindTo(s, b.id, Boolean(b.dryRun))); }
@@ -1023,6 +1065,7 @@ async function handle(req, res) {
   // --- models and plan usage
   if (method === 'GET' && url.pathname === '/api/models') return sendJson(res, 200, { models: Models.MODELS });
   if (method === 'GET' && url.pathname === '/api/commands') return sendJson(res, 200, { commands: COMMANDS });
+  if (method === 'GET' && url.pathname === '/api/control-requests') return sendJson(res, 200, controlSummary());
   if (method === 'GET' && url.pathname === '/api/claude-made') return sendJson(res, 200, Made.isMade(await safePath(url.searchParams.get('path'))));
   if (method === 'POST' && url.pathname === '/api/view') return sendJson(res, 200, await View.viewUrl((await readJson(req)).path));
   // Claude Code's own files for /memory, /permissions, /hooks, /agents (opened in the editor).
@@ -1252,6 +1295,10 @@ async function handle(req, res) {
       case 'POST login': return sendJson(res, 200, await Vcs.vcsLogin(await readJson(req)));
       case 'POST logout': return sendJson(res, 200, await Vcs.vcsLogout(await readJson(req)));
       case 'GET revision': return sendJson(res, 200, await Vcs.vcsRevision({ root: sp.get('path'), rev: sp.get('rev') }));
+      case 'GET worktrees': return sendJson(res, 200, await Vcs.worktrees(sp.get('path') || CONFIG.defaultCwd));
+      case 'POST worktree-remove': return sendJson(res, 200, await Vcs.worktreeRemove(await readJson(req)));
+      case 'GET worktree-diff': return sendJson(res, 200, await Vcs.worktreeDiff({ root: sp.get('path'), wt: sp.get('wt') }));
+      case 'GET worktree-file': return sendJson(res, 200, await Vcs.worktreeFile({ root: sp.get('path'), wt: sp.get('wt'), base: sp.get('base'), file: sp.get('file') }));
       default: return sendJson(res, 404, { error: 'not found' });
     }
   }
