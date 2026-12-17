@@ -359,7 +359,7 @@ function addPermCard(p) {
   const easy = easyOn() && p.toolName !== 'ExitPlanMode' && p.toolName !== 'AskUserQuestion';
   const card = h('div', { class: 'perm' + (p.risk ? ' risky' : '') }, h('h4', null, tr('승인 요청') + ' · ' + (easyOn() ? toolLabel(p.toolName) : p.toolName)), p.risk ? h('div', { class: 'risk' }, '⚠ ' + p.risk) : null,
     easy ? h('div', { class: 'easy-sum' }, easyPermSummary(p)) : null,
-    easy ? h('details', { class: 'detail easy-detail', ...(p.risk ? { open: '' } : {}) }, h('summary', null, tr('자세히 보기')), permDetail(p)) : h('div', { class: 'detail' }, permDetail(p)), actions, choices.length ? list : null);
+    easy ? h('details', { class: 'detail easy-detail', ...(p.risk || (p.toolName === 'Bash' && easyCompound((p.input || {}).command)) ? { open: '' } : {}) }, h('summary', null, tr('자세히 보기')), permDetail(p)) : h('div', { class: 'detail' }, permDetail(p)), actions, choices.length ? list : null);
   // Keyboard (wide screens): Y allows, N denies the oldest open request.
   // AskUserQuestion needs a choice first, so Y does not answer it.
   card.answer = answer; card.simple = p.toolName !== 'AskUserQuestion'; card.toolUseId = p.toolUseId;
@@ -431,6 +431,8 @@ function onEvent(e) {
     case 'stderr':
       if (/dangerously-skip-permissions cannot be used with root/.test(e.text)) {
         sys(tr('모든 권한 허용 모드는 Claude가 root 계정에서 거부합니다. 권한 모드에서 실행 계정을 일반 사용자로 고른 뒤 새 세션을 시작하세요.'), 'err');
+      } else if (easyOn() && prefs.mode === 'auto' && /auto mode|permission[- ]mode[^\n]*auto/i.test(e.text)) {
+        easyAutoFallback();
       } else if (e.text.trim()) {
         if (easyOn()) { log().append(easyErrorLine(tr('Claude 쪽에서 알림이 왔습니다. 대부분 그대로 두어도 됩니다.'), e.text.trim().slice(0, 2000))); scrollDown(); }
         else sys(e.text.trim().slice(0, 500), 'err');
@@ -456,6 +458,9 @@ function onClaude(m, ts) {
   if (m.type === 'system' && m.subtype === 'init') {
     if (state.cur && !state.cur.resolvedModel) { state.cur.resolvedModel = m.model; renderChips(); }
     if (Array.isArray(m.slash_commands)) slash.list = m.slash_commands;
+    // Easy mode asked for "auto"; a plan or CLI without it starts in another mode: use
+    // "accept edits" instead (asks before commands), and say so once.
+    if (easyOn() && prefs.mode === 'auto' && m.permissionMode && m.permissionMode !== 'auto' && m.permissionMode !== 'plan') easyAutoFallback();
     return;
   }
   if (m.type === 'system' && m.subtype === 'status' && m.status === 'compacting') { sys(tr('대화를 압축하는 중…')); return; }

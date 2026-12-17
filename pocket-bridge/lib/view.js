@@ -15,7 +15,7 @@ const PORT = () => Number(process.env.POCKET_VIEW_PORT) || CONFIG.port + 1;
 const TTL = 2 * 60 * 60 * 1000;
 const tickets = new Map(); // ticket -> { root, until }
 const HIDDEN = /(^|[\\/])\.[^\\/]/; // .env, .git, .svn, .ssh ...
-const SECRET = /(^|[\\/])(WEB-INF|META-INF)([\\/]|$)|\.(properties|pem|key|p12|pfx|jks|keystore|kdbx|env|ini|conf|cfg|yml|yaml|toml|sqlite|db|xml|sql|bak|old|orig|log|dump|dmp|war|jar|class|java|jsp)$|(^|[\\/])(id_(rsa|ed25519|ecdsa)|credentials[^\\/]*|secrets?[^\\/]*)$/i;
+const SECRET = /(^|[\\/])(WEB-INF|META-INF)([\\/]|$)|\.(properties|pem|key|p12|pfx|jks|keystore|kdbx|env|ini|conf|cfg|yml|yaml|toml|sqlite|db|xml|sql|bak|old|orig|log|dump|dmp|war|jar|class|java|jsp|csv|tsv|xlsx|xls)$|(^|[\\/])(id_(rsa|ed25519|ecdsa)|credentials[^\\/]*|secrets?[^\\/]*)$/i;
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',

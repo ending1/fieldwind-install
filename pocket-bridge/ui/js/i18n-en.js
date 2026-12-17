@@ -2,6 +2,16 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ "\"자동\" 모드를 쓸 수 없어 \"편집 자동 승인\"으로 바꿨습니다. 파일 저장은 바로 하고, 프로그램 실행 전에는 물어봅니다.": "\"Auto\" mode is not available, so it switched to \"accept edits\": files are saved at once, and programs are asked before they run.",
+ "여러 명령을 한꺼번에 실행하려고 합니다. 아래 내용을 확인하세요": "Wants to run several commands at once. Check them below",
+ "Claude가 이 폴더에 만든 프로그램입니다. 실행 중에 글자를 입력받을 수는 없습니다.": "Claude made this program in this folder. It cannot take typed input while running.",
+ "Claude가 이 앱에서 만든 파일이 아닙니다 (받은 파일 등). 프로그램은 휴대폰의 다른 파일도 읽거나 바꿀 수 있으니, 모르는 프로그램이면 먼저 무엇을 하는지 물어보세요.": "Claude did not make this file in this app (a received file, for example). A program can read or change other files on the phone, so if you do not know it, ask what it does first.",
+ "{n} 프로그램이 무엇을 하는지, 실행하면 어떤 파일이 바뀌는지 쉬운 말로 알려 줘. 아직 실행하지는 마.": "Tell me in plain words what the program {n} does and which files change when it runs. Do not run it yet.",
+ "이 프로그램이 하는 일 물어보기": "Ask what this program does",
+ "Claude에게 물어볼 글을 입력창에 넣습니다": "Puts a question for Claude into the box",
+ "새 폴더에서 시작합니다: {d}. 휴대폰의 파일은 아래 \"📎 파일 넣기\"로 넣을 수 있습니다": "Starting in a new folder: {d}. Put phone files in with \"📎 Add files\" below",
+ "읽을 파일을 찾지 못했습니다. 입력창 아래 \"📎 파일 넣기\"로 이 폴더에 파일을 넣었는지 확인하세요.": "The file to read was not found. Check that you put it in this folder with \"📎 Add files\" below the box.",
+ "카드를 누르면 새 폴더를 만들고 요청 글을 넣어 둡니다. 고쳐서 보내면 됩니다. 휴대폰의 파일은 \"📎 파일 넣기\"로 넣고, 다 만든 페이지는 파일을 길게 눌러 \"보기\", 프로그램은 \"실행\"을 누르세요.": "A card makes a new folder and fills in a request; change it as you like and send. Put phone files in with \"📎 Add files\"; when done, long-press a page and tap \"View\", or a program and tap \"Run\".",
  "고른 파일을 이 폴더에 넣습니다: {d}": "The chosen files go into this folder: {d}",
  "덧붙일 말에는 기호 ; & | ` $ < > # ( ) 를 쓸 수 없습니다": "Extra words cannot contain ; & | ` $ < > # ( )",
  "만든 프로그램을 시험 실행하려고 합니다: {f}": "Wants to try running the program: {f}",

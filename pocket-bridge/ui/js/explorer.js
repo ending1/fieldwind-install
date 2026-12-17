@@ -23,7 +23,8 @@ const fxExt = (n) => { const i = n.lastIndexOf('.'); return i > 0 ? n.slice(i + 
 
 function fxSorted() {
   const { by, desc, hidden } = fxPrefs();
-  const list = fx.entries.filter((e) => hidden || !e.name.startsWith('.'));
+  // easy mode: the start folders' CLAUDE.md (instructions for Claude) is not shown
+  const list = fx.entries.filter((e) => (hidden || !e.name.startsWith('.')) && !(typeof easyOn === 'function' && easyOn() && e.name === 'CLAUDE.md'));
   const cmpName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
   const key = {
     name: cmpName,
@@ -541,7 +542,7 @@ function fxShare(paths) {
   const skipBuild = box(tr('빌드 결과·라이브러리 폴더 빼기 (권장)'), FX_SKIP_BUILD.slice(0, 6).join(', ') + ' …', true);
   const skipGit = box(tr('.git 폴더 빼기'), tr('받는 사람이 같은 저장소를 쓰면 빼도 됩니다'), true);
   const go = async () => {
-    const exclude = [...(skipBuild.c.checked ? FX_SKIP_BUILD : []), ...(skipGit.c.checked ? ['.git'] : [])];
+    const exclude = [...(skipBuild.c.checked ? FX_SKIP_BUILD : []), ...(skipGit.c.checked ? ['.git'] : []), ...(easyOn() ? ['CLAUDE.md'] : [])];
     closeSheet(); toast(tr('압축하는 중…'));
     try {
       const r = await api('POST', '/api/fs/sharezip', { paths, name: input.value.trim() || 'shared', exclude });

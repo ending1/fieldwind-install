@@ -9,15 +9,23 @@ function setEasy(on) {
   store('pocketEasy', on ? '1' : '0');
   // A safe default that does not ask about every file: "자동" (asks only what looks risky).
   // Turned off again: back to the mode from before, if it is still "자동".
-  if (on && (!prefs.mode || prefs.mode === 'manual')) { store('pocketEasyPrevMode', prefs.mode || 'manual'); applySetting({ permissionMode: 'auto' }); }
-  else if (!on && load('pocketEasyPrevMode') && prefs.mode === 'auto') { applySetting({ permissionMode: load('pocketEasyPrevMode') }); store('pocketEasyPrevMode', null); }
+  if (on && (!prefs.mode || prefs.mode === 'manual')) { store('pocketEasyPrevMode', prefs.mode || 'manual'); applySetting({ permissionMode: 'auto' }).then((ok) => { if (ok === false) easyAutoFallback(); }); }
+  else if (!on && load('pocketEasyPrevMode') && (prefs.mode === 'auto' || prefs.mode === 'acceptEdits')) { applySetting({ permissionMode: load('pocketEasyPrevMode') }); store('pocketEasyPrevMode', null); }
   renderEasyStart(); renderEasyRow();
+}
+
+// "자동" is not available (plan or CLI): "편집 자동 승인" instead, once.
+async function easyAutoFallback() {
+  if (state.easyFellBack) return;
+  state.easyFellBack = true;
+  await applySetting({ permissionMode: 'acceptEdits' });
+  sys(tr('"자동" 모드를 쓸 수 없어 "편집 자동 승인"으로 바꿨습니다. 파일 저장은 바로 하고, 프로그램 실행 전에는 물어봅니다.'));
 }
 
 function renderEasyRow() {
   const m = $('#easy-mini'); if (m) m.textContent = easyOn() ? tr('켜짐') : tr('꺼짐');
   // developer rows in the menu are hidden in easy mode
-  for (const id of ['#btn-db', '#btn-inspect', '#btn-term', '#chip-model']) { const b = $(id); if (b) b.classList.toggle('easy-hide', easyOn()); }
+  for (const id of ['#btn-db', '#btn-inspect', '#btn-term', '#chip-model', '#chip-mode']) { const b = $(id); if (b) b.classList.toggle('easy-hide', easyOn()); }
   const add = $('#chip-addfile'); if (add) add.classList.toggle('easy-show', easyOn());
 }
 
@@ -56,7 +64,7 @@ function renderEasyStart() {
   box.replaceChildren(h('div', { class: 'easy-title' }, tr('이런 것을 만들어 볼 수 있어요')),
     h('div', { class: 'easy-cards' }, ...EASY_STARTS.map((c) => h('button', { class: 'easy-card', onclick: () => easyStart(c) }, h('span', { class: 'easy-icon' }, c.icon), h('span', null, tr(c.name)))),
       h('button', { class: 'easy-card', onclick: () => easyStart(null) }, h('span', { class: 'easy-icon' }, '✏'), h('span', null, tr('직접 쓰기')))),
-    h('div', { class: 'easy-note' }, tr('카드를 누르면 새 폴더를 만들고 요청 글을 넣어 둡니다. 고쳐서 보내면 됩니다. 다 만든 페이지는 파일을 길게 눌러 "보기", 프로그램은 "실행"을 누르세요.')));
+    h('div', { class: 'easy-note' }, tr('카드를 누르면 새 폴더를 만들고 요청 글을 넣어 둡니다. 고쳐서 보내면 됩니다. 휴대폰의 파일은 "📎 파일 넣기"로 넣고, 다 만든 페이지는 파일을 길게 눌러 "보기", 프로그램은 "실행"을 누르세요.')));
 }
 
 async function easyStart(c) {
@@ -71,7 +79,7 @@ async function easyStart(c) {
   const i = $('#input');
   i.value = c ? tr(c.prompt) : '';
   autosize(); i.focus();
-  toast(tr('새 폴더에서 시작합니다: {d}. 휴대폰의 파일은 폴더 화면의 "업로드"로 넣을 수 있습니다', { d: fxShort(dir) }));
+  toast(tr('새 폴더에서 시작합니다: {d}. 휴대폰의 파일은 아래 "📎 파일 넣기"로 넣을 수 있습니다', { d: fxShort(dir) }));
 }
 
 // ------------------------------------------------------------------ 보기 / 실행
@@ -96,9 +104,11 @@ async function runFile(p) {
     const has = st && !st.error ? (py ? st.python && st.python.python : true) : true;
     if (!has) { runMissingSheet(py ? 'Python' : 'Node.js'); return; }
   }
-  // Buttons from the program's "# 실행 버튼: name=args | name=args" line (asked for in CLAUDE.md).
+  // Buttons from the program's "# 실행 버튼: name=args | name=args" line (asked for in CLAUDE.md),
+  // only for a file Claude wrote here: a file from elsewhere is "a program I have not seen".
+  const byClaude = typeof fxRecentList === 'function' && fxRecentList().some((r) => r.path === p && r.by === 'claude');
   let buttons = [];
-  try {
+  if (byClaude) try {
     const f = await api('GET', '/api/fs/read?' + q({ path: p }));
     const m = /^\s*(?:#|\/\/)\s*실행 버튼\s*:\s*(.+)$/m.exec(String(f.content || '').split('\n').slice(0, 15).join('\n'));
     if (m) buttons = m[1].split('|').map((x) => { const k = x.indexOf('='); return k < 0 ? { name: x.trim(), args: '' } : { name: x.slice(0, k).trim(), args: x.slice(k + 1).trim() }; }).filter((b) => b.name).slice(0, 4);
@@ -109,17 +119,34 @@ async function runFile(p) {
     closeSheet();
     const quoted = "'" + name.replace(/'/g, "'\\''") + "'";
     const cmd = (py ? 'python3 ' : /\.sh$/i.test(name) ? 'bash ' : 'node ') + quoted + (extra ? ' ' + extra : '');
-    let before = new Map();
-    try { before = new Map((await api('GET', '/api/fs/list?' + q({ path: dir }))).entries.map((e) => [e.name, e.mtime])); } catch { /* no list */ }
+    const before = await runSnapshot(dir);
     openFiles(true);
     runBuild(dir, cmd + ' < /dev/null', undefined, { label: tr('실행 결과') + ' · ' + name, remember: false, onDone: (code, lines, t) => runDone(code, lines, t, name, dir, before) });
   };
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('실행'), h('span', { class: 'muted mono' }, name)),
-    h('div', { class: 'sheet-note' }, tr('이 프로그램은 이 폴더({d})에서 실행되고, 휴대폰의 다른 파일도 읽거나 바꿀 수 있습니다. Claude가 만든 프로그램이라면 무엇을 하는지 먼저 물어보세요. 실행 중에 글자를 입력받을 수는 없습니다.', { d: fxShort(dir) })),
+    byClaude ? h('div', { class: 'sheet-note' }, tr('Claude가 이 폴더에 만든 프로그램입니다. 실행 중에 글자를 입력받을 수는 없습니다.'))
+      : h('div', { class: 'sheet-note warn-text' }, tr('Claude가 이 앱에서 만든 파일이 아닙니다 (받은 파일 등). 프로그램은 휴대폰의 다른 파일도 읽거나 바꿀 수 있으니, 모르는 프로그램이면 먼저 무엇을 하는지 물어보세요.')),
+    h('button', { class: 'opt-row', onclick: () => { closeSheet(); closeViewer(); const i = $('#input'); i.value = tr('{n} 프로그램이 무엇을 하는지, 실행하면 어떤 파일이 바뀌는지 쉬운 말로 알려 줘. 아직 실행하지는 마.', { n: p }); autosize(); i.focus(); } },
+      h('span', { class: 'check' }, '?'), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('이 프로그램이 하는 일 물어보기')), h('div', { class: 'sub' }, tr('Claude에게 물어볼 글을 입력창에 넣습니다')))),
     ...(buttons.length ? buttons.map((b) => h('button', { class: 'opt-row', onclick: () => go(b.args) }, h('span', { class: 'check' }, '▶'), h('div', { class: 'grow' }, h('div', { class: 'main' }, b.name), b.args ? h('div', { class: 'sub mono' }, b.args) : null))) : []),
     buttons.length ? h('details', { class: 'easy-raw' }, h('summary', null, tr('직접 덧붙여 실행')), args, h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => go(args.value.trim()) }, tr('실행')))) : args,
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), buttons.length ? null : h('button', { class: 'btn primary', onclick: () => go(args.value.trim()) }, tr('실행')))];
   openSheet('fx');
+}
+
+// Files in the folder and one level of subfolders (output/ ...): relative name -> mtime.
+async function runSnapshot(dir) {
+  const out = new Map();
+  try {
+    const top = (await api('GET', '/api/fs/list?' + q({ path: dir }))).entries;
+    for (const e of top) {
+      if (/file/.test(e.type)) out.set(e.name, e.mtime);
+      else if (/dir/.test(e.type) && !e.name.startsWith('.') && !/^(node_modules|__pycache__|\.venv|venv)$/.test(e.name)) {
+        try { for (const c of (await api('GET', '/api/fs/list?' + q({ path: dir.replace(/\/$/, '') + '/' + e.name }))).entries) if (/file/.test(c.type)) out.set(e.name + '/' + c.name, c.mtime); } catch { /* unreadable */ }
+      }
+    }
+  } catch { /* no list */ }
+  return out;
 }
 
 function runMissingSheet(what) {
@@ -141,7 +168,8 @@ async function runDone(code, lines, t, name, dir, before) {
   // New or changed files: shown with View / Open / Share.
   let made = [];
   if (before) {
-    try { made = (await api('GET', '/api/fs/list?' + q({ path: dir }))).entries.filter((e) => /file/.test(e.type) && e.name !== 'CLAUDE.md' && (!before.has(e.name) || before.get(e.name) < e.mtime)); } catch { /* none */ }
+    const after = await runSnapshot(dir);
+    for (const [name, mt] of after) if (name !== 'CLAUDE.md' && (!before.has(name) || before.get(name) < mt)) made.push({ name });
   }
   const view = $('.log-view', t.el);
   if (made.length && view) {
@@ -154,7 +182,7 @@ async function runDone(code, lines, t, name, dir, before) {
   if (/EOFError|input\(\)/.test(text)) plain = tr('이 프로그램은 실행 중에 글자를 입력받으려고 합니다. 앱의 실행 버튼은 입력을 받을 수 없어요. Claude에게 "입력 없이 --yes 옵션으로 바꿔 줘"라고 하세요.');
   else if (/ModuleNotFoundError|No module named/.test(text)) plain = tr('필요한 부품(모듈)이 없습니다. Claude에게 "필요한 것을 설치해 줘"라고 하세요.');
   else if (/command not found|not found: (python3|node)/.test(text)) plain = tr('실행할 프로그램(Python 등)이 설치되어 있지 않습니다.');
-  else if (/FileNotFoundError|No such file/.test(text)) plain = tr('읽을 파일을 찾지 못했습니다. 폴더에 파일을 넣었는지 확인하세요 (폴더 화면의 "업로드").');
+  else if (/FileNotFoundError|No such file/.test(text)) plain = tr('읽을 파일을 찾지 못했습니다. 입력창 아래 "📎 파일 넣기"로 이 폴더에 파일을 넣었는지 확인하세요.');
   else plain = tr('실행 중에 오류가 났습니다.');
   const ask = h('button', { class: 'btn small primary', onclick: () => {
     closeViewer();
@@ -175,6 +203,7 @@ function viewRunButtons(p, stop) {
 // ------------------------------------------------------------------ approval cards in one line
 
 const baseNm = (p) => String(p || '').split('/').pop();
+const easyCompound = (c) => /;|&&|\|\||\||\$\(|`|\n|>\s*\S/.test(String(c || '').replace(/'[^']*'|"[^"]*"/g, ''));
 function easyPermSummary(p) {
   const i = p.input || {};
   switch (p.toolName) {
@@ -183,6 +212,8 @@ function easyPermSummary(p) {
     case 'NotebookEdit': return tr('노트북을 고치려고 합니다: {f}', { f: baseNm(i.notebook_path) });
     case 'Bash': {
       const c = String(i.command || '');
+      // several commands in one: no short summary that could hide the rest (details open, see chat.js)
+      if (easyCompound(c)) return tr('여러 명령을 한꺼번에 실행하려고 합니다. 아래 내용을 확인하세요');
       const pk = /\b(?:pip3?|python3? -m pip)\s+install\s+([^;&|]+)|\bpkg\s+install\s+(?:-y\s+)?([^;&|]+)|\bnpm\s+(?:i|install)\s+([^;&|]+)|\bapt(?:-get)?\s+install\s+(?:-y\s+)?([^;&|]+)/.exec(c);
       if (pk) return tr('필요한 부품을 설치하려고 합니다: {p}', { p: (' ' + (pk[1] || pk[2] || pk[3] || pk[4] || '')).replace(/\s-\S+/g, '').trim().slice(0, 60) });
       const run = /\b(?:python3?|node|bash)\s+(['"]?)([^\s'";&|]+\.(?:py|js|mjs|sh))\1/.exec(c);

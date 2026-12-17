@@ -24,6 +24,8 @@ const BASH_RULES = [
   [/\b(DROP|TRUNCATE)\s+(TABLE|DATABASE|SCHEMA|USER|INDEX|VIEW)\b|\bDELETE\s+FROM\s+(?![^;]*\bWHERE\b)|\bALTER\s+TABLE\b[^;]*\bDROP\b/i, 'DB 데이터·구조 삭제'],
   [/\b(npm|pnpm|yarn)\s+publish\b|\bmvn\b[^;&|]*\bdeploy\b|\bgh\s+(release\s+(create|delete)|repo\s+(delete|create|edit)|pr\s+merge|secret)\b|\bdocker\s+push\b/, '외부로 배포·공개'],
   [/\b(scp|sftp|rsync)\b|\bssh\s+\S/, '다른 서버에 접속·전송'],
+  [/\b(curl|wget)\b[^;&|]*(\s-d\b|\s--data\S*|\s-F\b|\s--form\b|\s-T\b|\s--upload-file\b|\s-X\s*(POST|PUT|PATCH|DELETE)\b|\s--post-(data|file)\b|\s--method[= ](POST|PUT))/i, '파일·데이터를 밖으로 보냄 (curl/wget 업로드)'],
+  [/(^|[;&|(\s])(nc|ncat|netcat|socat|telnet)\s/, '다른 컴퓨터와 직접 연결 (nc 등)'],
   [/\bcrontab\s+(-r|-e|\S+\.\w+)|\bcrontab\s*$/, '예약 작업 변경'],
 ];
 
@@ -55,7 +57,8 @@ function permRisk(toolName, input) {
     if (/^(query|execute_?sql|run_?sql|sql)(?=$|[A-Z_-])/.test(op) || /^(Query|Sql)(?=$|[A-Z_-])/.test(op)) {
       if (/delete|remove|destructive|drop|truncate|update|insert|write/i.test(op)) return tr('외부 서비스 변경 (MCP: {op})', { op: name });
       const sqlText = String(i.sql || i.query || i.statement || i.statements || JSON.stringify(i));
-      const stmts = sqlText.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ').split(';').map((x) => x.trim()).filter(Boolean);
+      // quoted text first (a '--' or ';' inside quotes is not a comment or a statement end)
+      const stmts = sqlText.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"/g, "''").replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ').split(';').map((x) => x.trim()).filter(Boolean);
       const reads = stmts.length && stmts.every((x) => /^(select|with|explain|show|desc|describe)\b/i.test(x) && !/\binto\b/i.test(x)
         && !/\b(dbms_\w+|pg_terminate_backend|pg_cancel_backend|lo_import|lo_export|xp_cmdshell|load_file|sleep|benchmark)\b/i.test(x)
         && !/\b(insert|update|delete|merge|drop|truncate|alter|create|grant|revoke|rename|lock|upsert|execute|exec|call|begin|declare)\b/i.test(x));
