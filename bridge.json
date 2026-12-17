@@ -1,10 +1,10 @@
 {
   "format": 2,
-  "bridge": "0.62.0",
+  "bridge": "0.62.1",
   "dir": "pocket-bridge",
   "app": { "versionCode": 30, "versionName": "0.14.2", "file": "FieldWind.apk", "sha256": "6a326800022ce706ccf796b2d334d75d84473bf424c043f3c9a61976369f8f80" },
   "files": {
-    "server.js": "5b9eefb2b3256b89a05d7d2ca67fe1e5557bcaaa28985d363b4a8c14d0deb7c7",
+    "server.js": "26fb7fbdab87fa9f453cfd05d6dde04dd2af2db474c9ddcf8fb892088ad00f3c",
     "ctl.js": "4a113939eb7eaf2efc270a33b609335f7bf8a098e3f5d2e2fcf0d73663e5dc0d",
     "pocket-bridge.sh": "8d0171f0789863677c163cc1c499905d16612a546529762eb60db115a276f6d5",
     "lib/account.js": "12a074f38ab05bac37bc35da1602494d9034cd4f0af953a43c17db93cc942884",
@@ -68,7 +68,7 @@
     "ui/js/sheets.js": "be6b187f2afec6339b81578f0677d2700bf8593f181c01bc521076877ec96105",
     "ui/js/sql.js": "765d4aa9cc645c7830185ce29e4b4d31b4698702f2cf6145e9928ae94484398d",
     "ui/js/start.js": "d28214d4ebe8a8025702694525b54e9119a13e359a2de32aa342f9daee0bab8e",
-    "ui/js/terminal.js": "da2699799605c8040cc400565d93fcbe6288164f301330d13559ca6421b26a9a",
+    "ui/js/terminal.js": "db44daea050f07b87da86bf90b44d5d4ad319df3e226d0512349a49b541eb80f",
     "ui/js/vcs.js": "d2cf9f23c758467a9f26e017ba6e8f2eb1c4625e2fde043d219539df4b17f770",
     "ui/term.js": "393be35c4016259cccb1ec1ccead2798dc5fb582e4668457953c9349d30f36be",
     "ui/xterm.css": "854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6"

@@ -7,6 +7,10 @@
 // Called by the Android app after it uploaded shared files to the bridge.
 window.pocketOnShared = function (payload) {
   if (payload.failed && payload.failed.length) toast(tr('공유 실패') + ': ' + payload.failed.join(', '));
+  // the app names the received-files folder /root/pocket-inbox (the Ubuntu mode's); in the native
+  // mode the bridge keeps them in its own inbox: Claude gets the real path, or it cannot open them
+  const inbox = state.info && state.info.inbox;
+  if (inbox && inbox !== '/root/pocket-inbox') payload.paths = (payload.paths || []).map((p) => (p === '/root/pocket-inbox' || p.startsWith('/root/pocket-inbox/') ? inbox + p.slice('/root/pocket-inbox'.length) : p));
   // office work: a document shared from KakaoTalk or mail starts in its own 문서/ folder with the
   // office rules (copies, formats, no personal data out), unless a 문서/ session is open already
   if (typeof officeOn === 'function' && officeOn() && payload.paths && payload.paths.length && !/\/(문서|documents)\//.test(String(state.sessionCwd || ''))) { officeReceive(payload.paths, payload.text); return; }
