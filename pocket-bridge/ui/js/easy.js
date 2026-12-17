@@ -78,14 +78,15 @@ const OFFICE_STARTS = [
   { icon: '📨', name: '받은 문서 요약', folder: '문서요약', prompt: '받은 문서를 쉬운 말로 요약해 줘. 핵심 세 줄, 내가 해야 할 일과 기한, 답해야 할 내용으로 나눠서 알려 줘. 문서는 아래 "📎 파일 넣기"로 넣을게.' },
   { icon: '✉', name: '답신 쓰기', folder: '답신', prompt: '넣은 문서에 대한 답신(회신) 초안을 써 줘. 정중한 공문 말투로, 받은 문서의 요청 사항에 하나씩 답해 줘. 결과는 워드 파일(.docx)로도 만들어 주고, 만들 수 없으면 글로 줘. 문서는 아래 "📎 파일 넣기"로 넣을게.' },
   { icon: '📊', name: '엑셀 고치기', folder: '엑셀', prompt: '넣은 엑셀 파일을 고쳐 줘. 원본은 그대로 두고 이름 뒤에 "_수정본"을 붙인 사본으로 저장해 줘. 서식과 수식은 최대한 그대로 두고, 무엇을 바꿨는지 표로 알려 줘. 서식을 지킬 도구(openpyxl)가 없으면 고치기 전에 먼저 알려 줘. 고칠 내용: ' },
-  { icon: '📑', name: 'PDF로 만들기', folder: 'PDF', prompt: '이 내용(글이나 표)을 보기 좋은 PDF 파일로 만들어 줘. 제목, 날짜, 본문을 넣어 줘. PDF를 만들 도구가 없으면 무엇이 필요한지 쉬운 말로 알려 줘. 내용: ', note: '글·표를 PDF로 만듭니다. 엑셀·한글 파일 자체를 PDF로 바꾸는 것은 아직 안 됩니다(엑셀·한컴 앱의 PDF 저장을 쓰세요).' },
+  { icon: '📑', name: 'PDF로 만들기', folder: 'PDF', prompt: '이 내용(글이나 표)을 PDF로 보낼 수 있게 만들어 줘. 제목, 날짜, 본문을 넣어 줘. 한글이 깨지지 않게, 직접 PDF를 만들 수 없으면 워드 파일로 만들고 한컴·워드 앱에서 PDF로 저장하는 방법을 알려 줘. 내용: ', note: '글·표로 문서를 만들어 PDF로 저장하게 돕습니다. 보통 워드 파일을 만든 뒤 한컴·워드 앱에서 "PDF로 저장"합니다. 엑셀·한글 파일 자체를 PDF로 바꾸는 것은 아직 안 됩니다.' },
 ];
 const OFFICE_CLAUDE_MD = `# 이 폴더에서 일하는 방법 (문서·엑셀 업무)
 
 - 사용자는 사무 업무를 합니다. 개발 용어 없이 쉬운 말로 짧게 설명해 주세요.
 - 원본 파일은 고치지 마세요. 고친 결과는 이름 뒤에 "_수정본"을 붙인 사본으로 만드세요.
+- 엑셀에 그림(로고), 차트, 조건부 서식이 있으면 고치기 전에 먼저 알려 주세요. 고치는 도구(openpyxl)가 이것들을 잃을 수 있습니다.
 - 엑셀은 서식(칸 너비, 병합, 색)과 수식을 최대한 그대로 두세요. 기존 엑셀을 고치는데 openpyxl이 없으면 파이썬 기본 기능으로 다시 쓰지 마세요(서식이 깨집니다). 먼저 앱의 "🧰 엑셀·워드·PDF 도구"를 설치하라고 쉬운 말로 알려 주세요.
-- PDF에 한글을 넣으려면 한글 글꼴이 필요합니다. 휴대폰이면 /system/fonts 에서 한글 글꼴(NotoSansCJK, NotoSansKR 등)을 찾아 쓰고, .ttc라서 쓸 수 없거나 없으면 사용자에게 알려 주세요. 엑셀·한글 파일을 그대로 PDF로 바꾸는 것은 이 휴대폰에서는 안 되니, 엑셀·한컴 앱의 "PDF로 저장"을 쓰라고 안내하세요.
+- PDF가 필요하면 기본은 .docx로 만들고, 사용자에게 파일 카드의 [열기]로 한컴·워드 앱에서 열어 "PDF로 저장"하라고 안내하세요(한글이 깨지지 않습니다). PDF를 직접 만드는 것은 fpdf2와 쓸 수 있는 한글 글꼴(.ttf/.otf: /system/fonts 등)이 있을 때만 하세요. 엑셀·한글 파일을 그대로 PDF로 바꾸는 것은 이 휴대폰에서는 안 되니, 엑셀·한컴 앱의 "PDF로 저장"을 쓰라고 안내하세요.
 - 결과는 사용자가 바로 열 수 있는 파일로 만드세요: 표는 .xlsx, 글은 .docx, 보낼 문서는 .pdf. 한글 파일(.hwp)로는 만들 수 없으니 .docx로 만들고 그렇게 알려 주세요.
 - 한글 문서(.hwp, .hwpx)는 fw-doc <파일> 명령으로 글자를 꺼내 읽으세요.
 - 휴대폰에서 넣은 파일이 다른 폴더(pocket-inbox 등)에 있으면 이 폴더로 복사해서 쓰세요.
@@ -132,7 +133,7 @@ const OFFICE_TOOLS_CMD = `set -e
 if [ -n "$PREFIX" ] && command -v pkg >/dev/null 2>&1; then
   # lxml (for python-docx) and Pillow (for fpdf2) from Termux's own packages first: no build from source
   pkg install -y python python-pip
-  pkg install -y python-lxml python-pillow || pkg install -y libxml2 libxslt libjpeg-turbo
+  pkg install -y python-lxml python-pillow || pkg install -y libxml2 libxslt libjpeg-turbo clang make # (to build them from source if the packages are missing)
   pip install openpyxl python-docx fpdf2
 elif command -v apt-get >/dev/null 2>&1; then
   S=""; [ "$(id -u)" = 0 ] || S="sudo -n"
@@ -146,15 +147,27 @@ async function officeTools() {
   const dir = (state.info && state.info.home) || currentCwd();
   openFiles(true);
   runBuild(dir, OFFICE_TOOLS_CMD, undefined, { label: tr('엑셀·워드·PDF 도구 설치'), remember: false,
-    onDone: (code) => toast(code === 0 ? tr('준비됐습니다. 이제 Claude가 엑셀·워드·PDF 파일을 만들고 고칠 수 있습니다.') : tr('설치하지 못했습니다. 탭의 마지막 줄을 Claude에게 보여 주고 도와 달라고 하세요.')) });
+    onDone: (code, lines, t) => {
+      if (code === 0) { toast(tr('준비됐습니다. 이제 Claude가 엑셀·워드·PDF 파일을 만들고 고칠 수 있습니다.')); return; }
+      // failed: one plain line and a button that hands the last lines to Claude (like a failed run)
+      const ask = h('button', { class: 'btn small primary', onclick: () => {
+        closeViewer();
+        const i = $('#input');
+        i.value = tr('엑셀·워드·PDF 도구 설치가 실패했어. 원인을 쉬운 말로 알려 주고, 네가 직접 해결해 줘. (Termux면 pkg로 먼저, 그다음 pip)') + '\n\n' + (lines || []).slice(-25).join('\n');
+        autosize(); i.focus();
+      } }, tr('Claude에게 해결해 달라고 하기'));
+      const note = h('div', { class: 'run-fail' }, h('div', null, '⚠ ' + tr('설치하지 못했습니다. 영어 오류는 몰라도 됩니다. 아래 버튼을 누르면 Claude가 원인을 찾아 해결합니다.')), ask);
+      const view = t && t.el; if (view) view.prepend(note);
+      toast(tr('설치하지 못했습니다'));
+    } });
 }
 
 // A document shared into the app in office mode: a new 문서/받은문서-… folder with the office rules,
 // the files copied in by Claude (they stay in the received-files folder), the request filled in.
 async function officeReceive(paths, text) {
+  const i = $('#input'); const draft = i.value.trim(); // what the user had typed stays, first
   await easyStart({ folder: '받은문서', prompt: '받은 문서를 확인해 줘. 무엇인지 쉬운 말로 요약하고, 내가 해야 할 일과 기한이 있으면 알려 줘.' });
-  const i = $('#input');
-  i.value = (text ? text + '\n\n' : '') + i.value + '\n\n' + tr('첨부 파일:') + '\n' + paths.join('\n');
+  i.value = (draft ? draft + '\n\n' : (text ? text + '\n\n' : '') + i.value + '\n\n') + tr('첨부 파일:') + '\n' + paths.join('\n');
   autosize();
 }
 

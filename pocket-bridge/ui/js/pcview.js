@@ -16,7 +16,11 @@ async function openPcView() {
     store('pocketPcHost', sel.value);
     list.replaceChildren(h('div', { class: 'sheet-note' }, tr('PC의 세션 목록을 읽는 중…')));
     let s;
-    try { s = await api('GET', '/api/pc/sessions?' + q({ host: sel.value })); } catch (e) { list.replaceChildren(h('div', { class: 'sheet-note warn-text' }, e.message)); rmError(e, sel.value, fill); return; }
+    try { s = await api('GET', '/api/pc/sessions?' + q({ host: sel.value })); } catch (e) {
+      list.replaceChildren(h('div', { class: 'sheet-note warn-text' }, e.body && e.body.noShell ? tr('이 서버는 "서버에서 명령 실행 안 함"으로 설정되어 있어 PC 세션 보기에 쓸 수 없습니다.') : e.message));
+      if (!(e.body && e.body.noShell)) rmError(e, sel.value, fill);
+      return;
+    }
     if (s.noClaude || !s.sessions.length) { list.replaceChildren(h('div', { class: 'sheet-note' }, tr('이 PC에서 Claude Code 세션을 찾지 못했습니다 (~/.claude/projects).'))); return; }
     list.replaceChildren(...s.sessions.map((x) => h('button', { class: 'opt-row', onclick: () => { closeSheet(); openPcTab(sel.value, x); } },
       h('span', { class: 'check' }, '🖥'),
@@ -67,7 +71,8 @@ async function openPcTab(host, sess) {
   const tools = new Map(); // tool_use id -> row
   const add = (it) => {
     // calls still waiting for their result (several can run at once)
-    if (it.t === 'tool_use') openTools.add(it.id); else if (it.t === 'tool_result') openTools.delete(it.toolUseId); else if (it.t === 'user') openTools.clear();
+    // (a message typed while it works does not end the calls; an interrupt does)
+    if (it.t === 'tool_use') openTools.add(it.id); else if (it.t === 'tool_result') openTools.delete(it.toolUseId); else if (it.t === 'user' && /^\[Request interrupted/.test(it.text || '')) openTools.clear();
     if (it.t === 'user') logBox.append(h('div', { class: 'msg user pc-msg' }, it.text));
     else if (it.t === 'text') logBox.append(h('div', { class: 'msg assistant pc-msg' }, renderMarkdown(it.text)));
     else if (it.t === 'tool_use') {
@@ -145,7 +150,7 @@ async function openPcTab(host, sess) {
     try {
       const s = await api('GET', '/api/pc/screen?' + q({ host, pane, lines: 30 })); screenBox.textContent = s.text; screenBox.scrollTop = screenBox.scrollHeight;
       // a new question appeared under the finger: keys wait a second, the screen flashes
-      if (s.menu && lastMenu && s.menu !== lastMenu) { keysLockedUntil = Date.now() + 1000; screenBox.classList.add('pc-changed'); setTimeout(() => screenBox.classList.remove('pc-changed'), 1000); }
+      /* a question that changed, or one that just appeared */ if (s.menu && s.menu !== lastMenu) { keysLockedUntil = Date.now() + 1000; screenBox.classList.add('pc-changed'); setTimeout(() => screenBox.classList.remove('pc-changed'), 1000); }
       lastMenu = s.menu; if (Boolean(s.waiting) !== !waitBanner.classList.contains('hidden')) setWaiting(Boolean(s.waiting)); return s;
     }
     catch (e) { screenBox.textContent = e.message; return null; }

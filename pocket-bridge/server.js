@@ -55,7 +55,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.58.1';
+const VERSION = '0.58.2';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1073,6 +1073,7 @@ async function handle(req, res) {
   if (method === 'GET' && url.pathname === '/api/commands') return sendJson(res, 200, { commands: COMMANDS });
   if (method === 'GET' && url.pathname === '/api/control-requests') return sendJson(res, 200, controlSummary());
   if (method === 'GET' && url.pathname === '/api/claude-made') return sendJson(res, 200, Made.isMade(await safePath(url.searchParams.get('path'))));
+  if (method === 'GET' && url.pathname === '/api/claude-made/recent') return sendJson(res, 200, { files: Made.recent(Number(url.searchParams.get('limit')) || 100).filter((f) => inRoots(f.path)) });
   if (method === 'POST' && url.pathname === '/api/view') return sendJson(res, 200, await View.viewUrl((await readJson(req)).path));
   // Claude Code's own files for /memory, /permissions, /hooks, /agents (opened in the editor).
   if (method === 'GET' && url.pathname === '/api/claude-files') {

@@ -328,8 +328,12 @@ function sshFail(h, r) {
   if (/Could not resolve|Connection (refused|timed out|closed)|closed by remote host|Network is unreachable|timed out|Broken pipe|Connection reset/i.test(msg)) return new HttpError(502, msg, { network: true });
   return null; // the script's own exit code: the caller decides
 }
+// A server set to "서버에서 명령 실행 안 함" (noShell) gets no command from the app at all: not the
+// owner check after a deploy, not the PC session view's tail or tmux.
+function shellOk(h) { if (h.noShell) throw new HttpError(409, 'this server is set to run no commands (SFTP only): ' + h.name, { noShell: true }); }
 async function sshExec(host, script, ms = RUN_MS) {
   const h = findHost(host);
+  shellOk(h);
   const { adir, env } = askEnv(h);
   let r;
   try { r = await run('ssh', [...sshArgs(h), sshTarget(h), 'sh -c ' + shq(script)], null, ms, env); }
@@ -340,6 +344,7 @@ async function sshExec(host, script, ms = RUN_MS) {
 // A long-running script (tail -F): the process, and a cleanup to call when it ends.
 function sshSpawn(host, script) {
   const h = findHost(host);
+  shellOk(h);
   const { adir, env } = askEnv(h);
   const p = spawn('ssh', [...sshArgs(h), sshTarget(h), 'sh -c ' + shq(script)], { env: { ...process.env, LC_ALL: 'C.UTF-8', ...(env || {}) }, stdio: ['ignore', 'pipe', 'pipe'] });
   const cleanup = () => { if (adir) fs.rmSync(adir, { recursive: true, force: true }); };

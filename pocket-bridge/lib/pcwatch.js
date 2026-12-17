@@ -139,14 +139,20 @@ function paneOk(pane) { if (!PANE_OK.test(String(pane || ''))) throw new HttpErr
 // included (two commands with the same choices are two different questions), from the box's top
 // border to the last line; spinner and timer lines are left out.
 const BORDER = /^\s*[─━╌═]{8,}/;
-const NOISE = /^\s*[✻✶✳✢✽·*⏺●]\s|esc to interrupt|tokens|\d+s ·/i;
+// only the CLI's own spinner/timer lines (a glyph of its spinner first, or "esc to interrupt"):
+// a command line inside the box, or a "* item" of a plan, stays in the fingerprint
+const NOISE = /^\s*[✻✶✳✢✽]\s|esc to interrupt/i;
 function readMenu(visible) {
   const lines = visible.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
   const last = lines.slice(-15);
   const waiting = new RegExp(WAITING_RE, 'm').test(last.join('\n'));
   if (!waiting) return { waiting, menu: null };
-  let q = -1; // the question: "Do you want …" or the first numbered choice
-  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 40); i--) if (/Do you want|^\s*(❯\s*)?1\.\s/.test(lines[i])) { q = i; if (/Do you want/.test(lines[i])) break; }
+  // the question: the menu with the pointer (❯ N.) nearest the bottom, then up to its "Do you
+  // want …" line if there is one just above (not a numbered list in Claude's answer further up)
+  let q = -1;
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 40); i--) if (/^\s*❯\s*\d+\.\s/.test(lines[i])) { q = i; break; }
+  if (q >= 0) { for (let i = q; i >= Math.max(0, q - 12); i--) { if (/Do you want/.test(lines[i])) { q = i; break; } if (BORDER.test(lines[i])) break; } }
+  else for (let i = lines.length - 1; i >= Math.max(0, lines.length - 40); i--) if (/Do you want/.test(lines[i])) { q = i; break; }
   let top = Math.max(0, q - 30);
   for (let i = q - 1; i >= Math.max(0, q - 30); i--) if (BORDER.test(lines[i])) { top = i; break; }
   const block = lines.slice(top < 0 ? 0 : top).filter((l) => !NOISE.test(l)).map((l) => l.trim()).join('\n');

@@ -85,4 +85,17 @@ async function scan(dir, since, wrote = new Map()) {
   return { added, files }; // the files a turn's commands made or changed (the app shows the documents among them)
 }
 
-module.exports = { note, noteUpload, noteUserEdit, isMade, scan, real, mtime };
+// The files Claude made most recently that are still there (for "Claude가 만든 파일": kept on the
+// bridge, so it is the same list on any device and after the app is reinstalled).
+function recent(limit = 100) {
+  load();
+  const out = [];
+  for (const [p, m] of [...made].sort((a, b) => b[1].t - a[1].t)) {
+    if (out.length >= limit) break;
+    if (uploaded.has(p)) continue;
+    try { if (fs.statSync(p).isFile()) out.push({ path: p, t: m.t, how: m.how }); } catch { /* gone */ }
+  }
+  return out;
+}
+
+module.exports = { note, noteUpload, noteUserEdit, isMade, scan, real, mtime, recent };
