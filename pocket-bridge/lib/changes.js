@@ -137,34 +137,50 @@ async function readSmall(p) {
 // The copy of a file from just before the last request. The CLI writes a file-history snapshot
 // into the transcript at each user message (and updates for files first touched in that turn):
 // trackedFileBackups[file].backupFileName is that copy, null when the file did not exist yet.
-// Seen on CLI 2.1.x transcripts (2026-12). Returns { file } | { none: true } | null (unknown).
+// Checked on 3167 real snapshots (CLI 2.1.x, 2026-12-17): written within ~50 ms after the user
+// message, so it is the state at that request; no update entries there (isSnapshotUpdate false),
+// so a file first touched in that turn is not in it and the backups made after the request are
+// used instead. Returns { file } | { none: true } | null (unknown).
 function transcriptOf(s) {
   const sid = (s.info && s.info.claudeSessionId) || s.id;
   const dirs = [s.startCwd, s.cwd].filter(Boolean).map((c) => path.join(CLAUDE_DIR, 'projects', c.replace(/[^A-Za-z0-9]/g, '-')));
   for (const d of dirs) { const p = path.join(d, sid + '.jsonl'); if (fs.existsSync(p)) return p; }
   return null;
 }
-async function snapshotCopy(s, file, msgId) {
-  const t = msgId && transcriptOf(s);
+// One read of the transcript per request reviewed: every file's copy for that message, kept
+// until the transcript changes (a review going through 20 files reads it once).
+async function snapshotMap(s, msgId) {
+  const t = transcriptOf(s);
   if (!t) return null;
   const st = await fsp.stat(t).catch(() => null);
   if (!st || st.size > 64 * 1024 * 1024) return null;
+  const key = t + '|' + st.mtimeMs + '|' + st.size + '|' + msgId;
+  if (s.snapCache && s.snapCache.key === key) return s.snapCache;
   const text = await fsp.readFile(t, 'utf8');
   const base = s.startCwd || s.cwd || '';
-  const hash = crypto.createHash('sha256').update(file).digest('hex').slice(0, 16);
-  let found = null;
+  const byPath = new Map(); const byHash = new Map();
   for (const ln of text.split('\n')) {
     if (!ln.includes('"file-history-snapshot"') || !ln.includes(msgId)) continue;
     let e; try { e = JSON.parse(ln); } catch { continue; }
     const snap = e.snapshot || {};
     if ((snap.messageId || e.messageId) !== msgId) continue;
+    // the first entry for a file wins: later updates of the same message add files first
+    // touched in that turn and do not change what was there before it
     for (const [k, b] of Object.entries(snap.trackedFileBackups || {})) {
-      const same = path.resolve(base, k) === file || (b && typeof b.backupFileName === 'string' && b.backupFileName.startsWith(hash + '@'));
-      if (!same || found) continue;
-      found = b && b.backupFileName ? { file: path.join(historyDir(s), path.basename(b.backupFileName)) } : { none: true };
+      const v = b && b.backupFileName ? { file: path.join(historyDir(s), path.basename(b.backupFileName)) } : { none: true };
+      const p = path.resolve(base, k);
+      if (!byPath.has(p)) byPath.set(p, v);
+      if (b && typeof b.backupFileName === 'string') { const h = b.backupFileName.split('@')[0]; if (!byHash.has(h)) byHash.set(h, v); }
     }
   }
-  return found;
+  s.snapCache = { key, byPath, byHash };
+  return s.snapCache;
+}
+async function snapshotCopy(s, file, msgId) {
+  if (!msgId) return null;
+  const m = await snapshotMap(s, msgId);
+  if (!m) return null;
+  return m.byPath.get(file) || m.byHash.get(crypto.createHash('sha256').update(file).digest('hex').slice(0, 16)) || null;
 }
 // Without a transcript entry: the first backup made after that request (the CLI backs a file
 // up right before its first edit in a turn). Null when there is none.

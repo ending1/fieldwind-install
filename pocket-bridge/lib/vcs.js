@@ -394,10 +394,11 @@ async function worktrees(dir) {
 // only for a while after (the UI asks right away).
 const KEPT = new Map();
 const KEPT_MS = 30 * 60 * 1000;
-// The worktree's uncommitted files (changed or new, ignored ones left out), as full paths.
+// The worktree's uncommitted files (changed or new, ignored ones left out), as full paths;
+// null when git could not say (then nothing is removed with force).
 async function wtDirty(dir) {
-  const st = await run('git', ['status', '--porcelain', '-z', '--untracked-files=all'], dir, { ms: 20000 });
-  if (st.code) return [];
+  const st = await run('git', ['status', '--porcelain', '-z', '--untracked-files=all'], dir, { ms: 90000 });
+  if (st.code) return null;
   const parts = st.out.split('\0'); const out = [];
   for (let i = 0; i < parts.length; i++) {
     const ln = parts[i]; if (!ln) continue;
@@ -408,7 +409,35 @@ async function wtDirty(dir) {
   }
   return out;
 }
-async function worktreeRemove({ root, wt, force, deleteBranch, busy } = {}, keep) {
+// Ignored files go with the worktree even without force (.env, local settings: often the only
+// copy). Build output and dependency folders are left out of the copy. Null when git failed.
+const WT_SKIP = new Set(['target', 'build', 'node_modules', 'dist', 'out', 'bin', 'obj', '.gradle', '__pycache__', '.next', '.nuxt', '.cache', '.venv', 'venv', '.pytest_cache', '.idea', '.vscode']);
+async function wtIgnored(dir) {
+  const r = await run('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], dir, { ms: 90000 });
+  if (r.code) return null;
+  const keep = []; const skipped = [];
+  for (const rel of r.out.split('\0').filter(Boolean)) {
+    const clean = rel.replace(/\/$/, '');
+    if (clean.split('/').some((p) => WT_SKIP.has(p))) { skipped.push(clean); continue; }
+    keep.push(path.join(dir, clean));
+  }
+  return { keep, skipped };
+}
+// Files and bytes under the paths (folders walked), cut off past the limits.
+async function wtSize(paths, maxFiles) {
+  let files = 0; let bytes = 0;
+  const stack = [...paths];
+  while (stack.length && files <= maxFiles) {
+    const p = stack.pop();
+    const st = await fsp.lstat(p).catch(() => null);
+    if (!st) continue;
+    if (st.isDirectory()) { for (const e of await fsp.readdir(p).catch(() => [])) stack.push(path.join(p, e)); } else { files++; bytes += st.size; }
+  }
+  return { files, bytes };
+}
+const WT_LIMITS = { files: 2000, bytes: 200 * 1024 * 1024 }; // tests lower them
+// bigOk: the user saw the size and still wants the copies (over WT_LIMITS.bytes).
+async function worktreeRemove({ root, wt, force, deleteBranch, busy, bigOk } = {}, keep) {
   const { list, main } = await worktreeRepo(root);
   const t = list.find((x) => x.path === wt);
   if (!t) throw new HttpError(404, 'no such worktree: ' + wt);
@@ -416,23 +445,28 @@ async function worktreeRemove({ root, wt, force, deleteBranch, busy } = {}, keep
   if (!inRoots(t.path)) throw new HttpError(403, 'the worktree is outside the allowed folders');
   if (t.locked) throw new HttpError(409, 'the worktree is locked (git worktree unlock first)', { locked: true });
   if (busy && busy(t.path)) throw new HttpError(409, 'a session is working in this worktree; end it first', { inUse: true });
-  let kept = [];
-  if (force) {
-    // Copies first: a copy that fails stops the removal, nothing is lost.
-    const dirty = await wtDirty(t.path);
-    if (dirty.length > 2000) throw new HttpError(409, 'too many uncommitted files to keep a copy of (' + dirty.length + ')', { tooMany: dirty.length });
-    for (const f of dirty) {
-      const st = await fsp.lstat(f).catch(() => null);
-      if (!st || !(st.isFile() || st.isSymbolicLink())) continue;
-      if (keep) kept.push(await keep(f, false, 'worktree'));
-    }
+  // What would be lost, worked out before anything is touched; git failing here stops it all.
+  const dirty = await wtDirty(t.path);
+  const ign = await wtIgnored(t.path);
+  if (!dirty || !ign) throw new HttpError(409, 'git could not list the worktree\'s files; nothing removed', { statusFailed: true });
+  const rels = (xs) => xs.map((x) => path.relative(t.path, x));
+  if (dirty.length && !force) {
+    throw new HttpError(409, 'the worktree has uncommitted files', { dirty: true, files: rels(dirty).slice(0, 30), count: dirty.length, ignored: rels(ign.keep).slice(0, 30), ignoredCount: ign.keep.length, skipped: ign.skipped.slice(0, 10) });
+  }
+  const toKeep = [...(force ? dirty : []), ...ign.keep];
+  const size = await wtSize(toKeep, WT_LIMITS.files);
+  if (size.files > WT_LIMITS.files) throw new HttpError(409, 'too many files to keep a copy of (over ' + WT_LIMITS.files + ')', { tooMany: size.files });
+  if (size.bytes > WT_LIMITS.bytes && !bigOk) throw new HttpError(409, 'the copies would take ' + Math.round(size.bytes / 1048576) + ' MB', { tooBig: size.bytes, files: size.files });
+  // Copies first: a copy that fails stops the removal, nothing is lost.
+  const kept = [];
+  for (const f of toKeep) {
+    const st = await fsp.lstat(f).catch(() => null);
+    if (!st) continue;
+    if (keep) kept.push(await keep(f, false, 'worktree'));
   }
   const r = await run('git', ['worktree', 'remove', ...(force ? ['--force'] : []), t.path], main.path);
   if (r.code) {
-    if (/modified or untracked|contains modified|is dirty/i.test(r.err)) {
-      const files = (await wtDirty(t.path)).map((f) => path.relative(t.path, f));
-      throw new HttpError(409, 'the worktree has uncommitted files', { dirty: true, files: files.slice(0, 30), count: files.length });
-    }
+    if (/modified or untracked|contains modified|is dirty/i.test(r.err)) throw new HttpError(409, 'the worktree has uncommitted files', { dirty: true, files: [], count: 0 });
     fail(r, 'git worktree remove');
   }
   let branch = null;
@@ -444,7 +478,7 @@ async function worktreeRemove({ root, wt, force, deleteBranch, busy } = {}, keep
       KEPT.set(main.path + '\0' + t.branch, Date.now());
     } else branch = { name: t.branch, removed: true };
   }
-  return { ok: true, removed: t.path, branch, trashed: kept.length };
+  return { ok: true, removed: t.path, branch, trashed: kept.length, skipped: ign.skipped.slice(0, 10) };
 }
 // A branch left by a removed worktree, with commits not in the main branch: removed only when
 // asked for by name (git branch -D), only one that a removal here just kept, never the main
@@ -493,4 +527,12 @@ async function worktreeFile({ root, wt, base, file } = {}) {
   return { file, before: B && B.text != null ? B.text : null, after: A && A.text != null ? A.text : null, tooBig: Boolean((B && B.tooBig) || (A && A.tooBig)), binary: Boolean((B && B.binary) || (A && A.binary)) };
 }
 
-module.exports = { worktrees, worktreeRemove, branchDrop, worktreeDiff, worktreeFile, parseWorktrees, vcsLogin, vcsLogout, loginState, parseSvnUpdate, detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, vcsResolve, vcsRevision, parseSvnStatus, parseGitStatus };
+// Is any of the folders (running sessions' cwd) inside dir? Compared as real paths: a session
+// may sit there through a link or another name for the same storage (/sdcard vs /storage/emulated/0).
+function realOf(p) { try { return fs.realpathSync(p); } catch { return path.resolve(p); } }
+function inUseBy(dir, cwds) {
+  const r = realOf(dir);
+  return cwds.filter(Boolean).some((c) => { const x = realOf(c); return x === r || x.startsWith(r + '/'); });
+}
+
+module.exports = { WT_LIMITS, inUseBy, worktrees, worktreeRemove, branchDrop, worktreeDiff, worktreeFile, parseWorktrees, vcsLogin, vcsLogout, loginState, parseSvnUpdate, detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, vcsResolve, vcsRevision, parseSvnStatus, parseGitStatus };

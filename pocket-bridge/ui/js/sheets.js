@@ -661,6 +661,10 @@ function changesSheet() {
   else if (!d) out.push(h('div', { class: 'sheet-note' }, tr('불러오는 중…')));
   else if (!d.files.length) out.push(h('div', { class: 'sheet-note' }, d.last ? tr('마지막 요청 뒤로 Claude가 바꾼 파일이 없습니다.') : tr('Claude가 바꾼 파일이 없습니다.')));
   else {
+    // easy mode: what to do, before the list (the rest of the note stays below)
+    if (easyOn()) out.push(h('div', { class: 'sheet-note' }, d.last
+      ? tr('Claude가 마지막 요청에서 고친 파일입니다. 하나씩 보고, 마음에 들지 않으면 맨 아래 빨간 버튼으로 이 요청 전으로 돌리세요.')
+      : tr('Claude가 이 대화에서 고친 파일입니다. 하나씩 보고, 파일마다 "되돌리기"로 고치기 전으로 돌릴 수 있습니다.')));
     out.push(h('button', { class: 'btn primary chg-review', onclick: () => { closeSheet(); reviewChanges(d.files, 0, d.last); } }, tr('차례로 검토 ({n}개)', { n: d.files.length })));
     // The CLI counts lines for the rewind (what going back would add/remove): the other way round for "Claude changed".
     out.push(h('div', { class: 'sheet-note' }, easyOn() ? tr(d.last ? '{n}개 파일 · 마지막 요청 "{text}" 이후' : '{n}개 파일 · 첫 요청 "{text}" 이후', { n: d.files.length, text: (d.since.text || '').slice(0, 30) })
@@ -680,10 +684,9 @@ function changesSheet() {
     h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('작업 폴더 전체 변경 (SVN/git)')),
       h('div', { class: 'sub' }, tr('명령으로 바뀐 파일까지 저장소 기준으로 보고, 직접 커밋합니다')))));
   const hasUnknown = Boolean(d && d.files.some((f) => f.status === 'unknown'));
-  out.push(h('div', { class: 'sheet-note muted' }, easyOn() ? (d && d.last
-    ? tr('Claude가 마지막 요청에서 고친 파일입니다. "차례로 검토"로 하나씩 보고, 마음에 들지 않으면 아래 "이 요청 전으로 모두 되돌리기"를 누르세요. 파일 하나씩 되돌리려면 위에서 "대화 전체"를 고르세요.')
-    : tr('Claude가 이 대화에서 고친 파일입니다. "차례로 검토"로 하나씩 보고, 파일마다 "되돌리기"로 고치기 전으로 돌릴 수 있습니다.'))
-    + ' ' + tr('Claude가 프로그램을 실행해서 생긴 파일은 여기 나오지 않습니다.')
+  if (easyOn() && !(d && d.files.length)) return out; // nothing listed: no note to read
+  out.push(h('div', { class: 'sheet-note muted' }, easyOn() ? (d.last ? tr('파일 하나씩 되돌리려면 위에서 "대화 전체"를 고르세요.') + ' ' : '')
+    + tr('Claude가 프로그램을 실행해서 생긴 파일은 여기 나오지 않습니다. 그런 파일은 📁 폴더에서 보세요.')
     + (hasUnknown ? ' ' + tr('"확인 불가"는 고치기 전 사본이 없는 파일이라 하나씩 되돌릴 수 없습니다.') : '') : tr('Claude가 Edit·Write 도구로 바꾼 파일입니다. 명령(Bash)으로 바뀐 파일은 나오지 않습니다. 대화의 내 메시지를 누르면 그 요청 전으로 되돌릴 수도 있습니다. "확인 불가"는 대화 전 사본이 없는 파일이라 하나씩 되돌리기를 하지 않습니다.')));
   return out;
 }

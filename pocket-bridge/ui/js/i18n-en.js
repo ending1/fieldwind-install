@@ -1602,6 +1602,16 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "worktree 차이": "Worktree diff",
  "{m}와 갈라진 지점 → 지금": "Where it parted from {m} → now",
  "main과 다른 파일이 없습니다.": "No files differ from main.",
- "뒤로": "Back"
+ "뒤로": "Back",
+ "Claude가 마지막 요청에서 고친 파일입니다. 하나씩 보고, 마음에 들지 않으면 맨 아래 빨간 버튼으로 이 요청 전으로 돌리세요.": "Files Claude changed in the last request. Look at them one by one; if you don't like the result, the red button at the bottom puts things back to before this request.",
+ "Claude가 이 대화에서 고친 파일입니다. 하나씩 보고, 파일마다 \"되돌리기\"로 고치기 전으로 돌릴 수 있습니다.": "Files Claude changed in this conversation. Look at them one by one; \"Revert\" puts each file back to how it was before.",
+ "파일 하나씩 되돌리려면 위에서 \"대화 전체\"를 고르세요.": "To put back one file at a time, choose \"Whole conversation\" above.",
+ "Claude가 프로그램을 실행해서 생긴 파일은 여기 나오지 않습니다. 그런 파일은 📁 폴더에서 보세요.": "Files made by programs Claude ran are not listed here; find them in 📁 Files.",
+ "파일 {n}개는 휴지통에 사본": "copies of {n} files in the trash",
+ "git이 무시하는 파일 {n}개(.env 같은 로컬 설정)도 사본을 남깁니다: {l}": "{n} files git ignores (local settings such as .env) are copied too: {l}",
+ "빌드 폴더는 사본 없이 지워집니다: {l}": "Build folders are removed without copies: {l}",
+ "git이 이 worktree의 파일 목록을 주지 못해 지우지 않았습니다. 터미널에서 git status를 확인하세요": "git could not list this worktree's files, so nothing was removed. Check git status in the terminal",
+ "휴지통에 남길 사본이 {s} MB입니다(파일 {n}개). 그래도 사본을 남기고 지울까요?": "The copies for the trash take {s} MB ({n} files). Keep them and remove anyway?",
+ "사본을 남길 파일이 너무 많아({n}개 넘음) 지우지 않았습니다. 먼저 정리하거나 커밋하세요": "Too many files to keep copies of (over {n}), so nothing was removed. Clean up or commit first"
 }/*END*/);
 translateStatic();
