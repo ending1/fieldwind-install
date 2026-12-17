@@ -34,6 +34,7 @@ const FileOps = require('./lib/fileops');
 const Zip = require('./lib/zip');
 const LogView = require('./lib/logview');
 const Vcs = require('./lib/vcs');
+const Build = require('./lib/build');
 const History = require('./lib/history');
 const Lsp = require('./lib/lsp');
 const Models = require('./lib/models');
@@ -49,7 +50,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.45.2';
+const VERSION = '0.46.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1070,6 +1071,15 @@ async function handle(req, res) {
     return sendJson(res, 200, { ok: true, name: name || null });
   }
 
+  // --- build and run commands by hand (lib/build.js)
+  if (parts[1] === 'build') {
+    if (method === 'GET' && parts[2] === 'suggest') return sendJson(res, 200, { suggestions: Build.suggest(await safePath(url.searchParams.get('path') || CONFIG.defaultCwd)) });
+    if (method === 'POST' && parts[2] === 'start') return sendJson(res, 201, await Build.start(await readJson(req)));
+    if (method === 'GET' && parts[2] && !parts[3]) return sendJson(res, 200, Build.read(parts[2], url.searchParams.get('since')));
+    if (method === 'POST' && parts[2] && parts[3] === 'stop') return sendJson(res, 200, Build.stop(parts[2]));
+    return sendJson(res, 404, { error: 'not found' });
+  }
+
   // --- version control by hand (lib/vcs.js)
   if (parts[1] === 'vcs') {
     const sp = url.searchParams;
@@ -1081,6 +1091,8 @@ async function handle(req, res) {
       case 'POST commit': return sendJson(res, 200, await Vcs.vcsCommit(await readJson(req)));
       case 'POST update': return sendJson(res, 200, await Vcs.vcsUpdate(await readJson(req)));
       case 'POST revert': return sendJson(res, 200, await Vcs.vcsRevert(await readJson(req), FileOps.trashKeep));
+      case 'POST resolve': return sendJson(res, 200, await Vcs.vcsResolve(await readJson(req)));
+      case 'GET revision': return sendJson(res, 200, await Vcs.vcsRevision({ root: sp.get('path'), rev: sp.get('rev') }));
       default: return sendJson(res, 404, { error: 'not found' });
     }
   }

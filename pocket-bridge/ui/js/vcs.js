@@ -4,6 +4,7 @@
 'use strict';
 
 const VCS_CODE = { M: '수정', A: '추가', D: '삭제', '?': '새 파일', '!': '없어짐', C: '충돌', R: '이름 바뀜' };
+const VCS_UP = { U: '바뀜', G: '내 수정과 합쳐짐', A: '추가됨', D: '삭제됨', C: '충돌', R: '바뀜' };
 const vcsCache = new Map(); // dir -> { at, data } (status for the file list marks)
 
 // For the file list: the status of the working copy the folder is in (null outside one).
@@ -64,7 +65,7 @@ function vcsRender(t, st) {
   const rows = st.files.map((f) => {
     const on = t.vcsSel.has(f.path);
     const ck = h('span', { class: 'ck' + (on ? ' on' : ''), onclick: (ev) => { ev.stopPropagation(); t.vcsTouched = true; if (on) t.vcsSel.delete(f.path); else t.vcsSel.add(f.path); vcsRender(t, st); } }, on ? '✓' : '');
-    return h('div', { class: 'entry vcs-row' + (on ? ' sel' : ''), onclick: () => vcsDiff(f) }, ck,
+    return h('div', { class: 'entry vcs-row' + (on ? ' sel' : ''), onclick: () => (f.code === 'C' ? vcsConflict(t, st, f, reload) : vcsDiff(f)) }, ck,
       h('span', { class: 'vcs-mark', 'data-code': f.code }, f.code),
       h('span', { class: 'name' }, f.rel), h('span', { class: 'meta' }, tr(VCS_CODE[f.code] || '')));
   });
@@ -121,6 +122,9 @@ async function vcsCommit(t, st, reload) {
   const files = [...t.vcsSel];
   const unsaved = state.tabs.filter((x) => x.dirty && files.includes(x.path));
   if (unsaved.length && !confirm(tr('저장하지 않은 편집이 있는 파일이 {n}개 있습니다. 저장된 내용으로 커밋할까요?', { n: unsaved.length }))) return;
+  const dirs = st.files.filter((f) => f.dir && f.code === '?' && files.includes(f.path));
+  if (dirs.length && !confirm(tr('새 폴더를 통째로 추가합니다 (안의 파일 모두): {d}\n빌드 결과(target, classes)라면 선택을 빼세요. 계속할까요?', { d: dirs.map((f) => f.rel).join(', ') }))) return;
+  if (st.files.some((f) => f.code === 'C' && files.includes(f.path))) { toast(tr('충돌(C) 파일은 먼저 해결해야 커밋할 수 있습니다')); return; }
   const names = files.map((f) => f.slice(st.root.length + 1));
   if (!confirm(tr('{n}개 파일을 커밋할까요?\n\n{msg}', { n: files.length, msg: message }) + '\n\n' + names.slice(0, 15).join('\n') + (names.length > 15 ? '\n…' : ''))) return;
   try {
@@ -145,8 +149,18 @@ async function vcsRevert(t, st, reload) {
 async function vcsUpdate(t, st, reload) {
   if (!confirm(st.kind === 'svn' ? tr('svn update로 저장소의 최신 내용을 받을까요?') : tr('git pull (fast-forward만)로 최신 내용을 받을까요?'))) return;
   toast(tr('받는 중…'));
-  try { const r = await api('POST', '/api/vcs/update', { root: st.root }); toast((r.out || '').split('\n').pop() || tr('받았습니다')); vcsCache.clear(); await reload(); refreshDir(); }
-  catch (e) { toast(tr('받지 못했습니다') + ': ' + vcsAuthNote(e, st)); }
+  try {
+    const r = await api('POST', '/api/vcs/update', { root: st.root });
+    vcsCache.clear(); await reload(); refreshDir();
+    for (const x of state.tabs) if (x.kind === 'text' && !x.dirty && r.items.some((i) => i.path === x.path)) checkTab(x);
+    const last = (r.out || '').split('\n').filter(Boolean).pop() || tr('받았습니다');
+    fx.view = () => [h('div', { class: 'sheet-title' }, tr('받은 결과'), h('span', { class: 'muted' }, last)),
+      r.conflicts ? h('div', { class: 'sheet-note warn-text' }, tr('충돌 {n}개: 변경 탭에서 C 파일을 눌러 해결하세요', { n: r.conflicts })) : null,
+      ...(r.items.length ? r.items.slice(0, 200).map((i) => h('button', { class: 'opt-row', onclick: () => { closeSheet(); if (i.code !== 'D') openFile(i.path); } },
+        h('span', { class: 'vcs-mark', 'data-code': i.code }, i.code), h('div', { class: 'grow' }, h('div', { class: 'main mono' }, i.rel), h('div', { class: 'sub' }, tr(VCS_UP[i.code] || ''))))) : [h('div', { class: 'sheet-note' }, tr('바뀐 파일이 없습니다 (이미 최신)'))]),
+      h('div', { class: 'sheet-btns' }, h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
+    openSheet('fx');
+  } catch (e) { toast(tr('받지 못했습니다') + ': ' + vcsAuthNote(e, st)); }
 }
 
 async function vcsLog(root) {
@@ -155,10 +169,48 @@ async function vcsLog(root) {
   try {
     const r = await api('GET', '/api/vcs/log?' + q({ path: root, n: 50 }));
     fx.view = () => [h('div', { class: 'sheet-title' }, tr('기록'), h('span', { class: 'muted' }, tr('최근 {n}개', { n: r.entries.length }))),
-      ...r.entries.map((e) => h('div', { class: 'svc-row vcs-log' }, h('div', { class: 'grow' },
+      ...r.entries.map((e) => h('div', { class: 'svc-row vcs-log', onclick: () => { closeSheet(); vcsShowRevision(r.root, e.rev); } }, h('div', { class: 'grow' },
         h('div', { class: 'main' }, e.msg.split('\n')[0] || tr('(메시지 없음)')),
         h('div', { class: 'sub mono' }, `${e.rev} · ${e.author} · ${e.date}`)))),
       h('div', { class: 'sheet-btns' }, h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
   } catch (e) { fx.view = () => [h('div', { class: 'sheet-title' }, tr('기록')), h('div', { class: 'sheet-note' }, vcsAuthNote(e, { kind: 'svn' }))]; }
   if (sheetKind === 'fx') renderSheet();
+}
+
+// A conflicted file: keep mine, take the repository's, or say I fixed it by hand.
+function vcsConflict(t, st, f, reload) {
+  const go = async (how, what) => {
+    if (!confirm(what)) return;
+    closeSheet();
+    try { await api('POST', '/api/vcs/resolve', { root: st.root, files: [f.path], how }); toast(tr('해결했습니다')); vcsCache.clear(); await reload();
+      const x = tabFor(f.path); if (x && !x.dirty) checkTab(x); }
+    catch (e) { toast(tr('해결하지 못했습니다') + ': ' + e.message); }
+  };
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('충돌'), h('span', { class: 'muted mono' }, f.rel)),
+    h('div', { class: 'sheet-note' }, tr('파일 안에 <<<<<<< ======= >>>>>>> 표시로 양쪽 내용이 들어 있습니다.')),
+    h('button', { class: 'opt-row', onclick: () => { closeSheet(); openFile(f.path); } }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('파일 열어서 직접 고치기')), h('div', { class: 'sub' }, tr('고친 뒤 여기서 "직접 고쳤음"을 누릅니다')))),
+    h('button', { class: 'opt-row', onclick: () => go('working', tr('지금 파일 내용으로 충돌을 해결된 것으로 표시할까요?')) }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('직접 고쳤음 (해결 표시)')), h('div', { class: 'sub' }, tr('지금 파일 그대로')))),
+    h('button', { class: 'opt-row', onclick: () => go('mine', tr('내 수정으로 덮고 저장소 쪽 변경을 버릴까요?')) }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('내 것으로')), h('div', { class: 'sub' }, tr('저장소 쪽 변경을 버립니다')))),
+    h('button', { class: 'opt-row danger', onclick: () => go('theirs', tr('저장소 것으로 덮고 내 수정을 버릴까요?')) }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('저장소 것으로')), h('div', { class: 'sub' }, tr('내 수정을 버립니다')))),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')))];
+  openSheet('fx');
+}
+
+// One revision from the log: message, files, and the diff (read only, diff colouring).
+async function vcsShowRevision(root, rev) {
+  let r;
+  try { r = await api('GET', '/api/vcs/revision?' + q({ path: root, rev })); } catch (e) { toast(vcsAuthNote(e, { kind: 'svn' })); return; }
+  const t = newTab(root, 'rev', r.rev); t.title = r.rev + ' · ' + (r.msg || '').split('\n')[0];
+  showViewer(); activateTab(t);
+  const host = h('div', { class: 'ed-host rev-diff' });
+  t.el.replaceChildren(h('div', { class: 'log-view' },
+    h('div', { class: 'vcs-head' }, h('div', { class: 'grow' }, h('div', { class: 'main' }, r.msg || tr('(메시지 없음)')), h('div', { class: 'sub mono' }, `${r.rev} · ${r.author} · ${r.date}`))),
+    h('div', { class: 'rev-files' }, ...r.files.map((f) => h('span', { class: 'rev-file', onclick: () => { const p = root.replace(/\/$/, '') + '/' + f.rel.replace(/^\//, ''); openFile(p); } }, h('span', { class: 'vcs-mark', 'data-code': f.code }, f.code), ' ' + f.rel))),
+    r.cut ? h('div', { class: 'sheet-note' }, tr('차이가 커서 앞 2MB만 보입니다')) : null,
+    host));
+  const CM = await loadCM().catch(() => null);
+  if (CM) t.ed = CM.createEditor({ parent: host, doc: r.diff || '', path: 'rev.diff', readOnly: true, wrap: wrapPref() });
+  else host.append(h('pre', { class: 'log-text' }, r.diff));
+  t.kind = 'rev';
+  renderBar();
 }

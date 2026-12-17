@@ -662,6 +662,8 @@ function edMoreSheet() {
     nav ? row(tr('프로젝트에서 찾아 바꾸기'), word ? tr('‘{word}’로 시작', { word }) : tr('여러 파일을 한꺼번에'), () => { closeSheet(); replaceFromEditor(t); }, 'Ctrl+Shift+H') : null,
     t.ed.setExecLine && debuggable(t.path) ? row(tr('디버그 실행'), dbgLive() ? tr('디버깅 중 · 끝내고 새로 시작') : tr('Python · 줄 번호를 누르면 중단점'), () => { closeSheet(); openDebugStart(t); }) : null,
     row(tr('줄 이동'), null, () => { closeSheet(); if (t.showingDiff) toggleDiff(t); t.ed.gotoLine(); }, 'Ctrl+Alt+G'),
+    row(tr('빌드·실행…'), tr('mvn, ant, gradle, npm … 출력의 파일:줄을 누르면 그 줄로'), () => { closeSheet(); openBuildMenu(t.path.replace(/\/[^/]*$/, '')); }),
+    row(tr('이 파일의 기록'), tr('SVN/git 로그, 누르면 그 리비전의 차이'), () => { closeSheet(); vcsLog(t.path); }),
     row(tr('저장소 버전과 비교'), tr('SVN BASE / git HEAD 대비 지금 내용 (Claude가 명령으로 바꾼 것도)'), () => { closeSheet(); vcsCompareTab(t); }),
     h('div', { class: 'sheet-sep' }),
     h('div', { class: 'opt-row ed-fs-row' }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('글자 크기')), h('div', { class: 'sub' }, tr('편집기와 비교 화면 (모든 파일)'))),

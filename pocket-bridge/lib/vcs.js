@@ -78,7 +78,9 @@ function parseSvnStatus(out, root) {
     if (!rel || c === ' ' || c === 'X') continue;
     const code = { M: 'M', A: 'A', D: 'D', '?': '?', '!': '!', C: 'C', R: 'R', '~': '!' }[c];
     if (!code) continue;
-    files.push({ rel, path: path.resolve(root, rel), code });
+    const full = path.resolve(root, rel);
+    let dir = false; try { dir = fs.statSync(full).isDirectory(); } catch { /* gone */ }
+    files.push({ rel, path: full, code, dir });
   }
   return files;
 }
@@ -166,12 +168,83 @@ async function vcsCommit({ root, files, message } = {}) {
   return { kind: 'svn', out: r.out.trim() };
 }
 
+// What the update changed: [{ code: U|G|A|D|C|M, rel, path }] (svn: G merged, C conflict).
 async function vcsUpdate({ root } = {}) {
   const w = await need(root);
-  const r = w.kind === 'git' ? await run('git', ['pull', '--ff-only'], w.root, { ms: 180000 })
-    : await run('svn', ['update', '--non-interactive'], w.root, { ms: 180000 });
-  if (r.code) fail(r, w.kind + ' update');
-  return { kind: w.kind, out: r.out.trim() };
+  if (w.kind === 'git') {
+    const before = (await run('git', ['rev-parse', 'HEAD'], w.root)).out.trim();
+    const r = await run('git', ['pull', '--ff-only'], w.root, { ms: 180000 });
+    if (r.code) fail(r, 'git pull');
+    const after = (await run('git', ['rev-parse', 'HEAD'], w.root)).out.trim();
+    const items = [];
+    if (before && after && before !== after) {
+      const d = await run('git', ['-c', 'core.quotepath=off', 'diff', '--name-status', before, after], w.root);
+      for (const ln of d.out.split('\n')) {
+        const m = ln.match(/^([AMDRC])\d*\t(?:[^\t]*\t)?(.+)$/);
+        if (m) items.push({ code: m[1] === 'M' ? 'U' : m[1], rel: m[2], path: path.join(w.root, m[2]) });
+      }
+    }
+    return { kind: 'git', out: r.out.trim(), items, conflicts: 0 };
+  }
+  const r = await run('svn', ['update', '--non-interactive', '--accept', 'postpone'], w.root, { ms: 180000 });
+  if (r.code) fail(r, 'svn update');
+  const items = [];
+  for (const ln of r.out.split('\n')) {
+    const m = ln.match(/^([UGADCE ])([UGC ])[ B]?[ C]?\s+(\S.*)$/);
+    if (!m || /^(Updating|Updated|At revision|Summary|Fetching|Restored)/.test(ln)) continue;
+    const code = m[1] !== ' ' ? m[1] : m[2] !== ' ' ? m[2] : null;
+    if (!code) continue;
+    const rel = path.relative(w.root, path.resolve(w.root, m[3].trim())) || '.';
+    items.push({ code: code === 'E' ? 'U' : code, rel, path: path.resolve(w.root, m[3].trim()) });
+  }
+  return { kind: 'svn', out: r.out.trim(), items, conflicts: items.filter((x) => x.code === 'C').length };
+}
+
+// Conflicts: how = mine (my version), theirs (the repository's), working (I fixed the file myself).
+async function vcsResolve({ root, files, how } = {}) {
+  if (!['mine', 'theirs', 'working'].includes(how)) throw new HttpError(400, 'how: mine, theirs or working');
+  const w = await need(root);
+  const rels = (await filesIn(w, files)).map((f) => path.relative(w.root, f));
+  if (w.kind === 'svn') {
+    const accept = { mine: 'mine-full', theirs: 'theirs-full', working: 'working' }[how];
+    const r = await run('svn', ['resolve', '--accept', accept, '--non-interactive', ...rels], w.root);
+    if (r.code) fail(r, 'svn resolve');
+    return { kind: 'svn', out: r.out.trim() };
+  }
+  if (how !== 'working') {
+    const r = await run('git', ['checkout', how === 'mine' ? '--ours' : '--theirs', '--', ...rels], w.root);
+    if (r.code) fail(r, 'git checkout');
+  }
+  const r = await run('git', ['add', '--', ...rels], w.root);
+  if (r.code) fail(r, 'git add');
+  return { kind: 'git', out: r.out.trim() };
+}
+
+// One revision: its message, the files it changed and its diff (decoded; at most 2 MB).
+async function vcsRevision({ root, rev } = {}) {
+  const w = await need(root);
+  if (typeof rev !== 'string' || !/^r?\d+$|^[0-9a-f]{4,40}$/i.test(rev)) throw new HttpError(400, 'bad revision');
+  if (w.kind === 'svn') {
+    const n = rev.replace(/^r/i, '');
+    const lg = await run('svn', ['log', '-v', '-r', n, '--non-interactive', w.root], w.root);
+    if (lg.code) fail(lg, 'svn log');
+    const files = []; let msg = ''; let author = ''; let date = '';
+    const head = lg.out.match(/^r\d+ \| ([^|]*) \| ([^|(]*)/m); if (head) { author = head[1].trim(); date = head[2].trim(); }
+    const paths = lg.out.split(/Changed paths:\n/)[1] || '';
+    const [plist, ...restMsg] = paths.split(/\n\n/);
+    for (const ln of (plist || '').split('\n')) { const m = ln.match(/^\s+([AMDR]) (.+?)(?: \(from .*\))?$/); if (m) files.push({ code: m[1], rel: m[2] }); }
+    msg = restMsg.join('\n\n').replace(/\n-{20,}\s*$/, '').trim();
+    const d = await run('svn', ['diff', '-c', n, '--non-interactive', w.root], w.root, { buffer: true });
+    if (d.code) fail(d, 'svn diff');
+    return { kind: 'svn', rev: 'r' + n, author, date, msg, files, diff: decodeText(d.out.subarray(0, 2 * 1024 * 1024)).text, cut: d.out.length > 2 * 1024 * 1024 };
+  }
+  const meta = await run('git', ['show', '-s', '--date=iso', '--format=%h%x1f%an%x1f%ad%x1f%B', rev], w.root);
+  if (meta.code) fail(meta, 'git show');
+  const [h, author, date, msg] = meta.out.split('\x1f');
+  const ns = await run('git', ['-c', 'core.quotepath=off', 'show', '--name-status', '--format=', rev], w.root);
+  const files = ns.out.split('\n').map((ln) => ln.match(/^([AMDRC])\d*\t(?:[^\t]*\t)?(.+)$/)).filter(Boolean).map((m) => ({ code: m[1], rel: m[2] }));
+  const d = await run('git', ['show', '--format=', rev], w.root, { buffer: true });
+  return { kind: 'git', rev: h, author, date, msg: (msg || '').trim(), files, diff: decodeText(d.out.subarray(0, 2 * 1024 * 1024)).text, cut: d.out.length > 2 * 1024 * 1024 };
 }
 
 // Puts files back as the repository has them; the current file goes to the trash first.
@@ -198,4 +271,4 @@ async function vcsRevert({ root, files } = {}, keep) {
   return { reverted: list.length, kept };
 }
 
-module.exports = { detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, parseSvnStatus, parseGitStatus };
+module.exports = { detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, vcsResolve, vcsRevision, parseSvnStatus, parseGitStatus };

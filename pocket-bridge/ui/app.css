@@ -476,6 +476,16 @@ body.wide .sym-row:hover { background: var(--panel2); }
 .vcs-btn { font-family: var(--mono); }
 .log-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .log-bar, .log-find { display: flex; gap: 6px; align-items: center; padding: 6px 8px 0; flex-wrap: wrap; flex: none; }
+.build-link { color: #8ab4ff; text-decoration: underline; text-underline-offset: 2px; }
+.build-status.ok { color: #34d399; } .build-status.bad { color: #ff8a80; }
+.build-cmd { padding: 2px 10px; word-break: break-all; }
+.build-errs { flex: none; max-height: 30%; overflow: auto; margin: 6px 8px 0; border: 1px solid #c2453d; border-radius: 8px; font-family: var(--mono); font-size: 12px; }
+.build-errs.hidden { display: none; }
+.only-err .log-line:not(.err):not(.warn) { display: none; }
+.rev-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 6px; font-family: var(--mono); font-size: 12px; max-height: 25%; overflow: auto; flex: none; }
+.rev-file { display: inline-flex; align-items: center; gap: 2px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.rev-diff { flex: 1; min-height: 0; }
+.vcs-log { cursor: pointer; }
 .log-rx { display: flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: 12px; }
 .diff-title.warn { color: #f5c542; }
 .log-status { font-size: 11.5px; margin-left: auto; white-space: nowrap; }

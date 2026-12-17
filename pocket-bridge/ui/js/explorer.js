@@ -161,6 +161,9 @@ function fxItemMenu(e) {
     { label: tr('잘라내기'), key: 'Ctrl+X', fn: () => fxCut([full], true) },
     { label: tr('복사'), key: 'Ctrl+C', fn: () => fxCut([full], false) },
     isDir && fx.clip ? { label: tr('이 폴더에 붙여넣기'), key: '', fn: () => fxPaste(full) } : null,
+    !isDir ? (fx.cmpA && fx.cmpA !== full
+      ? { label: tr("'{a}'와 비교", { a: baseName(fx.cmpA) }), sub: fxShort(fx.cmpA), fn: () => { const a = fx.cmpA; fx.cmpA = null; fxClearSel(); compareFiles(a, full); } }
+      : { label: tr('비교할 파일로 고르기'), sub: tr('다른 파일을 길게 눌러 비교합니다 (운영본과 내 소스 등)'), fn: () => { fx.cmpA = full; fxClearSel(); toast(tr('비교할 다른 파일을 길게 눌러 "와 비교"를 고르세요')); } }) : null,
     { label: tr('복제'), sub: tr('같은 폴더에 사본을 만듭니다'), fn: () => fxDuplicate([full]) },
     { label: tr('압축하기'), sub: tr('zip 파일로 묶습니다'), keep: true, fn: () => fxZip([full]) },
     /\.zip$/i.test(e.name) ? { label: tr('압축 풀기'), sub: tr('"{name}" 폴더에 풉니다', { name: fxFreeName(fxStem(e.name)) }), fn: () => fxUnzip(full) } : null,
@@ -181,6 +184,7 @@ function fxSelMenu() {
     { label: tr('잘라내기'), key: 'Ctrl+X', disabled: !n, fn: () => fxCut(paths, true) },
     { label: tr('복사'), key: 'Ctrl+C', disabled: !n, fn: () => fxCut(paths, false) },
     { label: tr('복제'), disabled: !n, fn: () => fxDuplicate(paths) },
+    n === 2 && paths.every((p) => { const e = fx.entries.find((x) => fxJoin(fx.path, x.name) === p); return e && !fxIsDir(e); }) ? { label: tr('두 파일 비교'), fn: () => { fxClearSel(); compareFiles(paths[0], paths[1]); } } : null,
     { label: tr('압축하기'), disabled: !n, keep: true, fn: () => fxZip(paths) },
     { label: tr('공유'), disabled: !n, keep: true, fn: () => fxShare(paths) },
     one ? { label: tr('이름 바꾸기'), key: 'F2', keep: true, fn: () => fxRename(one) } : null,
@@ -208,6 +212,7 @@ function fxFolderMenu() {
     { label: tr('숨긴 항목 보기'), sub: tr('이름이 점(.)으로 시작하는 파일과 폴더'), check: hidden, fn: () => fxSavePrefs({ hidden: !hidden }) },
     { label: tr('새로 고침'), fn: refreshDir },
     '-',
+    { label: tr('빌드·실행…'), sub: tr('mvn, ant, gradle, npm … 출력의 파일:줄을 누르면 그 줄로'), keep: true, fn: () => openBuildMenu(fx.path) },
     fx.vcs ? { label: tr('버전 관리 ({kind})', { kind: fx.vcs.kind === 'svn' ? 'SVN' : 'git' }), sub: tr('바뀐 파일, 저장소 버전과 비교, 커밋, 되돌리기, 업데이트'), fn: () => openVcs(fx.path) } : null,
     fxPinItem(fx.path),
     { label: tr('여기서 새 세션'), fn: () => fxNewSessionIn(fx.path) },
@@ -415,6 +420,33 @@ function zipNote(p, sizeText) {
       shown.length > 60 ? h('div', null, tr('… 외 {n}개', { n: shown.length - 60 })) : null].filter(Boolean));
   }).catch((e) => { list.textContent = e.message; });
   return box;
+}
+
+// ------------------------------------------------------------------ compare two files
+
+async function fxReadText(p) {
+  const f = await api('GET', '/api/fs/read?' + q({ path: p }));
+  if (f.binary) throw new Error(tr('바이너리 파일은 비교할 수 없습니다') + ': ' + baseName(p));
+  if (f.utf8 !== false) return f.content;
+  const b = await fetchRaw(p, 4 * 1024 * 1024); // EUC-KR: decode the bytes here
+  return b ? new TextDecoder('euc-kr').decode(await b.arrayBuffer()) : f.content;
+}
+
+async function compareFiles(a, b) {
+  let ta; let tb;
+  try { [ta, tb] = await Promise.all([fxReadText(a), fxReadText(b)]); } catch (e) { toast(e.status === 413 ? tr('2MB가 넘는 파일은 비교할 수 없습니다') : e.message); return; }
+  const t = newTab(b, 'cmp', baseName(a) + ' ↔ ' + baseName(b));
+  t.title = fxShort(a) + '  →  ' + fxShort(b);
+  showViewer(); activateTab(t);
+  const ea = eolOf(ta); const eb = eolOf(tb);
+  const name = (e) => (e.mixed ? tr('섞임') : e.eol === '\r\n' ? 'CRLF' : 'LF');
+  const A = ta.replace(/\r\n/g, '\n'); const B = tb.replace(/\r\n/g, '\n');
+  const host = h('div', { class: 'ed-host diff-host' });
+  const warn = name(ea) !== name(eb) ? ' · ⚠ ' + tr('줄바꿈 다름: {a} → {b}', { a: name(ea), b: name(eb) }) : '';
+  t.el.replaceChildren(h('div', { class: 'diff-wrap' }, h('div', { class: 'diff-title' + (warn ? ' warn' : '') }, fxShort(a) + ' → ' + fxShort(b) + (A === B ? ' · ' + tr('차이 없음') : '') + warn), host));
+  await loadCM().catch(() => null);
+  t.diff = makeDiff(host, A, B, b);
+  renderBar();
 }
 
 // ------------------------------------------------------------------ shortcuts and recent files (★)
