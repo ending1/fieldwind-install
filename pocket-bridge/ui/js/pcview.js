@@ -67,12 +67,12 @@ async function openPcTab(host, sess) {
     h('div', { class: 'pc-bottom' }, paneNote, screenBox, keysRow, h('div', { class: 'pc-row' }, input, sendBtn), h('div', { class: 'pc-row' }, screenBtn,
       h('button', { class: 'btn small', onclick: () => findPane() }, tr('tmux 다시 찾기'))))));
   let since = 0; let watchId = null; let timer = null; let pane = null; let alive = true;
-  let lastMenu = null; let waitTimer = null; let lastWaitCheck = 0; const openTools = new Map(); /* tool_use id -> when it was seen */ let keysLockedUntil = 0;
+  let lastMenu = null; let waitTimer = null; let lastWaitCheck = 0; const openTools = new Map(); /* tool_use id -> when it was seen */ let caughtUp = false; /* the log read back to its end once */ let keysLockedUntil = 0;
   const tools = new Map(); // tool_use id -> row
   const add = (it) => {
     // calls still waiting for their result (several can run at once)
     // (a message typed while it works does not end the calls; an interrupt does)
-    if (it.t === 'tool_use') openTools.set(it.id, it.ts && it.ts <= Date.now() ? it.ts : Date.now()); /* its own time: an old call read back from the log is old */ else if (it.t === 'tool_result') openTools.delete(it.toolUseId); else if (it.t === 'user' && /^\[Request interrupted/.test(it.text || '')) openTools.clear();
+    if (it.t === 'tool_use') openTools.set(it.id, !caughtUp && it.ts && it.ts <= Date.now() ? it.ts : Date.now()); /* read back from the log: its own (PC clock) time, as it is old; seen live: when the phone saw it (the PC clock may be off) */ else if (it.t === 'tool_result') openTools.delete(it.toolUseId); else if (it.t === 'user' && /^\[Request interrupted/.test(it.text || '')) openTools.clear();
     if (it.t === 'user') logBox.append(h('div', { class: 'msg user pc-msg' }, it.text));
     else if (it.t === 'text') logBox.append(h('div', { class: 'msg assistant pc-msg' }, renderMarkdown(it.text)));
     else if (it.t === 'tool_use') {
@@ -94,6 +94,7 @@ async function openPcTab(host, sess) {
     }
     if (r.items.length) { const go = stick(); for (const it of r.items) add(it); since = r.seq; go(); }
     if (r.more) { setTimeout(pollOnce, 0); return; } // a long session: the rest at once, not 400 at a time
+    caughtUp = true;
     // a tool call with no result yet: the CLI may be asking for an approval (that is not in the log)
     // every 3 s while a call is fresh; every 30 s once even the newest open call is 10 minutes old
     // (a CLI that died never sends its result: no endless ssh reads on the phone's battery and
@@ -107,7 +108,7 @@ async function openPcTab(host, sess) {
   };
   const start = async () => {
     if (!alive) return;
-    try { const w = await api('POST', '/api/pc/watch', { host, file: sess.file }); watchId = w.id; if (!w.reused) since = 0; logBox.replaceChildren(); tools.clear(); }
+    try { const w = await api('POST', '/api/pc/watch', { host, file: sess.file }); watchId = w.id; if (!w.reused) since = 0; caughtUp = false; openTools.clear(); logBox.replaceChildren(); tools.clear(); }
     catch (e) { status.textContent = e.message; rmError(e, host, start); return; }
     clearInterval(timer); timer = setInterval(pollOnce, PC_POLL_MS); pollOnce();
   };

@@ -625,6 +625,12 @@ async function listDirs(h, dirs) {
 const besideFile = () => path.join(stateDir(), 'beside-backups.json');
 const besideList = (host) => (readJson(besideFile(), {})[host] || []);
 function besideSet(host, list) { const all = readJson(besideFile(), {}); all[host] = [...new Set(list)].slice(-2000); writeJson(besideFile(), all); }
+// temporary uploads a dropped line left on a server (shown with the backups to be removed)
+const tempsFile = () => path.join(stateDir(), 'deploy-temps.json');
+const tempList = (host) => (readJson(tempsFile(), {})[host] || []);
+function tempSet(host, list) { const all = readJson(tempsFile(), {}); all[host] = [...new Set(list)].slice(-500); writeJson(tempsFile(), all); }
+const UPLOAD_RETRY_MAX = 50 * 1024 * 1024; // a bigger upload is not sent again by itself after a drop (data, time): asked
+function sha256File(f) { return new Promise((res, rej) => { const h = crypto.createHash('sha256'); fs.createReadStream(f).on('error', rej).on('data', (d) => h.update(d)).on('end', () => res(h.digest('hex'))); }); }
 
 async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, changedOnly } = {}) {
   const h = findHost(host);
@@ -710,21 +716,23 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
   // the line dropped before anything was swapped: the server files were never touched
   const droppedBefore = async (e, phase) => {
     const gone = await dropTemps();
+    if (!gone) tempSet(h.name, [...tempList(h.name), ...items.map((it) => it.temp)]);
     return new HttpError(502, (phase === 'upload' ? 'the line dropped during the upload' : 'the line dropped after the upload, before the swap') + '; the server files were not changed: ' + e.message,
-      { network: true, uploadFailed: true, restored: true, phase, tempLeft: !gone, temps: gone ? [] : items.map((it) => it.temp) });
+      { network: true, uploadFailed: true, restored: true, phase, tempLeft: !gone, temps: gone ? [] : items.map((it) => it.temp), bytes: total });
   };
   // 1. temps up in one connection (a temp left by an asked-about try is reused when the same)
   // (reused only when the same size and put up after this file was made; small ones are compared anyway)
   const reuse = new Set(allowBeside || gapOk ? items.filter((it) => { const e = at(ls, it.d, '.' + it.name + '.fw-part'); return e && e.size === it.size && e.mtime * 1000 + 60000 >= it.lmtime; }) : []);
   const puts = items.filter((it) => !reuse.has(it));
   // (a dropped line: the upload is started again for a few seconds; a put writes the temp from the start)
-  try { await withRetry(() => sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], Math.max(RUN_MS * 2, total / 30000))); }
+  const putAll = () => sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], Math.max(RUN_MS * 2, total / 30000));
+  try { await (total <= UPLOAD_RETRY_MAX ? withRetry(putAll) : putAll()); }
   catch (e) {
     if (isNet(e)) throw await droppedBefore(e, 'upload');
     await dropTemps(); throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish: ' + e.message, { uploadFailed: true, restored: true, perm: e.status === 403 });
   }
   let netErr = null;
-  const bad = await (async () => {
+  let bad = await (async () => {
     let now;
     try { now = await withRetry(listAll); } catch (e) { if (isNet(e)) { netErr = e; return null; } throw e; }
     for (const it of items) { const e = at(now, it.d, '.' + it.name + '.fw-part'); if (!e || e.size !== it.size) return it.name; }
@@ -738,6 +746,18 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
       return null;
     } catch (e) { if (isNet(e)) { netErr = e; return null; } return small[0].name; } finally { await fsp.rm(cd, { recursive: true, force: true }); }
   })();
+  // over 20 MB: the server's own sha256sum when commands are allowed there (otherwise, and on a
+  // server without the tool, the size only)
+  if (!bad && !netErr && !h.noShell) {
+    for (const it of items.filter((x) => x.size > BIG_CHECK)) {
+      let r;
+      try { r = await withRetry(() => sshExec(h.name, 'sha256sum -- ' + shq(it.temp) + ' 2>/dev/null || shasum -a 256 -- ' + shq(it.temp), Math.round(Math.max(RUN_MS, 60000 + it.size / 20000)))); }
+      catch (e) { if (isNet(e)) { netErr = e; break; } continue; }
+      const m = /^([0-9a-f]{64})\b/.exec(String(r.out || '').trim()); if (!m) continue;
+      if (m[1] !== await sha256File(it.local)) { bad = it.name; break; }
+      it.hashOk = true;
+    }
+  }
   if (netErr) throw await droppedBefore(netErr, 'verify');
   if (bad) { await dropTemps(); throw new HttpError(502, 'the file on the server is not the same after the upload: ' + bad, { verifyFailed: true, restored: true }); }
   try { await sftp(h, items.map((it) => ['-chmod', it.mode, R(it.temp)])); } catch { /* shown below */ }
@@ -796,7 +816,8 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
     const left = await rollback(bakOf);
     if (left.length) throw notBack(left, e);
     const gone = await dropTemps();
-    return new HttpError(502, 'the line dropped during the swap; every file is as it was before: ' + e.message, { network: true, uploadFailed: true, restored: true, phase: 'swap', tempLeft: !gone, temps: gone ? [] : items.map((it) => it.temp) });
+    if (!gone) tempSet(h.name, [...tempList(h.name), ...items.map((it) => it.temp)]);
+    return new HttpError(502, 'the line dropped during the swap; every file is as it was before: ' + e.message, { network: true, uploadFailed: true, restored: true, phase: 'swap', tempLeft: !gone, temps: gone ? [] : items.map((it) => it.temp), bytes: total });
   };
   try {
     if (remembered && !allowBeside) throw new HttpError(507, 'beside chosen for this server');
@@ -851,7 +872,8 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
     oldRemoved = old.length;
   }
   const after = await listAll().catch(() => new Map());
-  const res = items.map((it) => { const now = at(after, it.d, it.name); return { path: it.rpath, size: it.size, replaced: Boolean(it.had), backup: it.had ? (where === 'home' ? it.homeBak : it.besideBak) : null, mode: it.mode, modeOk: Boolean(now && permOctal(now.perms) === it.mode), ownerChanged: Boolean(it.had && now && it.had.owner !== now.owner), owner: now && now.owner, oldOwner: it.had && it.had.owner, checked: it.size <= BIG_CHECK ? 'content' : 'size' }; });
+  { const tl = tempList(h.name); if (tl.length) tempSet(h.name, tl.filter((x) => !items.some((it) => it.temp === x))); } // put in place: no longer left over
+  const res = items.map((it) => { const now = at(after, it.d, it.name); return { path: it.rpath, size: it.size, replaced: Boolean(it.had), backup: it.had ? (where === 'home' ? it.homeBak : it.besideBak) : null, mode: it.mode, modeOk: Boolean(now && permOctal(now.perms) === it.mode), ownerChanged: Boolean(it.had && now && it.had.owner !== now.owner), owner: now && now.owner, oldOwner: it.had && it.had.owner, checked: it.size <= BIG_CHECK ? 'content' : it.hashOk ? 'sha256' : 'size' }; });
   // owners by name, not number (the listings above are numeric; sftp gives numbers for one file
   // too): the new file, and the backup, which still belongs to the old owner. One ssh command
   // (stat), only when an owner changed and the server allows commands (setting noShell). Each
@@ -885,6 +907,14 @@ async function backups({ host } = {}) {
     for (const x of kept) { const e = (ls.get(path.posix.dirname(x)) || []).find((y) => y.name === path.posix.basename(x)); if (e) { live.push(x); items.push({ name: x, size: e.size, mtime: e.mtime, beside: true }); } }
     if (live.length !== kept.length) besideSet(h.name, live);
   }
+  // temporary uploads a dropped line left (still there)
+  const temps = tempList(h.name);
+  if (temps.length) {
+    const ls = await listDirs(h, [...new Set(temps.map((x) => path.posix.dirname(x)))]).catch(() => new Map());
+    const live = [];
+    for (const x of temps) { const e = (ls.get(path.posix.dirname(x)) || []).find((y) => y.name === path.posix.basename(x)); if (e) { live.push(x); items.push({ name: x, size: e.size, mtime: e.mtime, temp: true }); } }
+    if (live.length !== temps.length) tempSet(h.name, live);
+  }
   return { host: h.name, items: items.sort((a, b) => b.mtime - a.mtime) };
 }
 
@@ -892,9 +922,11 @@ async function removeBackups({ host, names } = {}) {
   const h = findHost(host);
   if (!Array.isArray(names) || !names.length) throw new HttpError(400, 'names needed');
   const kept = besideList(h.name);
-  for (const n of names) if (typeof n !== 'string' || !/\.bak$/.test(n) || (n.includes('/') && !kept.includes(n))) throw new HttpError(400, 'bad backup name: ' + n);
+  const temps = tempList(h.name);
+  for (const n of names) if (typeof n !== 'string' || !((/\.bak$/.test(n) && (!n.includes('/') || kept.includes(n))) || (/\.fw-part$/.test(n) && temps.includes(n)))) throw new HttpError(400, 'bad backup name: ' + n);
   await sftp(h, names.map((n) => ['rm', R(n.startsWith('/') ? n : '.fw-backup/' + n)]));
   besideSet(h.name, kept.filter((x) => !names.includes(x)));
+  if (temps.length) tempSet(h.name, temps.filter((x) => !names.includes(x)));
   return { ok: true, removed: names.length };
 }
 

@@ -147,7 +147,7 @@ else
 fi
 python3 -c "import openpyxl, docx, fpdf; print('엑셀(openpyxl) · 워드(python-docx) · PDF(fpdf2) 준비 완료')"`;
 async function officeTools() {
-  if (!confirm(tr('Claude가 엑셀·워드·PDF 파일을 만들고 고칠 때 쓰는 도구를 설치합니다.\n\n보통 몇 분 걸리고 수십 MB를 받습니다. 휴대폰에 따라 20분 넘게 걸리고 수백 MB를 받을 수도 있습니다. 와이파이에 연결하고 충전기를 꽂은 채로 하세요. 설치 과정은 새 탭에 보입니다.\n\n설치할까요?'))) return;
+  if (!confirm(tr('Claude가 엑셀·워드·PDF 파일을 만들고 고칠 때 쓰는 도구를 설치합니다.\n\n보통 2~3분 걸리고 수십 MB를 받습니다. 휴대폰에 따라 20분 넘게 걸리고 수백 MB를 받을 수도 있습니다. 와이파이에 연결하고 충전기를 꽂은 채로 하세요. 설치 과정은 새 탭에 보입니다.\n\n설치할까요?'))) return;
   const dir = (state.info && state.info.home) || currentCwd();
   openFiles(true);
   runBuild(dir, OFFICE_TOOLS_CMD, undefined, { label: tr('엑셀·워드·PDF 도구 설치'), remember: false,

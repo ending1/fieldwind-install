@@ -251,7 +251,7 @@ async function rmBackupsSheet(host) {
   };
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버 백업'), h('span', { class: 'muted' }, host + ' · ~/.fw-backup · ' + tr('배포 폴더의 숨긴 백업'))),
     ...(r.items.length ? r.items.slice(0, 300).map((b) => { const ck = h('input', { type: 'checkbox', onchange: (e) => { if (e.target.checked) sel.add(b.name); else sel.delete(b.name); } });
-      return h('label', { class: 'opt-row' }, ck, h('div', { class: 'grow' }, h('div', { class: 'main mono' }, b.beside ? b.name : b.name.replace(/__/g, '/')), h('div', { class: 'sub' }, fmtSize(b.size) + ' · ' + new Date(b.mtime * 1000).toLocaleString() + (b.beside ? ' · ' + tr('배포 폴더의 숨긴 백업') : '')))); })
+      return h('label', { class: 'opt-row' }, ck, h('div', { class: 'grow' }, h('div', { class: 'main mono' }, b.beside || b.temp ? b.name : b.name.replace(/__/g, '/')), h('div', { class: 'sub' }, fmtSize(b.size) + ' · ' + new Date(b.mtime * 1000).toLocaleString() + (b.temp ? ' · ' + tr('연결이 끊긴 배포가 남긴 임시 파일') : b.beside ? ' · ' + tr('배포 폴더의 숨긴 백업') : '')))); })
       : [h('div', { class: 'sheet-note' }, tr('백업이 없습니다.'))]),
     h('div', { class: 'sheet-btns' },
       old.length ? h('button', { class: 'btn', onclick: () => del(old) }, tr('30일 지난 것 ({n}개)', { n: old.length })) : null,
@@ -329,7 +329,7 @@ async function rmUploadSheet(localOrList, opts = {}) {
               : tr('올리는 도중 연결이 끊겼습니다. 서버의 파일은 바뀌지 않았습니다.'), warn: true },
           b.tempLeft ? tr('서버에 임시 파일이 남았습니다(다음에 올릴 때 덮어씁니다): {f}', { f: (b.temps || []).slice(0, 3).join(', ') }) : null,
           tr('회사 VPN으로 접속했다면 VPN이 다시 연결됐는지 먼저 확인하세요.'),
-          tr('회선이 돌아왔으면 다시 올리세요. 처음부터 다시 올립니다.')] });
+          tr('회선이 돌아왔으면 다시 올리세요. 처음부터 다시 올립니다.') + (b.bytes ? ' (' + fmtSize(b.bytes) + ')' : '')] });
         if (again) go(allowBeside, gapOk);
         return;
       }
