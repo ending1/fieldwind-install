@@ -248,7 +248,9 @@ async function rmBackupsSheet(host) {
 
 // Deploy: a file on this phone (a build's war or class, a script) onto a server folder. A file of
 // that name there is moved to ~/.fw-backup first (on the server), and moved back if it fails.
-async function rmUploadSheet(local, opts = {}) {
+async function rmUploadSheet(localOrList, opts = {}) {
+  const locals = Array.isArray(localOrList) ? localOrList : [localOrList];
+  const local = locals[0];
   let r;
   try { r = await api('GET', '/api/remote/hosts'); rmHostsCache = r.hosts; } catch (e) { toast(e.message); return; }
   if (!r.hosts.length) { toast(tr('서버가 없습니다. ★ → 서버 (SFTP)에서 먼저 추가하세요')); return; }
@@ -264,12 +266,16 @@ async function rmUploadSheet(local, opts = {}) {
     store('pocketRmUpDir:' + sel.value, rdir);
     closeSheet(); toast(tr('올리는 중…'));
     try {
-      const u = await api('POST', '/api/remote/upload', { host: sel.value, local, rdir, allowBeside: Boolean(allowBeside) });
-      toast((u.replaced ? tr('올렸습니다: {p} · 원래 파일은 백업: {b}', { p: u.path, b: u.backup && !u.backup.startsWith('/') ? '~/' + u.backup : u.backup }) : tr('올렸습니다: {p}', { p: u.path }))
-        + (u.ownerChanged ? ' · ⚠ ' + tr('파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요', { a: u.oldOwner, b: u.owner }) : ''));
+      const u = await api('POST', '/api/remote/upload', { host: sel.value, locals, rdir, allowBeside: Boolean(allowBeside) });
+      const files = u.files || [u];
+      const bk = (b) => (b && !b.startsWith('/') ? '~/' + b : b);
+      const owners = files.filter((f) => f.ownerChanged);
+      toast((files.length > 1 ? tr('{n}개 파일을 올렸습니다 (바꾼 것 {r}개는 서버에 백업)', { n: files.length, r: files.filter((f) => f.replaced).length })
+        : files[0].replaced ? tr('올렸습니다: {p} · 원래 파일은 백업: {b}', { p: files[0].path, b: bk(files[0].backup) }) : tr('올렸습니다: {p}', { p: files[0].path }))
+        + (owners.length ? ' · ⚠ ' + tr('파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요', { a: owners[0].oldOwner, b: owners[0].owner }) : ''));
     } catch (e) {
       if (e.body && e.body.backupFallback) {
-        if (confirm(tr('서버 홈(~/.fw-backup)으로 원래 파일을 옮길 수 없습니다 ({r}). 같은 폴더에 백업 이름으로 남기고 올릴까요?\n{p}', { r: e.body.reason || '', p: e.body.backupFallback }))) go(true);
+        if (confirm(tr('서버 홈(~/.fw-backup)으로 원래 파일을 옮길 수 없습니다 ({r}). 같은 폴더에 숨긴 백업 이름으로 남기고 바꿔 넣을까요? (이미 올린 파일은 다시 올리지 않습니다)\n{p}', { r: e.body.reason || '', p: e.body.backupFallback }))) go(true);
         return;
       }
       if (e.body && e.body.perm) { toast(tr('이 서버 폴더에는 접속 계정으로 쓸 수 없습니다. root·tomcat 소유 폴더는 터미널에서 sudo로 하세요')); return; }
@@ -277,9 +283,9 @@ async function rmUploadSheet(local, opts = {}) {
       rmError(e, sel.value, () => go(allowBeside));
     }
   };
-  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버에 올리기'), h('span', { class: 'muted mono' }, local.split('/').pop())),
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버에 올리기'), h('span', { class: 'muted mono' }, locals.length > 1 ? tr('{n}개 파일', { n: locals.length }) : local.split('/').pop())),
     sel, dir,
-    h('div', { class: 'sheet-note' }, tr('먼저 숨긴 임시 이름으로 올리고 내용을 맞춰 본 뒤, 같은 이름의 파일을 서버의 ~/.fw-backup으로 옮기고 새 파일로 바꿔 넣습니다. 올리는 동안 서버의 파일은 그대로입니다. 권한은 원래 파일을 따릅니다. WAS 재기동은 터미널에서 ssh -t로 하세요.')),
+    h('div', { class: 'sheet-note' }, tr('먼저 숨긴 임시 이름으로 모두 올리고 내용을 맞춰 본 뒤, 한 번의 접속 안에서 같은 이름의 파일을 서버의 ~/.fw-backup으로 옮기고 새 파일로 바꿔 넣습니다. 올리는 동안 서버의 파일은 그대로입니다. 권한은 원래 파일(새 파일은 폴더의 다른 파일)을 따릅니다. WAS 재기동은 터미널에서 ssh -t로 하세요.')),
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: () => go(false) }, tr('올리기')))];
   openSheet('fx');
 }

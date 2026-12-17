@@ -188,6 +188,7 @@ function fxSelMenu() {
     { label: tr('잘라내기'), key: 'Ctrl+X', disabled: !n, fn: () => fxCut(paths, true) },
     { label: tr('복사'), key: 'Ctrl+C', disabled: !n, fn: () => fxCut(paths, false) },
     { label: tr('복제'), disabled: !n, fn: () => fxDuplicate(paths) },
+    n > 1 && !easyOn() && paths.every((p) => { const e = fx.entries.find((x) => fxJoin(fx.path, x.name) === p); return e && !fxIsDir(e); }) ? { label: tr('서버에 올리기…'), sub: tr('고른 파일을 한 서버 폴더로, 한 번에 바꿔 넣습니다'), fn: () => { fxClearSel(); rmUploadSheet(paths); } } : null,
     n === 2 && paths.every((p) => { const e = fx.entries.find((x) => fxJoin(fx.path, x.name) === p); return e && !fxIsDir(e); }) ? { label: tr('두 파일 비교'), fn: () => { fxClearSel(); compareFiles(paths[0], paths[1]); } } : null,
     { label: tr('압축하기'), disabled: !n, keep: true, fn: () => fxZip(paths) },
     { label: tr('공유'), disabled: !n, keep: true, fn: () => fxShare(paths) },

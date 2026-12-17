@@ -28,11 +28,14 @@ function save() {
   try { fs.mkdirSync(path.dirname(FILE()), { recursive: true }); fs.writeFileSync(FILE(), JSON.stringify({ made: list, uploaded: [...uploaded].slice(-MAX) })); } catch { /* not kept */ }
 }
 
-function note(p) { load(); if (!uploaded.has(p)) { made.set(p, { t: Date.now(), how: 'write' }); save(); } }
+// the same file however it is written (/sdcard and /storage/emulated/0, links)
+function real(p) { try { return fs.realpathSync(p); } catch { return p; } }
+function mtime(p) { try { return fs.statSync(p).mtimeMs; } catch { return 0; } }
+function note(p) { load(); p = real(p); if (!uploaded.has(p)) { made.set(p, { t: Date.now(), how: 'write' }); save(); } }
 function noteUpload(p) { load(); uploaded.add(p); made.delete(p); save(); }
 // The user saved it in the app: a turn's scan does not count it as Claude's.
 function noteUserEdit(p) { userEdits.set(p, Date.now()); }
-function isMade(p) { load(); const m = made.get(p); return m && !uploaded.has(p) ? { made: true, how: m.how } : { made: false }; }
+function isMade(p) { load(); p = real(p); const m = made.get(p); return m && !uploaded.has(p) ? { made: true, how: m.how } : { made: false }; }
 
 // Received attachments (the inbox) by size and hash: a copy of one is "received", not Claude's.
 async function inboxPrints() {
@@ -51,7 +54,7 @@ async function inboxPrints() {
 // Files under dir changed at or after since (ms), at most 3 levels down and 4000 entries.
 // wrote: files Claude wrote with Write/Edit in this turn (a file written earlier and changed by a
 // command now is 'command').
-async function scan(dir, since, wrote = new Set()) {
+async function scan(dir, since, wrote = new Map()) {
   load();
   let seen = 0; let added = 0;
   const prints = await inboxPrints();
@@ -60,13 +63,15 @@ async function scan(dir, since, wrote = new Set()) {
     try { list = await fsp.readdir(d, { withFileTypes: true }); } catch { return; }
     for (const e of list) {
       if (++seen > 4000) return;
-      const p = path.join(d, e.name);
+      const p0 = path.join(d, e.name);
+      const p = e.isFile() ? real(p0) : p0;
       if (e.isDirectory()) { if (depth < 3 && !SKIP.has(e.name) && !e.name.startsWith('.')) await walk(p, depth + 1); continue; }
       if (!e.isFile()) continue;
       try {
         const st = await fsp.stat(p);
         if (st.mtimeMs < since || uploaded.has(p) || (userEdits.get(p) || 0) >= since) continue;
-        if (wrote.has(p)) continue; // written with Write/Edit in this turn: stays 'write'
+        // written with Write/Edit in this turn and not changed after: stays 'write'
+        if (wrote.has(p) && st.mtimeMs <= wrote.get(p) + 1000) continue;
         if (prints.has(st.size) && st.size < 20 * 1024 * 1024) {
           const h = crypto.createHash('sha1').update(await fsp.readFile(p)).digest('hex');
           if (prints.get(st.size).includes(h)) { made.delete(p); continue; } // a copy of something received
@@ -80,4 +85,4 @@ async function scan(dir, since, wrote = new Set()) {
   return added;
 }
 
-module.exports = { note, noteUpload, noteUserEdit, isMade, scan };
+module.exports = { note, noteUpload, noteUserEdit, isMade, scan, real, mtime };

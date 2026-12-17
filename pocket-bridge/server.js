@@ -54,7 +54,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.52.1';
+const VERSION = '0.53.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -405,7 +405,8 @@ class Session {
     }
     if (m.type === 'result') {
       this.status = 'idle';
-      if (this.turnStart && this.cwd) { const since = this.turnStart - 2000; const wrote = this.turnWrites || new Set(); this.turnStart = 0; this.turnWrites = null; Made.scan(this.cwd, since, wrote).catch(() => {}); }
+      if (this.turnStart && this.cwd) { const since = this.turnStart - 2000; const wrote = this.turnWrites || new Map(); this.turnStart = 0; this.turnWrites = null; Made.scan(this.cwd, since, wrote).catch(() => {}); }
+      if (this.writes) this.writes.clear(); // Write/Edit whose result never came (stopped)
       this.turns++;
       this.lastResult = { n: this.turns, ok: m.subtype === 'success' && !m.is_error, subtype: m.subtype || null,
         text: typeof m.result === 'string' ? m.result.slice(0, 400) : '', ms: m.duration_ms || null, ts: Date.now() };
@@ -421,7 +422,7 @@ class Session {
     if (m.type === 'user' && m.message && Array.isArray(m.message.content) && this.writes) {
       for (const c of m.message.content) if (c.type === 'tool_result' && this.writes.has(c.tool_use_id)) {
         const f = this.writes.get(c.tool_use_id); this.writes.delete(c.tool_use_id);
-        if (!c.is_error) { Made.note(f); (this.turnWrites = this.turnWrites || new Set()).add(f); }
+        if (!c.is_error) { Made.note(f); (this.turnWrites = this.turnWrites || new Map()).set(Made.real(f), Made.mtime(f)); } // mtime: a later command overwrite shows
       }
     }
     this.push({ kind: 'claude', data: m });
@@ -1207,7 +1208,12 @@ async function handle(req, res) {
       case 'POST prefs': return sendJson(res, 200, Remote.setPrefs(await readJson(req)));
       case 'POST login': return sendJson(res, 200, await Remote.login(await readJson(req)));
       case 'POST logout': return sendJson(res, 200, Remote.logout(await readJson(req)));
-      case 'POST upload': { const b = await readJson(req); return sendJson(res, 200, await Remote.upload({ host: b.host, local: await safePath(b.local), rdir: b.rdir, allowBeside: b.allowBeside === true })); }
+      case 'POST upload': {
+        const b = await readJson(req);
+        const locals = [];
+        for (const f of Array.isArray(b.locals) ? b.locals.slice(0, 50) : [b.local]) locals.push(await safePath(f));
+        return sendJson(res, 200, await Remote.upload({ host: b.host, locals, rdir: b.rdir, allowBeside: b.allowBeside === true }));
+      }
       case 'GET backups': return sendJson(res, 200, await Remote.backups({ host: sp.get('host') }));
       case 'POST remove-backups': return sendJson(res, 200, await Remote.removeBackups(await readJson(req)));
       case 'GET ls': return sendJson(res, 200, await Remote.ls({ host: sp.get('host'), path: sp.get('path') || '' }));

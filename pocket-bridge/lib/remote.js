@@ -518,71 +518,110 @@ async function push({ local, force, noBackup, allowBeside } = {}) {
   return { ok: true, host: m.host, path: m.path, backup: bak, backupWhere };
 }
 
-// Put a file from this phone onto a server (a build's war or class, a script): deploy.
-// The new file goes up under a hidden temporary name next to the target (".shop.war.fw-part":
-// a WAS does not deploy it), is checked (size; content too up to 20 MB) and given the old
-// file's mode; only then the old file is moved to ~/.fw-backup (a rename on the server: no copy
-// through the phone) and the new one renamed into place. So the folder never lacks the file or
-// holds half of it while the upload runs. A failed swap moves the old file back.
+// Put files from this phone onto a server folder (a build's war, classes, JSPs): deploy.
+// 1. Each file goes up under a hidden temporary name next to its target (".shop.war.fw-part":
+//    a WAS does not deploy it) and is checked (size; content up to 20 MB) and given the mode of
+//    the file it replaces (a new file: the mode of the folder's other files). The server's files
+//    stay whole while this runs; a temp already up and the same (after a question) is reused.
+// 2. Then, in ONE connection, for every file: the old one is moved to ~/.fw-backup and the temp
+//    renamed into place, so there is no gap between the two renames. If the home cannot take the
+//    backups (another disk), the old file is kept next to it as a hidden hard link and the temp
+//    renamed over it in the same connection (asked first; never inside a served folder).
+// A swap that fails puts the old files back.
 const permOctal = (p) => { if (!/^[-dlcbps][rwxsStT-]{9}$/.test(p || '')) return null; let n = 0; const b = p.slice(1); for (let i = 0; i < 9; i++) if (b[i] !== '-' && b[i] !== 'S' && b[i] !== 'T') n |= 1 << (8 - i); return n.toString(8).padStart(3, '0'); };
-const DEPLOY_DIR = /\/(webapps|autodeploy|deployments|stage|deploy)(\/|$)/i; // WAS deploy folders: not served as documents
+// WAS deploy folders themselves (not served as documents); an app's own folder under them is
+const DEPLOY_DIR = /\/(webapps|autodeploy|deployments|stage|deploy)\/?$/i;
 
-async function upload({ host, local, rdir, allowBeside } = {}) {
+async function sameUp(h, temp, local, size) {
+  const up = await statRemote(h, temp).catch(() => null);
+  if (!up || up.size !== size) return false;
+  if (size > 20 * 1024 * 1024) return true;
+  const back = path.join(stateDir(), 'deploy-check-' + process.pid + '-' + Math.random().toString(36).slice(2));
+  try { await fsp.mkdir(stateDir(), { recursive: true, mode: 0o700 }); await sftp(h, [['get', R(temp), L(back)]]); return Buffer.compare(await fsp.readFile(back), await fsp.readFile(local)) === 0; } catch { return false; } finally { await fsp.rm(back, { force: true }); }
+}
+
+async function upload({ host, local, locals, rdir, allowBeside } = {}) {
   const h = findHost(host);
   if (!rdir || !String(rdir).startsWith('/')) throw new HttpError(400, 'absolute server folder needed');
-  const st = await fsp.stat(local);
-  if (!st.isFile()) throw new HttpError(400, 'a file only');
-  if (st.size > MAX) throw new HttpError(413, 'over 500 MB');
+  const files = (locals && locals.length ? locals : [local]).filter(Boolean);
+  if (!files.length || files.length > 50) throw new HttpError(400, '1 to 50 files');
   const dir = String(rdir).replace(/\/+$/, '');
-  const name = path.basename(local);
-  const rpath = dir + '/' + name;
-  const temp = dir + '/.' + name + '.fw-part';
-  let had = null;
-  try { had = await statRemote(h, rpath); } catch (e) { if (e.status !== 404) throw e; }
-  if (had && had.dir) throw new HttpError(409, 'a folder of that name is there: ' + rpath);
-  // 1. up under the temporary name
-  try { await sftp(h, [['put', L(local), R(temp)]], Math.max(RUN_MS * 2, st.size / 30000)); }
-  catch (e) { try { await sftp(h, [['rm', R(temp)]]); } catch { /* none */ } throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish: ' + e.message, { uploadFailed: true, restored: true, perm: e.status === 403 }); }
-  const dropTemp = async () => { try { await sftp(h, [['rm', R(temp)]]); } catch { /* gone */ } };
-  // 2. checked: size, and content for files up to 20 MB
-  const up = await statRemote(h, temp).catch(() => null);
-  let same = Boolean(up && up.size === st.size);
-  if (same && st.size <= 20 * 1024 * 1024) {
-    const back = path.join(stateDir(), 'deploy-check-' + process.pid);
-    try { await sftp(h, [['get', R(temp), L(back)]]); same = Buffer.compare(await fsp.readFile(back), await fsp.readFile(local)) === 0; } catch { same = false; }
-    await fsp.rm(back, { force: true });
+  const items = [];
+  for (const f of files) {
+    const st = await fsp.stat(f);
+    if (!st.isFile()) throw new HttpError(400, 'a file only: ' + f);
+    if (st.size > MAX) throw new HttpError(413, 'over 500 MB: ' + f);
+    const name = path.basename(f);
+    if (items.some((x) => x.name === name)) throw new HttpError(400, 'two files named ' + name);
+    items.push({ local: f, name, size: st.size, rpath: dir + '/' + name, temp: dir + '/.' + name + '.fw-part' });
   }
-  if (!same) { await dropTemp(); throw new HttpError(502, 'the file on the server is not the same after the upload', { verifyFailed: true, restored: true }); }
-  // the old file's mode (Termux files are 0600: a WAS running as another account could not read it)
-  const mode = had ? permOctal(had.perms) : '644';
-  if (mode) { try { await sftp(h, [['chmod', mode, R(temp)]]); } catch { /* kept as it is */ } }
-  // 3. the old file to the backup, the new one into place
-  let bak = null; let backupWhere = null;
-  if (had) {
-    let flat = rpath.replace(/^\/+/, '').replace(/\//g, '__');
-    if (Buffer.byteLength(flat) > 180) flat = crypto.createHash('sha1').update(rpath).digest('hex').slice(0, 12) + '__' + name;
-    const home = '.fw-backup/' + flat + '.' + stamp() + '.bak';
-    try { await sftp(h, [['-mkdir', R('.fw-backup')], ['rename', R(rpath), R(home)]]); bak = home; backupWhere = 'home'; }
-    catch (e) {
-      if (/rename[^\n]*Permission denied/i.test(e.message)) { await dropTemp(); throw new HttpError(403, 'the server folder is not writable for this account: ' + e.message, { perm: true }); }
-      // another disk, or no room in the home: next to it under a hidden name, asked first;
-      // deploy folders (webapps ...) are not document roots, other web folders are refused
-      const beside = dir + '/.' + name + '.fw-' + stamp() + '.bak';
-      if (WEB_ROOT.test(rpath) && !DEPLOY_DIR.test(dir)) { await dropTemp(); throw new HttpError(409, 'no backup could be made in the home and this is a web folder: ' + e.message, { backupFailed: true }); }
-      if (!allowBeside) { await dropTemp(); throw new HttpError(409, 'no backup in the home: ' + e.message, { backupFallback: beside, reason: e.message }); }
-      await sftp(h, [['rename', R(rpath), R(beside)]]); bak = beside; backupWhere = 'beside';
+  // what is there now (one listing), and the usual mode of the folder's files for new ones
+  let listing = [];
+  // (sftp prints "dir/name" when listing a path: names only here)
+  const lsDir = async () => parseLs(await sftp(h, [['ls', '-lan', R(dir)]])).map((e) => ({ ...e, name: e.name.split('/').pop() }));
+  try { listing = await lsDir(); } catch (e) { throw e.status === 404 ? new HttpError(404, 'no such server folder: ' + dir) : e; }
+  const usual = (() => { const m = {}; for (const e of listing) if (!e.dir && !e.link && !e.name.startsWith('.')) { const o = permOctal(e.perms); if (o) m[o] = (m[o] || 0) + 1; } return Object.entries(m).sort((a, b) => b[1] - a[1])[0]?.[0] || '644'; })();
+  for (const it of items) {
+    const e = listing.find((x) => x.name === it.name);
+    if (e && e.dir) throw new HttpError(409, 'a folder of that name is there: ' + it.rpath);
+    it.had = e || null; it.mode = (e && permOctal(e.perms)) || usual;
+  }
+  const dropTemps = async () => { try { await sftp(h, items.map((it) => ['-rm', R(it.temp)])); } catch { /* gone */ } };
+  // 1. temps up (a temp left by an asked-about try is reused when it is the same)
+  for (const it of items) {
+    if (allowBeside && await sameUp(h, it.temp, it.local, it.size)) continue;
+    try { await sftp(h, [['put', L(it.local), R(it.temp)]], Math.max(RUN_MS * 2, it.size / 30000)); }
+    catch (e) { await dropTemps(); throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish (' + it.name + '): ' + e.message, { uploadFailed: true, restored: true, perm: e.status === 403 }); }
+    if (!await sameUp(h, it.temp, it.local, it.size)) { await dropTemps(); throw new HttpError(502, 'the file on the server is not the same after the upload: ' + it.name, { verifyFailed: true, restored: true }); }
+  }
+  try { await sftp(h, items.map((it) => ['chmod', it.mode, R(it.temp)])); } catch { /* kept as they are */ }
+  // 2. the swap, in one connection
+  const flat = (rp) => { let f = rp.replace(/^\/+/, '').replace(/\//g, '__'); if (Buffer.byteLength(f) > 180) f = crypto.createHash('sha1').update(rp).digest('hex').slice(0, 12) + '__' + path.posix.basename(rp); return f; };
+  const t = stamp();
+  for (const it of items) if (it.had) it.homeBak = '.fw-backup/' + flat(it.rpath) + '.' + t + '.bak';
+  let where = 'home';
+  try {
+    const lines = [['-mkdir', R('.fw-backup')]];
+    for (const it of items) { if (it.had) lines.push(['rename', R(it.rpath), R(it.homeBak)]); lines.push(['rename', R(it.temp), R(it.rpath)]); }
+    await sftp(h, lines);
+  } catch (e) {
+    // sftp stops at the first failing line: put back whatever moved (one connection again)
+    const undo = [];
+    for (const it of items) { if (it.had) undo.push(['-rename', R(it.homeBak), R(it.rpath)]); }
+    try { await sftp(h, undo); } catch { /* checked below */ }
+    const now = await lsDir().catch(() => []);
+    const missing = items.filter((it) => it.had && !now.some((x) => x.name === it.name));
+    if (missing.length) throw new HttpError(502, 'the swap failed and ' + missing.length + ' file(s) could not be put back: ' + e.message, { uploadFailed: true, restored: false, backup: missing.map((it) => it.homeBak).join(', ') });
+    if (/rename[^\n]*Permission denied/i.test(e.message)) { await dropTemps(); throw new HttpError(403, 'the server folder is not writable for this account: ' + e.message, { perm: true }); }
+    if (!items.some((it) => it.had)) { await dropTemps(); throw new HttpError(502, 'the new file(s) could not be put in place: ' + e.message, { uploadFailed: true, restored: true }); }
+    // the home cannot take the backups: hidden hard links next to the files, asked first, and
+    // never in a folder a web server shows (an app's own folder under webapps is one)
+    const served = WEB_ROOT.test(dir + '/') && !DEPLOY_DIR.test(dir);
+    if (served) { await dropTemps(); throw new HttpError(409, 'no backup could be made in the home and this folder is served by a web server: ' + e.message, { backupFailed: true }); }
+    if (!allowBeside) throw new HttpError(409, 'no backup in the home: ' + e.message, { backupFallback: items.filter((it) => it.had).map((it) => dir + '/.' + it.name + '.fw-' + t + '.bak').join(', '), reason: e.message, tempsKept: true });
+    for (const it of items) if (it.had) it.besideBak = dir + '/.' + it.name + '.fw-' + t + '.bak';
+    try {
+      // the old file stays (as a hard link); the temp replaces the name (posix-rename overwrites)
+      const lines = [];
+      for (const it of items) { if (it.had) lines.push(['ln', R(it.rpath), R(it.besideBak)]); lines.push(['rename', R(it.temp), R(it.rpath)]); }
+      await sftp(h, lines);
+    } catch (e2) {
+      // no hard links or no overwriting rename: both renames, still in one connection
+      const lines = [];
+      for (const it of items) { lines.push(['-rm', R(it.besideBak || it.temp + '.none')]); if (it.had) lines.push(['rename', R(it.rpath), R(it.besideBak)]); lines.push(['rename', R(it.temp), R(it.rpath)]); }
+      try { await sftp(h, lines); } catch (e3) {
+        const undo2 = items.filter((it) => it.had).map((it) => ['-rename', R(it.besideBak), R(it.rpath)]);
+        try { await sftp(h, undo2); } catch { /* reported */ }
+        await dropTemps();
+        throw new HttpError(502, 'the new file(s) could not be put in place: ' + e3.message, { uploadFailed: true, restored: true });
+      }
     }
+    where = 'beside';
   }
-  try { await sftp(h, [['rename', R(temp), R(rpath)]]); }
-  catch (e) {
-    let restored = !bak;
-    if (bak) { try { await sftp(h, [['rename', R(bak), R(rpath)]]); restored = true; } catch { /* the backup stays */ } }
-    await dropTemp();
-    throw new HttpError(502, 'the new file could not be put in place: ' + e.message, { uploadFailed: true, restored, backup: restored ? null : bak });
-  }
-  const now = await statRemote(h, rpath).catch(() => null);
-  const ownerChanged = Boolean(had && now && had.owner !== now.owner);
-  return { ok: true, host: h.name, path: rpath, size: st.size, replaced: Boolean(had), backup: bak, backupWhere, mode, ownerChanged, owner: now && now.owner, oldOwner: had && had.owner };
+  const after = await lsDir().catch(() => []);
+  const res = items.map((it) => { const now = after.find((x) => x.name === it.name); return { path: it.rpath, size: it.size, replaced: Boolean(it.had), backup: it.had ? (where === 'home' ? it.homeBak : it.besideBak) : null, mode: it.mode, ownerChanged: Boolean(it.had && now && it.had.owner !== now.owner), owner: now && now.owner, oldOwner: it.had && it.had.owner }; });
+  const one = res[0];
+  return { ok: true, host: h.name, files: res, backupWhere: res.some((r) => r.backup) ? where : null, ...(res.length === 1 ? one : {}) };
 }
 
 // The backups in ~/.fw-backup of a server (newest first), and removing chosen ones.
