@@ -2,6 +2,21 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ "고른 파일을 이 폴더에 넣습니다: {d}": "The chosen files go into this folder: {d}",
+ "덧붙일 말에는 기호 ; & | ` $ < > # ( ) 를 쓸 수 없습니다": "Extra words cannot contain ; & | ` $ < > # ( )",
+ "만든 프로그램을 시험 실행하려고 합니다: {f}": "Wants to try running the program: {f}",
+ "명령을 실행하려고 합니다": "Wants to run a command",
+ "새로 생기거나 바뀐 파일": "New or changed files",
+ "끝났습니다": "Done",
+ "이 프로그램은 이 폴더({d})에서 실행되고, 휴대폰의 다른 파일도 읽거나 바꿀 수 있습니다. Claude가 만든 프로그램이라면 무엇을 하는지 먼저 물어보세요. 실행 중에 글자를 입력받을 수는 없습니다.": "This program runs in this folder ({d}) and can also read or change other files on the phone. If Claude made it, ask what it does first. It cannot take typed input while running.",
+ "직접 덧붙여 실행": "Run with my own extra words",
+ "파일·폴더를 살펴보거나 정리하려고 합니다": "Wants to look at or tidy files and folders",
+ "필요한 부품을 설치하려고 합니다: {p}": "Wants to install a needed part: {p}",
+ "서버 홈(~/.fw-backup)에 백업을 만들 수 없어 아직 올리지 않았습니다 ({r}). 원본 옆에 백업을 만들고 올릴까요? 웹 서버가 이 폴더를 보여 준다면 백업 파일을 누구나 받을 수 있으니 주의하세요.": "No backup could be made in the server home (~/.fw-backup), so nothing was uploaded yet ({r}). Make the backup next to the file and upload? If a web server shows this folder, anyone could download that backup.",
+ "원본 옆에 백업하고 올리기": "Back up next to the file and upload",
+ "📎 파일 넣기": "📎 Add files",
+ "이 폴더에 휴대폰 파일 넣기": "Put phone files into this folder",
+ "# 이 폴더에서 일하는 방법": "# How to work in this folder",
  "(지켜 줘: 나는 개발을 모르니 쉬운 말로 설명해 줘. 프로그램은 실행 중에 키보드 입력(input)을 받지 않게 해 줘. 휴대폰 앱의 실행 버튼은 입력을 받을 수 없어. 만든 파일은 이 폴더에 두고, 휴대폰에서 첨부한 파일이 다른 폴더에 있으면 이 폴더로 복사해서 써 줘.)": "(Please: I do not know programming, so explain in plain words. Programs must not ask for keyboard input (input()) while running; the Run button in the phone app cannot type into them. Keep the files you make in this folder, and if a file I attached is in another folder, copy it here first.)",
  "Claude에게 고쳐 달라고 하기": "Ask Claude to fix it",
  "{n}을(를) 실행했더니 오류가 났어. 원인을 쉽게 설명하고 고쳐 줘. 실행 버튼은 입력을 받을 수 없으니 입력 없이 동작하게 해 줘.": "Running {n} gave an error. Explain the cause in plain words and fix it. The Run button cannot type input, so make it work without input.",

@@ -187,7 +187,7 @@ function rmAfterSave(t, rem) {
   const host = (t.remote || {}).host;
   const retry = async (opts) => {
     try { const r = await api('POST', '/api/remote/push', { local: t.path, ...(opts || {}) }); rmAfterSave(t, r); }
-    catch (e) { if (e.body && (e.body.remoteChanged || e.body.backupFailed || e.body.pending || e.body.perm || e.body.verifyFailed)) rmAfterSave(t, { ok: false, ...e.body, error: e.message }); else rmError(e, host, () => retry(opts)); }
+    catch (e) { if (e.body && (e.body.remoteChanged || e.body.backupFailed || e.body.backupFallback || e.body.pending || e.body.perm || e.body.verifyFailed)) rmAfterSave(t, { ok: false, ...e.body, error: e.message }); else rmError(e, host, () => retry(opts)); }
   };
   const bak = rem.backup ? ' ' + tr('서버 백업: {b}', { b: bakName(rem.backup) }) : '';
   if (rem.remoteChanged) {
@@ -200,6 +200,9 @@ function rmAfterSave(t, rem) {
       catch (e) { rmError(e, host); }
     }]);
     setNote(t, { kind: 'warn', text: tr('휴대폰에는 저장했지만 서버에는 올리지 않았습니다: 연 뒤에 서버 파일이 바뀌었습니다 (다른 사람 또는 배포).'), actions });
+  } else if (rem.backupFallback) {
+    setNote(t, { kind: 'warn', text: tr('서버 홈(~/.fw-backup)에 백업을 만들 수 없어 아직 올리지 않았습니다 ({r}). 원본 옆에 백업을 만들고 올릴까요? 웹 서버가 이 폴더를 보여 준다면 백업 파일을 누구나 받을 수 있으니 주의하세요.', { r: rem.reason || '' }) + ' ' + rem.backupFallback.split('/').pop(),
+      actions: [[tr('원본 옆에 백업하고 올리기'), () => { if (confirm(tr('이 위치에 백업을 만들고 올릴까요?\n{p}', { p: rem.backupFallback }))) retry({ allowBeside: true }); }, true]] });
   } else if (rem.backupFailed && rem.diskFull && rem.maybe) {
     setNote(t, { kind: 'error', text: '⚠ ' + tr('서버가 백업 쓰기를 거부해서 올리지 않았습니다 (디스크가 꽉 찼거나 권한 문제일 수 있음). 서버 파일은 그대로입니다. 서버 설정(⚙)에서 백업 위치를 바꾸거나 원인을 확인한 뒤 다시 올리세요.'), actions: [[tr('다시 올리기'), () => retry(), true]] });
   } else if (rem.backupFailed && rem.diskFull) {

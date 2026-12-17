@@ -432,7 +432,7 @@ const decodeText = (b) => { try { return UTF8.decode(b); } catch { try { return 
 //    no backup possible (folder not writable): 409 unless noBackup;
 // 3. puts the file (in place: owner and mode stay), reads it back and compares;
 // 4. different, or the upload failed: puts the backup content back.
-async function push({ local, force, noBackup } = {}) {
+async function push({ local, force, noBackup, allowBeside } = {}) {
   const m = info(local);
   if (!m) throw new HttpError(404, 'not a server copy');
   if (!m.editable) throw new HttpError(400, 'big files are read only');
@@ -466,8 +466,10 @@ async function push({ local, force, noBackup } = {}) {
     catch (e) { firstErr = e; }
     // The home is full or not writable (a small /home): next to the file instead, unless that is
     // a web root (a .bak there can be downloaded).
+    // Asked first: the path may be served by a web server the pattern does not know.
     if (firstErr && !beside && !WEB_ROOT.test(m.path)) {
       const bak2 = m.path + '.fw-' + stamp() + '.bak';
+      if (!allowBeside) { await fsp.rm(back, { force: true }); throw new HttpError(409, 'no backup in the home: ' + firstErr.message, { backupFallback: bak2, reason: firstErr.message, diskFull: Boolean(firstErr.extra && firstErr.extra.diskFull) }); }
       try { await sftp(h, [['put', L(back), R(bak2)]]); bak = bak2; backupWhere = 'beside'; firstErr = null; } catch { /* the first error stands */ }
     }
     if (firstErr) { const e = firstErr;

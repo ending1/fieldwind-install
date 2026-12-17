@@ -49,11 +49,17 @@ function permRisk(toolName, input) {
     // run_, start_, stop_, submit ...).
     // a whole word: checkout_branch is not "check", queryAndDelete is not "query"
     const VERB = /^(get|list|search|fetch|read|lookup|find|describe|show|view|check|count|preview|download|whoami|executeRead)(?=$|[A-Z_\-])/;
-    // SQL tools: judged by the statement, as in the shell (DELETE without WHERE, DROP ...)
-    if (/^(query|execute_?sql|run_?sql|sql)(?=$|[A-Z_\-])/i.test(op)) {
-      const sqlText = JSON.stringify(i);
-      if (/\b(insert|update|delete|merge|drop|truncate|alter|create|grant|revoke|replace|call|exec)\b/i.test(sqlText)) return tr('외부 서비스 변경 (MCP: {op})', { op: name });
-      return null;
+    // SQL tools: judged by the statement. Not risky only when every statement only reads:
+    // SELECT / WITH / EXPLAIN / SHOW / DESC, with no INTO and no side-effect calls. A name that
+    // says it changes something (queryAndDelete) is risky whatever the statement.
+    if (/^(query|execute_?sql|run_?sql|sql)(?=$|[A-Z_-])/.test(op) || /^(Query|Sql)(?=$|[A-Z_-])/.test(op)) {
+      if (/delete|remove|destructive|drop|truncate|update|insert|write/i.test(op)) return tr('외부 서비스 변경 (MCP: {op})', { op: name });
+      const sqlText = String(i.sql || i.query || i.statement || i.statements || JSON.stringify(i));
+      const stmts = sqlText.replace(/--[^\n]*|\/\*[\s\S]*?\*\//g, ' ').split(';').map((x) => x.trim()).filter(Boolean);
+      const reads = stmts.length && stmts.every((x) => /^(select|with|explain|show|desc|describe)\b/i.test(x) && !/\binto\b/i.test(x)
+        && !/\b(dbms_\w+|pg_terminate_backend|pg_cancel_backend|lo_import|lo_export|xp_cmdshell|load_file|sleep|benchmark)\b/i.test(x)
+        && !/\b(insert|update|delete|merge|drop|truncate|alter|create|grant|revoke|rename|lock|upsert|execute|exec|call|begin|declare)\b/i.test(x));
+      return reads ? null : tr('외부 서비스 변경 (MCP: {op})', { op: name });
     }
     const readOnly = VERB.test(op)
       || /^[a-z]+(UserInfo|Info|Status|Details?|Context|Resources|Metadata|Usage|Profiles|Schema)$/i.test(op) || /^(db_whoami|db_usage|db_profiles)$/.test(op);

@@ -53,7 +53,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.50.0';
+const VERSION = '0.50.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1137,7 +1137,7 @@ async function handle(req, res) {
       case 'POST remove-backups': return sendJson(res, 200, await Remote.removeBackups(await readJson(req)));
       case 'GET ls': return sendJson(res, 200, await Remote.ls({ host: sp.get('host'), path: sp.get('path') || '' }));
       case 'POST get': return sendJson(res, 200, await Remote.get(await readJson(req)));
-      case 'POST push': { const b = await readJson(req); return sendJson(res, 200, await Remote.push({ local: await safePath(b.local), force: b.force === true, noBackup: b.noBackup === true })); }
+      case 'POST push': { const b = await readJson(req); return sendJson(res, 200, await Remote.push({ local: await safePath(b.local), force: b.force === true, noBackup: b.noBackup === true, allowBeside: b.allowBeside === true })); }
       case 'GET info': return sendJson(res, 200, { info: Remote.info(await safePath(sp.get('path'))) });
       default: throw new HttpError(404, 'not found');
     }

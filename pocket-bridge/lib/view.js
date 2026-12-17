@@ -15,7 +15,7 @@ const PORT = () => Number(process.env.POCKET_VIEW_PORT) || CONFIG.port + 1;
 const TTL = 2 * 60 * 60 * 1000;
 const tickets = new Map(); // ticket -> { root, until }
 const HIDDEN = /(^|[\\/])\.[^\\/]/; // .env, .git, .svn, .ssh ...
-const SECRET = /(^|[\\/])(WEB-INF|META-INF)([\\/]|$)|\.(properties|pem|key|p12|pfx|jks|keystore|kdbx|env|ini|conf|cfg|yml|yaml|toml|sqlite|db)$|(^|[\\/])(id_(rsa|ed25519|ecdsa)|credentials[^\\/]*|secrets?[^\\/]*)$/i;
+const SECRET = /(^|[\\/])(WEB-INF|META-INF)([\\/]|$)|\.(properties|pem|key|p12|pfx|jks|keystore|kdbx|env|ini|conf|cfg|yml|yaml|toml|sqlite|db|xml|sql|bak|old|orig|log|dump|dmp|war|jar|class|java|jsp)$|(^|[\\/])(id_(rsa|ed25519|ecdsa)|credentials[^\\/]*|secrets?[^\\/]*)$/i;
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -52,7 +52,8 @@ async function handle(req, res) {
   if (HIDDEN.test('/' + rel) || SECRET.test(rel)) return send(403, '이 파일은 보기로 열 수 없습니다 (숨김·설정 파일)');
   let real;
   try { real = await fsp.realpath(path.join(t.root, rel)); } catch { return send(404, '파일이 없습니다: ' + rel); }
-  if (HIDDEN.test(real.slice(t.root.length)) || SECRET.test(path.basename(real))) return send(403, '이 파일은 보기로 열 수 없습니다 (숨김·설정 파일)');
+  // after following links: the whole path inside the folder (a link named conf -> WEB-INF)
+  if (HIDDEN.test(real.slice(t.root.length)) || SECRET.test(real.slice(t.root.length).replace(/^[\\/]/, ''))) return send(403, '이 파일은 보기로 열 수 없습니다 (숨김·설정 파일)');
   if (!(real === t.root || real.startsWith(t.root + path.sep)) || !inRoots(real)) return send(403, '이 폴더 밖의 파일은 열 수 없습니다');
   let st;
   try { st = await fsp.stat(real); } catch { return send(404, '파일이 없습니다'); }
@@ -60,9 +61,10 @@ async function handle(req, res) {
   res.writeHead(200, {
     'Content-Type': TYPES[path.extname(real).toLowerCase()] || 'application/octet-stream',
     'Content-Length': st.size, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-    // Scripts may come from CDNs, but a page cannot send data out (fetch, forms) or load other
-    // pages in frames; pictures only from the folder or data:.
-    'Content-Security-Policy': "default-src 'self' https: 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'self'; img-src 'self' data: blob:; frame-src 'none'; form-action 'none'; base-uri 'self'",
+    // A page cannot send data out (fetch, forms, frames); pictures only from the folder or data:.
+    // Outside requests only to well-known library CDNs and Google Fonts (a script URL elsewhere
+    // could carry data out in its query).
+    'Content-Security-Policy': "default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; connect-src 'self'; img-src 'self' data: blob:; frame-src 'none'; form-action 'none'; base-uri 'self'",
   });
   if (req.method === 'HEAD') return res.end();
   fs.createReadStream(real).pipe(res);

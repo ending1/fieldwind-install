@@ -17,7 +17,8 @@ function setEasy(on) {
 function renderEasyRow() {
   const m = $('#easy-mini'); if (m) m.textContent = easyOn() ? tr('켜짐') : tr('꺼짐');
   // developer rows in the menu are hidden in easy mode
-  for (const id of ['#btn-db', '#btn-inspect']) { const b = $(id); if (b) b.classList.toggle('easy-hide', easyOn()); }
+  for (const id of ['#btn-db', '#btn-inspect', '#btn-term', '#chip-model']) { const b = $(id); if (b) b.classList.toggle('easy-hide', easyOn()); }
+  const add = $('#chip-addfile'); if (add) add.classList.toggle('easy-show', easyOn());
 }
 
 // ------------------------------------------------------------------ start cards
@@ -29,8 +30,18 @@ const EASY_STARTS = [
   { icon: '✅', name: '나만의 할 일 앱', folder: '할일', prompt: '나만 쓰는 할 일 목록 웹 페이지를 HTML 파일 하나(index.html)로 만들어 줘. 할 일 추가, 완료 표시, 삭제가 되고, 내용은 이 브라우저에 저장되게. 휴대폰에서 누르기 쉽게 큼직하게. 다 만들면 어떻게 여는지 쉬운 말로 알려 줘.' },
 ];
 
-// Added to every start request: what works on the phone.
-const EASY_RULES = '(지켜 줘: 나는 개발을 모르니 쉬운 말로 설명해 줘. 프로그램은 실행 중에 키보드 입력(input)을 받지 않게 해 줘. 휴대폰 앱의 실행 버튼은 입력을 받을 수 없어. 만든 파일은 이 폴더에 두고, 휴대폰에서 첨부한 파일이 다른 폴더에 있으면 이 폴더로 복사해서 써 줘.)';
+// CLAUDE.md of a start folder: how to work for someone who has never programmed, on a phone.
+const EASY_CLAUDE_MD = `# 이 폴더에서 일하는 방법
+
+- 사용자는 개발을 해 본 적이 없습니다. 설명은 쉬운 말로, 전문 용어는 풀어서 해 주세요.
+- 만든 파일은 이 폴더에 두세요. 휴대폰에서 첨부한 파일이 다른 폴더(pocket-inbox 등)에 있으면 이 폴더로 복사해서 쓰세요.
+- 웹 페이지는 서버 없이 열리는 HTML 파일(index.html)로 만드세요. 사용자는 파일을 길게 눌러 "보기"로 엽니다.
+- 프로그램은 실행 중에 키보드 입력(input() 등)을 받지 않게 만드세요. 앱의 "실행" 버튼은 입력을 받을 수 없습니다. 확인이 필요하면 --yes 같은 옵션으로 하세요.
+- 프로그램 맨 위 줄 근처에 실행 버튼 줄을 넣으세요. 앱이 이 줄을 버튼으로 보여 줍니다. 형식:
+  \`# 실행 버튼: 목록만 보기= | 실제로 바꾸기=--yes\`
+  (버튼 이름=덧붙일 말, | 로 구분, 덧붙일 말이 없으면 = 뒤를 비움)
+- 필요한 부품(pip 패키지 등)은 직접 설치하고, 무엇을 설치했는지 한 줄로 알려 주세요.
+`;
 
 function renderEasyStart() {
   let box = $('#easy-start');
@@ -54,9 +65,11 @@ async function easyStart(c) {
   const dir = base.replace(/\/$/, '') + '/만들기/' + (c ? tr(c.folder) : tr('새작업')) + '-' + stamp;
   try { await api('POST', '/api/fs/mkdir', { path: base.replace(/\/$/, '') + '/만들기' }).catch(() => {}); await api('POST', '/api/fs/mkdir', { path: dir }); }
   catch (e) { toast(tr('폴더를 만들지 못했습니다') + ': ' + e.message); return; }
+  // The rules for working on a phone go into the folder's CLAUDE.md (Claude reads it), not the box.
+  try { await api('PUT', '/api/fs/write', { path: dir + '/CLAUDE.md', content: tr(EASY_CLAUDE_MD), createOnly: true }); } catch { /* the request still works */ }
   startNew(dir);
   const i = $('#input');
-  i.value = c ? tr(c.prompt) + '\n\n' + tr(EASY_RULES) : '';
+  i.value = c ? tr(c.prompt) : '';
   autosize(); i.focus();
   toast(tr('새 폴더에서 시작합니다: {d}. 휴대폰의 파일은 폴더 화면의 "업로드"로 넣을 수 있습니다', { d: fxShort(dir) }));
 }
@@ -83,20 +96,29 @@ async function runFile(p) {
     const has = st && !st.error ? (py ? st.python && st.python.python : true) : true;
     if (!has) { runMissingSheet(py ? 'Python' : 'Node.js'); return; }
   }
+  // Buttons from the program's "# 실행 버튼: name=args | name=args" line (asked for in CLAUDE.md).
+  let buttons = [];
+  try {
+    const f = await api('GET', '/api/fs/read?' + q({ path: p }));
+    const m = /^\s*(?:#|\/\/)\s*실행 버튼\s*:\s*(.+)$/m.exec(String(f.content || '').split('\n').slice(0, 15).join('\n'));
+    if (m) buttons = m[1].split('|').map((x) => { const k = x.indexOf('='); return k < 0 ? { name: x.trim(), args: '' } : { name: x.slice(0, k).trim(), args: x.slice(k + 1).trim() }; }).filter((b) => b.name).slice(0, 4);
+  } catch { /* no buttons */ }
   const args = h('input', { class: 'sheet-input', placeholder: tr('덧붙일 말 (없으면 비움, 예: --yes)'), autocapitalize: 'off', spellcheck: 'false' });
-  const go = () => {
-    const extra = args.value.trim();
-    if (/[;&|`$<>\\]/.test(extra)) { toast(tr('덧붙일 말에는 기호 ; & | ` $ < > 를 쓸 수 없습니다')); return; }
+  const go = async (extra) => {
+    if (/[;&|`$<>\\#(){}\n]/.test(extra)) { toast(tr('덧붙일 말에는 기호 ; & | ` $ < > # ( ) 를 쓸 수 없습니다')); return; }
     closeSheet();
     const quoted = "'" + name.replace(/'/g, "'\\''") + "'";
     const cmd = (py ? 'python3 ' : /\.sh$/i.test(name) ? 'bash ' : 'node ') + quoted + (extra ? ' ' + extra : '');
+    let before = new Map();
+    try { before = new Map((await api('GET', '/api/fs/list?' + q({ path: dir }))).entries.map((e) => [e.name, e.mtime])); } catch { /* no list */ }
     openFiles(true);
-    runBuild(dir, cmd + ' < /dev/null', undefined, { label: tr('실행 결과') + ' · ' + name, remember: false, onDone: (code, lines, t) => runDone(code, lines, t, name, dir) });
+    runBuild(dir, cmd + ' < /dev/null', undefined, { label: tr('실행 결과') + ' · ' + name, remember: false, onDone: (code, lines, t) => runDone(code, lines, t, name, dir, before) });
   };
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('실행'), h('span', { class: 'muted mono' }, name)),
-    h('div', { class: 'sheet-note' }, tr('이 프로그램은 이 폴더({d}) 안의 파일을 읽거나 바꿀 수 있습니다. 실행 중에 글자를 입력받을 수는 없습니다.', { d: fxShort(dir) })),
-    args,
-    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: go }, tr('실행')))];
+    h('div', { class: 'sheet-note' }, tr('이 프로그램은 이 폴더({d})에서 실행되고, 휴대폰의 다른 파일도 읽거나 바꿀 수 있습니다. Claude가 만든 프로그램이라면 무엇을 하는지 먼저 물어보세요. 실행 중에 글자를 입력받을 수는 없습니다.', { d: fxShort(dir) })),
+    ...(buttons.length ? buttons.map((b) => h('button', { class: 'opt-row', onclick: () => go(b.args) }, h('span', { class: 'check' }, '▶'), h('div', { class: 'grow' }, h('div', { class: 'main' }, b.name), b.args ? h('div', { class: 'sub mono' }, b.args) : null))) : []),
+    buttons.length ? h('details', { class: 'easy-raw' }, h('summary', null, tr('직접 덧붙여 실행')), args, h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => go(args.value.trim()) }, tr('실행')))) : args,
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), buttons.length ? null : h('button', { class: 'btn primary', onclick: () => go(args.value.trim()) }, tr('실행')))];
   openSheet('fx');
 }
 
@@ -113,10 +135,22 @@ function runMissingSheet(what) {
   openSheet('fx');
 }
 
-function runDone(code, lines, t, name, dir) {
+async function runDone(code, lines, t, name, dir, before) {
   const text = lines.join('\n');
   let plain = null;
-  if (code === 0) { if (easyOn()) toast(tr('끝났습니다. 결과 파일은 이 폴더에 있습니다')); return; }
+  // New or changed files: shown with View / Open / Share.
+  let made = [];
+  if (before) {
+    try { made = (await api('GET', '/api/fs/list?' + q({ path: dir }))).entries.filter((e) => /file/.test(e.type) && e.name !== 'CLAUDE.md' && (!before.has(e.name) || before.get(e.name) < e.mtime)); } catch { /* none */ }
+  }
+  const view = $('.log-view', t.el);
+  if (made.length && view) {
+    view.prepend(h('div', { class: 'run-made' }, h('div', { class: 'main' }, tr('새로 생기거나 바뀐 파일')),
+      ...made.slice(0, 10).map((e) => { const fp = dir.replace(/\/$/, '') + '/' + e.name; return h('div', { class: 'run-file' }, h('span', { class: 'grow mono' }, e.name),
+        canView(fp) ? h('button', { class: 'btn small', onclick: () => viewFile(fp) }, tr('보기')) : h('button', { class: 'btn small', onclick: () => openExternal(fp) }, tr('열기')),
+        h('button', { class: 'btn small', onclick: () => fxShare([fp]) }, tr('공유'))); })));
+  }
+  if (code === 0) { if (!made.length) toast(tr('끝났습니다')); return; }
   if (/EOFError|input\(\)/.test(text)) plain = tr('이 프로그램은 실행 중에 글자를 입력받으려고 합니다. 앱의 실행 버튼은 입력을 받을 수 없어요. Claude에게 "입력 없이 --yes 옵션으로 바꿔 줘"라고 하세요.');
   else if (/ModuleNotFoundError|No module named/.test(text)) plain = tr('필요한 부품(모듈)이 없습니다. Claude에게 "필요한 것을 설치해 줘"라고 하세요.');
   else if (/command not found|not found: (python3|node)/.test(text)) plain = tr('실행할 프로그램(Python 등)이 설치되어 있지 않습니다.');
@@ -129,7 +163,7 @@ function runDone(code, lines, t, name, dir) {
     autosize(); i.focus();
   } }, tr('Claude에게 고쳐 달라고 하기'));
   const note = h('div', { class: 'run-fail' }, h('div', null, '⚠ ' + plain), ask);
-  const view = $('.log-view', t.el); if (view) view.prepend(note);
+  if (view) view.prepend(note);
 }
 
 function viewRunButtons(p, stop) {
@@ -147,7 +181,16 @@ function easyPermSummary(p) {
     case 'Write': return tr('파일을 저장하려고 합니다: {f}', { f: baseNm(i.file_path) });
     case 'Edit': case 'MultiEdit': return tr('파일의 일부를 고치려고 합니다: {f}', { f: baseNm(i.file_path) });
     case 'NotebookEdit': return tr('노트북을 고치려고 합니다: {f}', { f: baseNm(i.notebook_path) });
-    case 'Bash': return tr('프로그램을 실행하려고 합니다') + (i.description ? ': ' + i.description : '');
+    case 'Bash': {
+      const c = String(i.command || '');
+      const pk = /\b(?:pip3?|python3? -m pip)\s+install\s+([^;&|]+)|\bpkg\s+install\s+(?:-y\s+)?([^;&|]+)|\bnpm\s+(?:i|install)\s+([^;&|]+)|\bapt(?:-get)?\s+install\s+(?:-y\s+)?([^;&|]+)/.exec(c);
+      if (pk) return tr('필요한 부품을 설치하려고 합니다: {p}', { p: (' ' + (pk[1] || pk[2] || pk[3] || pk[4] || '')).replace(/\s-\S+/g, '').trim().slice(0, 60) });
+      const run = /\b(?:python3?|node|bash)\s+(['"]?)([^\s'";&|]+\.(?:py|js|mjs|sh))\1/.exec(c);
+      if (run) return tr('만든 프로그램을 시험 실행하려고 합니다: {f}', { f: baseNm(run[2]) });
+      if (/^\s*(mkdir|cp|mv|ls|cat|head|tail|touch|wc)\b/.test(c)) return tr('파일·폴더를 살펴보거나 정리하려고 합니다');
+      const d = String(i.description || '');
+      return tr('명령을 실행하려고 합니다') + (/[가-힣]/.test(d) ? ': ' + d : '');
+    }
     case 'WebFetch': return tr('인터넷 페이지를 읽으려고 합니다: {u}', { u: String(i.url || '').replace(/^https?:\/\//, '').split('/')[0] });
     case 'WebSearch': return tr('인터넷에서 찾아보려고 합니다: {q}', { q: i.query || '' });
     case 'ExitPlanMode': return tr('계획을 세웠습니다. 진행할까요?');
@@ -172,5 +215,14 @@ function easyErrorLine(plain, raw) {
 
 document.addEventListener('DOMContentLoaded', () => { renderEasyStart(); renderEasyRow(); });
 if (document.readyState !== 'loading') { renderEasyStart(); renderEasyRow(); }
+// 📎 파일 넣기: phone files into the folder Claude works in.
+const addFileBtn = $('#chip-addfile');
+if (addFileBtn) addFileBtn.onclick = () => {
+  const dir = state.sessionCwd || state.newCwd || (state.info && state.info.defaultCwd);
+  if (!dir) return;
+  state.filesPath = dir;
+  toast(tr('고른 파일을 이 폴더에 넣습니다: {d}', { d: fxShort(dir) }));
+  $('#upload').click();
+};
 const easyRowBtn = $('#btn-easy');
 if (easyRowBtn) easyRowBtn.onclick = () => { setEasy(!easyOn()); toast(easyOn() ? tr('쉬운 모드를 켰습니다') : tr('쉬운 모드를 껐습니다')); };
