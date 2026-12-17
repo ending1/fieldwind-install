@@ -18,6 +18,7 @@ Anthropic과 관계없는 비공식 개인 프로젝트입니다.
 ## 문서 (PDF)
 
 - [FieldWind 소개: 구성, 차별점, 활용 사례](docs/FieldWind-intro.pdf) (13쪽): 휴대폰 안에서 어떻게 돌아가는지, 공식 Claude 앱과 다른 점, 실제 업무에서 쓰는 예, 휴대폰 성능으로 개발이 되는 이유
+- [손으로 하는 장애 대응: 로그부터 서버 반영까지](docs/MANUAL-FLOW.md): Claude에게 맡기지 않고 휴대폰으로 직접 — SFTP로 로그 받기, 오류만 찾기, EUC-KR 소스 손수정, 빌드와 오류 줄 이동, svn·git 커밋, 서버 설정 반영(백업·대조·복구)을 한 사례로
 - [FieldWind 사용자 가이드](docs/FieldWind-user-guide.pdf) (37쪽): 설치부터 화면별 사용법, PC와 대화 주고받기, 문제 해결까지 화면 캡처와 함께
 - 영어판: [FieldWind Introduction](docs/FieldWind-intro-en.pdf) (15쪽), [FieldWind User Guide](docs/FieldWind-user-guide-en.pdf) (52쪽)
 

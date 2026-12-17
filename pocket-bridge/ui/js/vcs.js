@@ -83,7 +83,7 @@ function vcsRender(t, st) {
       h('span', { class: 'muted grow' }, tr('{n}개 변경 · {s}개 선택', { n: st.files.length, s: n }))) : null,
     h('div', { class: 'vcs-list' }, ...(rows.length ? rows : [h('div', { class: 'sys' }, tr('바뀐 파일이 없습니다'))])),
     st.files.length ? h('div', { class: 'vcs-commit' }, msg,
-      h('div', { class: 'sheet-btns' },
+      h('div', { class: 'vcs-commit-btns' }, // not .sheet-btns: that one is laid out for sheets and spilled below the screen here
         h('button', { class: 'btn danger', disabled: !n, onclick: () => vcsRevert(t, st, reload) }, tr('되돌리기')),
         h('button', { class: 'btn primary', disabled: !n, onclick: () => vcsCommit(t, st, reload) }, tr('선택한 {n}개 커밋', { n })))) : null));
   renderBar();

@@ -13,6 +13,9 @@ The app, the installer and the guides are in English when the phone's language i
 
 > **New to programming?** There is a beginner install guide in Korean ([docs/EASY.md](docs/EASY.md)), and the app has an **easy mode** with starter examples. (A paid Claude subscription is needed.)
 
+
+> **Doing it by hand** (Korean): [from a server log to a server fix](docs/MANUAL-FLOW.md) — SFTP log, errors only, EUC-KR source edit, build and jump to the error line, svn/git commit, server config with backup and check.
+
 ## Videos
 
 The videos are in Korean.
