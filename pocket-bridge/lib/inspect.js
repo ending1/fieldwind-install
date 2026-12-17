@@ -86,9 +86,9 @@ function installCli() {
 // a small main appended; same rules as fw-inspect (a file of the name not written here is left).
 const DOC_MARK = 'fieldwind fw-doc';
 const DOC_MAIN = `
-// ---- main (fw-doc <file.hwp|file.hwpx>, fw-doc fill <form.hwpx> <copy.hwpx> <what.json|->)
+// ---- main (fw-doc <file.hwp|file.hwpx>, fw-doc fill <form> <copy> <what.json|->)
 const USAGE = 'usage: fw-doc <file.hwp|file.hwpx>   prints the document text (paragraphs; tables as rows, cells joined with " | ")\\n' +
-  '       fw-doc fill <form.hwpx> <copy.hwpx> <what.json | ->   writes a filled-in copy of an HWPX form (the form is not changed)\\n' +
+  '       fw-doc fill <form.hwp|hwpx> <copy (same type)> <what.json | ->   writes a filled-in copy of a form (the form is not changed)\\n' +
   '         what.json: {"cells": {"성명": "홍길동"}, "below": {"비고": "..."}, "replace": {"○○○": "홍길동"}}\\n' +
   '           cells: the cell right of the cell that reads the label; below: the cell under it;\\n' +
   '           replace: text in paragraphs (every place). A value may have line breaks (\\\\n).\\n' +
@@ -98,6 +98,7 @@ async function fillMain(a) {
   const [src, dest, what] = a;
   if (!src || !dest || !what) { console.error(USAGE); process.exit(2); }
   if (path.resolve(src) === path.resolve(dest)) { console.error('fw-doc: the copy must have another name: the form is never changed'); process.exit(2); }
+  if (path.extname(src).toLowerCase() !== path.extname(dest).toLowerCase()) { console.error('fw-doc: the copy must be of the same type as the form (' + (path.extname(src) || 'no extension') + ')'); process.exit(2); }
   let spec;
   try { spec = JSON.parse(what === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(what, 'utf8')); } catch (e) { console.error('fw-doc: ' + what + ': ' + e.message); process.exit(1); }
   let buf;
@@ -108,7 +109,19 @@ async function fillMain(a) {
   for (const [k, n] of Object.entries(r.report.replaced)) console.log('  replace "' + k + '": ' + n + ' place(s)');
   if (r.buf) { const tmp = dest + '.tmp-' + process.pid; fs.writeFileSync(tmp, r.buf); fs.renameSync(tmp, dest); console.log('written: ' + dest); }
   else console.log('nothing filled: no copy written');
-  if (r.report.missing.length) { console.log('not found: ' + r.report.missing.join(', ')); process.exit(3); }
+  if (r.report.missing.length) {
+    console.log('not found: ' + r.report.missing.join(', '));
+    // a label that is in a paragraph, not in a table cell: say how to fill it
+    try {
+      const key = (x) => String(x).replace(/[\\s:：]+/g, '');
+      const text = key((await textOf(buf)).lines.filter((l) => !l.includes(' | ')).join('\\n'));
+      for (const [mode, map] of [['cells', spec.cells], ['below', spec.below]]) for (const k of Object.keys(map || {})) {
+        if (r.report.cells[(mode === 'cells' ? 'right:' : 'below:') + k] || !key(k) || !text.includes(key(k))) continue;
+        console.log('hint: "' + k + '" is in a paragraph, not a table cell: use "replace" with the label as written (spaces included), and take as many spaces out after it as the value needs so the rest of the line does not move');
+      }
+    } catch { /* only a hint */ }
+    process.exit(3);
+  }
 }
 (async () => {
   if (process.argv[2] === 'fill') { if (/^(-h|--help)$/.test(process.argv[3] || '')) { console.log(USAGE); return; } return fillMain(process.argv.slice(3)); }
@@ -147,6 +160,6 @@ async function handle(method, readJson) {
 // For Claude's system prompt.
 const INSPECT_NOTE = 'FieldWind 앱 화면(사용자가 이 대화를 보고 있는 휴대폰 앱)을 직접 봐야 하면 fw-inspect 명령을 쓰세요: fw-inspect shot(스크린샷), text, eval, click, type, key, scroll, wait. 웹 페이지(이 폰의 개발 서버 등)는 fw-inspect open <url> (PC 화면은 --pc)로 앱 안 브라우저에 열어 같은 명령으로 확인합니다. 사용법은 fw-inspect help. 사용자가 앱의 설정과 도구 > 앱 검사 허용을 켜야 동작하니, 꺼져 있다고 나오면 켜 달라고 부탁하세요. 앱의 승인 요청 카드(허용·거부 버튼)는 절대 누르지 마세요.';
 
-const DOC_NOTE = '한글 문서(.hwp, .hwpx)는 직접 읽을 수 없으니 fw-doc <파일> 명령으로 글자를 꺼내 읽으세요(문단, 표는 칸을 " | "로 이은 줄). HWPX 양식을 채울 때는 fw-doc fill <양식.hwpx> <사본.hwpx> <내용.json> 을 쓰세요(양식의 서식 그대로, 원본은 그대로; 사용법은 fw-doc --help). HWP(옛 형식)는 채울 수 없으니 한컴 앱에서 HWPX로 저장해 달라고 하세요. 문서보안(DRM)이 걸린 파일은 읽을 수 없다고 알려 주세요.';
+const DOC_NOTE = '한글 문서(.hwp, .hwpx)는 직접 읽을 수 없으니 fw-doc <파일> 명령으로 글자를 꺼내 읽으세요(문단, 표는 칸을 " | "로 이은 줄). 한글 양식(.hwp, .hwpx)을 채울 때는 fw-doc fill <양식> <사본(같은 확장자)> <내용.json> 을 쓰세요(양식의 서식 그대로, 원본은 그대로; 사용법은 fw-doc --help). 문서보안(DRM)이 걸린 파일은 읽을 수 없다고 알려 주세요.';
 
 module.exports = { binDir, pathWithTools, STATE_FILE, INSPECT_NOTE, DOC_NOTE, handle, installCli, installDocCli, DOC_MAIN, state, set, clear };

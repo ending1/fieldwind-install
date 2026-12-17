@@ -103,6 +103,7 @@ function cfbOpen(buf) {
   walk(entries[0].child, '', 0);
   const read = (k) => {
     const e = entries[k];
+    if (e.type !== 2 || !e.size) return Buffer.alloc(0); // a folder, or an empty stream
     if (e.size > buf.length * 2 && e.size > MAX_STREAM) throw new DocError(tr('파일 구조가 손상되었습니다 (크기)'));
     if (e.size < cutoff) {
       const m = miniStream();
@@ -116,6 +117,8 @@ function cfbOpen(buf) {
     key: (p) => { const e = entries[paths.get(p.toLowerCase())]; return e ? `${e.start}:${e.size}` : null; }, // same data twice?
     get: (p) => (paths.has(p.toLowerCase()) ? read(paths.get(p.toLowerCase())) : null),
     list: () => [...paths.keys()],
+    // for cfbWrite: the directory as it is, and each stream's data by entry number
+    raw: { entries, dirBuf, read, paths },
   };
 }
 
@@ -493,8 +496,273 @@ function replaceText(xml, pairs, rep) {
   }
   return applyEdits(xml, edits);
 }
+// ---------------------------------------------------------------- filling an HWP 5.0 form
+// The same three kinds as for HWPX, on the binary records of BodyText/SectionN. Only paragraph
+// text changes: PARA_TEXT, the character count in PARA_HEADER, the character-shape positions
+// (moved with the text, a replacement takes the shape where the match starts) and range tags.
+// A changed paragraph loses its PARA_LINE_SEG (line layout), which the word processor computes
+// again on opening, as with HWPX's linesegarray. The compound file is written again in full.
+
+// A compound file written again: same directory (names, tree, CLSIDs, times), streams in new
+// sectors, `swap` (entry number -> data) for the changed ones. 512-byte sectors (version 3).
+function cfbWrite(cfb, swap) {
+  const { entries, dirBuf, read } = cfb.raw;
+  const SS = 512; const MS = 64; const CUT = 4096;
+  const data = entries.map((e, k) => (e.type === 2 ? (swap.has(k) ? swap.get(k) : read(k)) : null));
+  const big = []; const small = [];
+  data.forEach((d, k) => { if (d && d.length >= CUT) big.push(k); else if (d && d.length) small.push(k); });
+  // the mini stream: small streams in 64-byte blocks, chained in the mini FAT
+  const miniFat = []; const miniParts = []; const start = new Map();
+  for (const k of small) {
+    const n = Math.ceil(data[k].length / MS); const first = miniFat.length; start.set(k, first);
+    for (let i = 0; i < n; i++) miniFat.push(i === n - 1 ? END : first + i + 1);
+    const pad = Buffer.alloc(n * MS); data[k].copy(pad); miniParts.push(pad);
+  }
+  const mini = Buffer.concat(miniParts);
+  const secs = (len) => Math.ceil(len / SS);
+  const dirOut = Buffer.from(dirBuf.subarray(0, Math.ceil(entries.length * 128 / SS) * SS));
+  // sectors in order: big streams, mini stream, mini FAT, directory, then the FAT and DIFAT
+  const plan = []; let next = 0;
+  const place = (len, what) => { const n = secs(len); const at = n ? next : END; if (n) plan.push({ at, n, what }); next += n; return at; };
+  for (const k of big) start.set(k, place(data[k].length, data[k]));
+  const miniAt = place(mini.length, mini);
+  const mfBuf = Buffer.alloc(secs(miniFat.length * 4) * SS, 0xff); miniFat.forEach((v, i) => mfBuf.writeUInt32LE(v, i * 4));
+  const mfAt = place(mfBuf.length, mfBuf);
+  const dirAt = place(dirOut.length, dirOut);
+  // FAT and DIFAT sectors are counted into the FAT itself
+  let nFat = 0; let nDif = 0;
+  for (;;) {
+    const total = next + nFat + nDif;
+    const f = Math.ceil(total / (SS / 4)); const d = f > 109 ? Math.ceil((f - 109) / (SS / 4 - 1)) : 0;
+    if (f === nFat && d === nDif) break;
+    nFat = f; nDif = d;
+  }
+  const fatAt = next; const difAt = next + nFat; const total = next + nFat + nDif;
+  const fat = new Uint32Array(nFat * (SS / 4)).fill(FREE);
+  for (const p of plan) for (let i = 0; i < p.n; i++) fat[p.at + i] = i === p.n - 1 ? END : p.at + i + 1;
+  for (let i = 0; i < nFat; i++) fat[fatAt + i] = 0xfffffffd; // FATSECT
+  for (let i = 0; i < nDif; i++) fat[difAt + i] = 0xfffffffc; // DIFSECT
+  // directory: start sector and size per entry; the root holds the mini stream
+  entries.forEach((e, k) => {
+    const o = k * 128;
+    if (e.type === 5) { dirOut.writeUInt32LE(mini.length ? miniAt : END, o + 116); dirOut.writeUInt32LE(mini.length, o + 120); }
+    else if (e.type === 2) { const d = data[k]; dirOut.writeUInt32LE(d && d.length ? start.get(k) : END, o + 116); dirOut.writeUInt32LE(d ? d.length : 0, o + 120); }
+    else { dirOut.writeUInt32LE(0, o + 116); dirOut.writeUInt32LE(0, o + 120); }
+    dirOut.writeUInt32LE(0, o + 124);
+  });
+  const head = Buffer.alloc(SS);
+  CFB_SIG.copy(head, 0); head.writeUInt16LE(0x3e, 24); head.writeUInt16LE(3, 26); head.writeUInt16LE(0xfffe, 28);
+  head.writeUInt16LE(9, 30); head.writeUInt16LE(6, 32); head.writeUInt32LE(nFat, 44); head.writeUInt32LE(dirAt, 48);
+  head.writeUInt32LE(CUT, 56); head.writeUInt32LE(miniFat.length ? mfAt : END, 60); head.writeUInt32LE(secs(miniFat.length * 4), 64);
+  head.writeUInt32LE(nDif ? difAt : END, 68); head.writeUInt32LE(nDif, 72);
+  for (let i = 0; i < 109; i++) head.writeUInt32LE(i < nFat ? fatAt + i : FREE, 76 + i * 4);
+  const out = Buffer.alloc(SS + total * SS);
+  head.copy(out, 0);
+  for (const p of plan) p.what.copy(out, SS + p.at * SS);
+  for (let i = 0; i < fat.length; i++) out.writeUInt32LE(fat[i], SS + fatAt * SS + i * 4);
+  for (let d = 0; d < nDif; d++) {
+    const o = SS + (difAt + d) * SS; const per = SS / 4 - 1;
+    for (let i = 0; i < per; i++) { const f = 109 + d * per + i; out.writeUInt32LE(f < nFat ? fatAt + f : FREE, o + i * 4); }
+    out.writeUInt32LE(d + 1 < nDif ? difAt + d + 1 : END, o + per * 4);
+  }
+  return out;
+}
+
+function parseRecs(data) {
+  const out = [];
+  for (let off = 0; off + 4 <= data.length;) {
+    const h = data.readUInt32LE(off); off += 4;
+    let size = h >>> 20;
+    if (size === 0xfff) { if (off + 4 > data.length) throw new DocError(tr('한글 본문 구조가 손상되었습니다')); size = data.readUInt32LE(off); off += 4; }
+    if (off + size > data.length) throw new DocError(tr('한글 본문 구조가 손상되었습니다'));
+    out.push({ tag: h & 0x3ff, level: (h >>> 10) & 0x3ff, body: data.subarray(off, off + size) });
+    off += size;
+  }
+  return out;
+}
+function writeRecs(recs) {
+  const parts = [];
+  for (const r of recs) {
+    const n = r.body.length; const h = Buffer.alloc(n >= 0xfff ? 8 : 4);
+    h.writeUInt32LE(((r.tag & 0x3ff) | ((r.level & 0x3ff) << 10) | (Math.min(n, 0xfff) << 20)) >>> 0, 0);
+    if (n >= 0xfff) h.writeUInt32LE(n, 4);
+    parts.push(h, r.body);
+  }
+  return Buffer.concat(parts);
+}
+
+const PT = { HEADER: 66, TEXT: 67, SHAPE: 68, LINESEG: 69, RANGE: 70, CTRL: 71, LIST: 72 };
+// one-unit characters; every other code below 32 is a control taking 8 units
+const oneUnit = (c) => c >= 32 || c === 0 || c === 10 || c === 13 || (c >= 24 && c <= 31);
+const recEnd = (recs, i) => { let j = i + 1; while (j < recs.length && recs[j].level > recs[i].level) j++; return j; };
+// A paragraph: its header and the records under it.
+function paraAt(recs, i) {
+  const end = recEnd(recs, i); const p = { i, end, kids: {} };
+  for (let j = i + 1; j < end; j++) if (recs[j].level === recs[i].level + 1 && p.kids[recs[j].tag] == null) p.kids[recs[j].tag] = j;
+  const t = p.kids[PT.TEXT];
+  p.units = t != null ? Array.from({ length: recs[t].body.length >> 1 }, (_, k) => recs[t].body.readUInt16LE(k * 2)) : [13];
+  const sh = p.kids[PT.SHAPE] != null ? recs[p.kids[PT.SHAPE]].body : Buffer.alloc(0);
+  p.shapes = Array.from({ length: sh.length >> 3 }, (_, k) => [sh.readUInt32LE(k * 8), sh.readUInt32LE(k * 8 + 4)]);
+  const rg = p.kids[PT.RANGE] != null ? recs[p.kids[PT.RANGE]].body : Buffer.alloc(0);
+  p.ranges = Array.from({ length: Math.floor(rg.length / 12) }, (_, k) => [rg.readUInt32LE(k * 12), rg.readUInt32LE(k * 12 + 4), rg.readUInt32LE(k * 12 + 8)]);
+  p.hasCtrl = false;
+  for (let k = 0; k < p.units.length;) { if (oneUnit(p.units[k])) k++; else { p.hasCtrl = true; k += 8; } }
+  return p;
+}
+// The paragraph's text with one "\0" per control, and the unit where each character sits.
+function paraPlain(units) {
+  let s = ''; const at = [];
+  for (let k = 0; k < units.length;) {
+    const c = units[k];
+    if (c >= 32) { s += String.fromCharCode(c); at.push(k); k++; continue; }
+    s += '\u0000'; at.push(k); k += oneUnit(c) ? 1 : 8;
+  }
+  return { s, at };
+}
+// a value's units: line breaks kept (10), a tab becomes a space, other controls dropped
+const valueUnits = (v) => String(v).replace(/\r\n?/g, '\n').replace(/\t/g, ' ').replace(/[\u0000-\u0009\u000b-\u001f]/g, '').split('').map((ch) => ch.charCodeAt(0));
+// Units [u0, u1) become `put`; shapes and range tags follow the text.
+function paraSplice(p, u0, u1, put) {
+  const L = u1 - u0; const M = put.length; const d = M - L;
+  const map = (x) => (x <= u0 ? x : x >= u1 ? x + d : u0 + M);
+  p.units.splice(u0, L, ...put);
+  const inside = p.shapes.filter(([x]) => x > u0 && x < u1);
+  const keep = p.shapes.filter(([x]) => x <= u0 || x >= u1).map(([x, id]) => [map(x), id]);
+  if (inside.length && !p.shapes.some(([x]) => x === u1)) keep.push([u0 + M, inside[inside.length - 1][1]]);
+  keep.sort((a, b) => a[0] - b[0]);
+  p.shapes = keep.filter((s, k) => !(keep[k + 1] && keep[k + 1][0] === s[0])); // same place: the later one counts
+  p.shapes = p.shapes.filter(([x], k) => k === 0 || x < p.units.length);
+  p.ranges = p.ranges.map(([a, b, t]) => [map(a), map(b), t]);
+  p.changed = true;
+}
+// The edits for a changed paragraph, record by record (a paragraph that holds a table keeps
+// the table's records: only its own header, text, shapes, range tags and line layout change).
+function paraEdits(recs, p, flagFrom) {
+  const h = Buffer.from(recs[p.i].body); const lv = recs[p.i].level;
+  const flag = ((flagFrom != null ? flagFrom : h.readUInt32LE(0)) & 0x80000000) >>> 0;
+  h.writeUInt32LE((flag | p.units.length) >>> 0, 0);
+  if (h.length >= 18) { h.writeUInt16LE(p.shapes.length, 12); h.writeUInt16LE(p.ranges.length, 14); h.writeUInt16LE(0, 16); }
+  const text = Buffer.alloc(p.units.length * 2); p.units.forEach((u, k) => text.writeUInt16LE(u, k * 2));
+  const shape = Buffer.alloc(p.shapes.length * 8); p.shapes.forEach(([x, id], k) => { shape.writeUInt32LE(x, k * 8); shape.writeUInt32LE(id, k * 8 + 4); });
+  const range = Buffer.alloc(p.ranges.length * 12); p.ranges.forEach(([a, b, t], k) => { range.writeUInt32LE(a, k * 12); range.writeUInt32LE(b, k * 12 + 4); range.writeUInt32LE(t, k * 12 + 8); });
+  const one = (j, body) => ({ start: j, end: j + 1, recs: body ? [{ tag: recs[j].tag, level: recs[j].level, body }] : [] });
+  const out = [one(p.i, h)];
+  if (p.kids[PT.TEXT] == null) out.push({ start: p.i + 1, end: p.i + 1, recs: [{ tag: PT.TEXT, level: lv + 1, body: text }] });
+  else out.push(one(p.kids[PT.TEXT], text));
+  if (p.kids[PT.SHAPE] != null) out.push(one(p.kids[PT.SHAPE], shape));
+  if (p.kids[PT.RANGE] != null) out.push(one(p.kids[PT.RANGE], p.ranges.length ? range : null));
+  for (let j = p.i + 1; j < p.end; j++) if (recs[j].level === lv + 1 && recs[j].tag === PT.LINESEG) out.push(one(j, null));
+  return out;
+}
+// last place first; at one place the replacement before the insertion, so an inserted record lands in front
+const applyRecEdits = (recs, edits) => { edits.sort((a, b) => b.start - a.start || b.end - a.end); for (const e of edits) recs.splice(e.start, e.end - e.start, ...e.recs); return recs; };
+
+// Tables: every 'tbl ' control, its cells (LIST_HEADER at the level below) and their paragraphs.
+function hwpTables(recs) {
+  const tables = [];
+  for (let i = 0; i < recs.length; i++) {
+    const r = recs[i];
+    if (r.tag !== PT.CTRL || r.body.length < 4 || r.body.readUInt32LE(0) !== 0x74626c20) continue; // 'tbl '
+    const end = recEnd(recs, i); const cells = []; let c = null;
+    for (let j = i + 1; j < end; j++) {
+      const x = recs[j];
+      if (x.level !== r.level + 1) continue;
+      if (x.tag === PT.LIST && x.body.length >= 16) {
+        c = { li: j, col: x.body.readUInt16LE(8), row: x.body.readUInt16LE(10), cs: x.body.readUInt16LE(12) || 1, rs: x.body.readUInt16LE(14) || 1, paras: [] };
+        cells.push(c);
+      } else if (x.tag === PT.HEADER && c) c.paras.push(j);
+    }
+    for (const cell of cells) {
+      const ps = cell.paras.map((j) => paraAt(recs, j));
+      cell.text = ps.map((p) => paraText(Buffer.from(Uint16Array.from(p.units).buffer))).join(' ').replace(/\s+/g, ' ').trim();
+      cell.nested = ps.some((p) => p.hasCtrl);
+      cell.end = cell.paras.length ? ps[ps.length - 1].end : cell.li + 1;
+    }
+    tables.push({ cells });
+  }
+  return tables;
+}
+function hwpFillCells(recs, spec, rep) {
+  const edits = [];
+  for (const t of hwpTables(recs)) {
+    for (const [mode, map] of [['right', spec.cells], ['below', spec.below]]) {
+      for (const [label, value] of Object.entries(map || {})) {
+        const k = labelKey(label);
+        for (const c of t.cells) {
+          if (!k || labelKey(c.text) !== k) continue;
+          const target = t.cells.find((d) => (mode === 'right' ? d.row === c.row && d.col === c.col + c.cs : d.col === c.col && d.row === c.row + c.rs));
+          const r = (rep.cells[mode + ':' + label] = rep.cells[mode + ':' + label] || []);
+          if (!target || !target.paras.length) { r.push({ error: tr('옆(아래) 칸이 없습니다') }); continue; }
+          if (target.nested) { r.push({ error: tr('칸 안에 표나 그림이 있어 채우지 않았습니다') }); continue; }
+          if (edits.some((e) => e.li === target.li)) continue;
+          // the first paragraph gets the value in its first character shape; the others go
+          const p = paraAt(recs, target.paras[0]);
+          const last = paraAt(recs, target.paras[target.paras.length - 1]);
+          p.units = [...valueUnits(value), 13]; p.shapes = p.shapes.slice(0, 1); if (!p.shapes.length) p.shapes = [[0, 0]];
+          p.ranges = []; p.changed = true;
+          const lh = Buffer.from(recs[target.li].body); lh.writeInt16LE(1, 0);
+          edits.push({ li: target.li, start: target.li, end: target.li + 1, recs: [{ tag: PT.LIST, level: recs[target.li].level, body: lh }] });
+          edits.push(...paraEdits(recs, p, recs[last.i].body.readUInt32LE(0)));
+          if (target.paras.length > 1) edits.push({ start: p.end, end: target.end, recs: [] });
+          r.push({ was: target.text, now: String(value) });
+        }
+      }
+    }
+  }
+  return applyRecEdits(recs, edits);
+}
+function hwpReplace(recs, pairs, rep) {
+  if (!pairs.length) return recs;
+  const edits = [];
+  for (let i = 0; i < recs.length; i++) {
+    if (recs[i].tag !== PT.HEADER) continue;
+    const p = paraAt(recs, i);
+    for (const [from, to] of pairs) {
+      if (!from || /[\u0000-\u001f]/.test(from)) continue;
+      let at = 0;
+      for (let guard = 0; guard < 1000; guard++) {
+        const { s, at: pos } = paraPlain(p.units);
+        const k = s.indexOf(from, at); if (k < 0) break;
+        paraSplice(p, pos[k], pos[k + from.length - 1] + 1, valueUnits(to));
+        rep.replaced[from] = (rep.replaced[from] || 0) + 1; at = k + to.length;
+      }
+    }
+    if (p.changed) edits.push(...paraEdits(recs, p));
+  }
+  return applyRecEdits(recs, edits);
+}
+async function fillHwp(buf, spec) {
+  const cfb = cfbOpen(buf);
+  const head = cfb.get('/FileHeader');
+  if (!head || !head.subarray(0, 17).toString('latin1').startsWith('HWP Document File')) throw new DocError(tr('한글(HWP 5.0) 문서가 아닙니다'));
+  const flags = head.readUInt32LE(36);
+  if (flags & 0x2) throw new DocError(tr('암호가 걸린 한글 문서는 채울 수 없습니다'));
+  if (flags & 0x4) throw new DocError(tr('배포용(복사 방지) 한글 문서는 채울 수 없습니다'));
+  if (flags & 0x10) throw new DocError(tr('문서보안(DRM)이 걸린 한글 문서는 채울 수 없습니다'));
+  const { paths } = cfb.raw;
+  const sections = cfb.list().filter((p) => /^\/bodytext\/section\d+$/.test(p));
+  if (!sections.length) throw new DocError(tr('한글 문서에서 본문을 찾지 못했습니다'));
+  const pairs = Object.entries(spec.replace || {}).map(([a, b]) => [String(a), String(b)]);
+  const rep = { cells: {}, replaced: {}, missing: [] };
+  const swap = new Map();
+  for (const s of sections) {
+    let data = cfb.get(s);
+    if (flags & 0x1) {
+      try { data = zlib.inflateRawSync(data, { maxOutputLength: MAX_STREAM }); } catch (e) { throw new DocError(tr('한글 본문 압축을 풀지 못했습니다') + ': ' + e.message); }
+    }
+    const before = writeRecs(parseRecs(data));
+    if (!before.equals(data)) throw new DocError(tr('한글 본문 구조를 알 수 없어 채우지 않았습니다'));
+    const out = writeRecs(hwpReplace(hwpFillCells(parseRecs(data), spec, rep), pairs, rep));
+    if (out.equals(data)) continue;
+    swap.set(paths.get(s), flags & 0x1 ? zlib.deflateRawSync(out) : out);
+  }
+  for (const [mode, map] of [['right', spec.cells], ['below', spec.below]]) for (const k of Object.keys(map || {})) if (!rep.cells[mode + ':' + k] || !rep.cells[mode + ':' + k].some((r) => !r.error)) rep.missing.push((mode === 'below' ? tr('아래 칸 ') : tr('칸 ')) + k);
+  for (const [a] of pairs) if (!rep.replaced[a]) rep.missing.push(tr('글자 ') + a);
+  return { buf: swap.size ? cfbWrite(cfb, swap) : null, report: rep };
+}
+
 async function fillHwpx(buf, spec = {}) {
-  if (buf.subarray(0, 8).equals(CFB_SIG)) throw new DocError(tr('HWP(옛 형식) 파일은 채울 수 없습니다. 한컴 앱에서 "다른 이름으로 저장 → HWPX"로 저장한 파일을 쓰세요'));
+  if (buf.subarray(0, 8).equals(CFB_SIG)) return fillHwp(buf, spec);
   if (!(buf.length >= 4 && buf.readUInt32LE(0) === 0x04034b50)) throw new DocError(tr('한글(HWPX) 문서가 아닙니다. 문서보안(DRM)으로 암호화된 파일일 수 있습니다'));
   const entries = zipEntries(buf);
   const sections = entries.filter((e) => /^Contents\/section\d+\.xml$/i.test(e.name));
@@ -516,4 +784,4 @@ async function fillHwpx(buf, spec = {}) {
   return { buf: changed ? zipWrite(entries) : null, report: rep };
 }
 
-module.exports = { textOf, tidy, fillHwpx, DocError, _internal: { cfbOpen, zipOpen, sectionLines, hwpxLines, paraText, zipEntries, crc32 } };
+module.exports = { textOf, tidy, fillHwpx, DocError, _internal: { cfbOpen, cfbWrite, parseRecs, writeRecs, zipOpen, sectionLines, hwpxLines, paraText, zipEntries, crc32 } };
