@@ -679,7 +679,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
   // every file back as it was; returns the ones that are not
   // A dropped line is tried again for a few seconds before giving up.
   // (a phone moving from Wi-Fi to LTE or through a tunnel takes 10-30 s)
-  const listRetry = async () => { const until = Date.now() + RETRY.ms; for (;;) { try { return await listAll(); } catch (e) { if (Date.now() >= until || !(e.extra && e.extra.network)) throw e; await new Promise((r) => setTimeout(r, 3000)); } } };
+  const listRetry = async () => { const until = Date.now() + RETRY.ms; for (;;) { try { return await listAll(); } catch (e) { if (Date.now() >= until || !(e.extra && e.extra.network)) throw e; await new Promise((r) => setTimeout(r, 1000)); } } };
   const rollback = async (bakOf) => {
     const now = await listRetry().catch(() => null);
     if (!now) return items.filter((it) => it.had);

@@ -198,7 +198,7 @@ function addToolResult(block, ts) {
   card.dataset.end = String(ts || Date.now());
   finishTool(card, block.is_error ? tr('오류') : tr('완료'));
   if (!block.is_error) afterToolEdit(card, ts);
-  if (block.is_error) autoDenied(card, text); // the auto mode's safety check said no: say so, offer to decide
+  if (block.is_error) autoDenied(card, text, ts); // the auto mode's safety check said no: say so, offer to decide
   if (isSubagent(card.dataset.name) && !block.is_error) {
     for (const r of card.querySelectorAll('.sub-step.running')) r.classList.remove('running');
     const rep = subagentReport(text);
@@ -576,7 +576,7 @@ function onClaude(m, ts) {
   }
   if (m.type === 'result') {
     setStatus('idle');
-    autoRestore();
+    autoRestore(ts);
     const secs = m.duration_ms ? tr('{s}초', { s: (m.duration_ms / 1000).toFixed(1) }) : '';
     const c = ctxInfo();
     const extra = (c ? ' · ' + tr('컨텍스트 {k} ({p}%)', { k: c.k, p: c.pct }) : '') + (typeof m.total_cost_usd === 'number' && m.total_cost_usd > 0 ? ' · ' + tr('누적 API 환산 ${c}', { c: m.total_cost_usd.toFixed(2) }) : '');
@@ -676,12 +676,14 @@ async function renderHistory(id) {
   if (id !== state.sessionId) return;
   if (!hist.found || !hist.items.length) { sys(tr('이전 대화 기록이 없습니다')); return; }
   if (hist.total > hist.items.length) sys(tr('앞의 {n}개 항목은 생략했습니다', { n: hist.total - hist.items.length }));
+  state.histReplay = true; // old steps: what happened, no live buttons
   for (const it of hist.items) {
     if (it.t === 'user') log().append(userBubble(it.text, { id: it.id }));
     else if (it.t === 'text') log().append(h('div', { class: 'msg assistant' }, renderMarkdown(it.text)));
     else if (it.t === 'tool_use') addToolCard({ id: it.id, name: it.name, input: it.input }, it.ts);
     else if (it.t === 'tool_result') addToolResult({ tool_use_id: it.toolUseId, content: it.text, is_error: it.isError }, it.ts);
   }
+  state.histReplay = false;
   for (const card of state.toolCards.values()) if (card.classList.contains('running')) finishTool(card, tr('결과 없음'));
   log().append(h('div', { class: 'divider' }, tr('여기부터 이어서')));
   scrollDown(true);
@@ -723,6 +725,8 @@ async function openStream(id) {
     return;
   }
   if (id !== state.sessionId) return;
+  // events from before this moment are a replay (page reloaded, session reopened), not news
+  if (!state.lastSeq) state.streamFrom = Date.now();
   const es = new EventSource(`/api/sessions/${id}/events?${q({ since: state.lastSeq, ticket })}`);
   es.onopen = () => {
     const back = state.reconnectNoted || state.restoreNoted || state.streamDropped; // after a break: maybe a new bridge

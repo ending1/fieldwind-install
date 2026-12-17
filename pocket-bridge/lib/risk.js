@@ -18,6 +18,8 @@ const BASH_RULES = [
   [/\brm\s+(-\w*[rRf]\w*|--recursive|--force)\b/, '파일·폴더 삭제 (rm -r/-f)'],
   [/\b(find)\b[^;&|]*\s(-delete|-exec\s+rm)\b/, '찾은 파일 일괄 삭제'],
   [/\b(curl|wget)\b[^;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/, '내려받은 스크립트를 바로 실행'],
+  // a program in a temporary folder is usually one just downloaded (get-pip.py and the like)
+  [/\b(python[\d.]*|node|bash|sh|zsh|perl|ruby|php)\s+(-\S+\s+)*['"]?\/(tmp|var\/tmp|dev\/shm)\//, '임시 폴더의 프로그램 실행 (방금 받은 파일일 수 있음)'],
   [/\b(mkfs(\.\w+)?|fdisk|parted)\b|\bdd\s+[^;&|]*\bof=/, '디스크에 직접 쓰기'],
   [/\b(chmod|chown)\s+(-\w*R\w*|--recursive)\b/, '권한·소유자 일괄 변경'],
   [/\b(kill|pkill|killall)\b/, '프로세스 종료'],

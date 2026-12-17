@@ -48,7 +48,7 @@ function renderEasyRow() {
 
 const EASY_STARTS = [
   { icon: '🗳', name: '회식 투표 집계표 (주최자용)', folder: '회식투표', prompt: '회식 투표 집계표를 만들어 줘. 동료들이 카카오톡으로 보낸 답을 주최자인 내가 받아 적는 용도야. 휴대폰에서 바로 열리는 HTML 파일 하나(index.html)로, 서버 없이 동작하게. 후보 장소와 날짜를 적어 두고, 사람 이름과 고른 후보를 넣으면 후보별 표 수와 1등을 보여 주고, 이 브라우저에 저장해 줘. 결과를 카카오톡에 붙여 넣을 수 있게 글로 복사하는 버튼도 넣어 줘. 다 만들면 어떻게 여는지 쉬운 말로 알려 줘.' },
-  { icon: '📊', name: '근태 엑셀 정리', folder: '근태정리', prompt: '월별 근태 파일을 정리하는 파이썬 프로그램을 만들어 줘. 엑셀 파일(.xlsx)이나 CSV 파일을 이 폴더에 넣으면, 사람별 지각·조퇴·결근 횟수를 세어 새 엑셀 파일(.xlsx)로 저장해 줘. 엑셀을 읽는 데 필요한 것(openpyxl)은 네가 설치해 줘. 연습용 예시 파일도 하나 만들어 주고, 실행 방법을 쉬운 말로 알려 줘.' },
+  { icon: '📊', name: '근태 엑셀 정리', folder: '근태정리', prompt: '월별 근태 파일을 정리하는 파이썬 프로그램을 만들어 줘. 엑셀 파일(.xlsx)이나 CSV 파일을 이 폴더에 넣으면, 사람별 지각·조퇴·결근 횟수를 세어 새 엑셀 파일(.xlsx)로 저장해 줘. 엑셀을 읽는 데 필요한 것(openpyxl)은 네가 설치해 주고, 설치가 안 되면 CSV 파일(엑셀에서 열림)로 결과를 만들어 줘. 연습용 예시 파일도 하나 만들어 주고, 실행 방법을 쉬운 말로 알려 줘.' },
   { icon: '🗂', name: '스캔 파일 이름 바꾸기', folder: '파일이름', prompt: '이 폴더에 넣은 스캔 파일(PDF, JPG)의 이름을 "날짜_원래이름" 형식으로 바꾸는 파이썬 프로그램을 만들어 줘. 그냥 실행하면 바뀔 이름 목록만 보여 주고, --yes를 붙여 실행하면 실제로 바꾸게 해 줘. 연습용 빈 파일 몇 개로 시험해 보고, 사용법을 쉬운 말로 알려 줘.' },
   { icon: '✅', name: '나만의 할 일 앱', folder: '할일', prompt: '나만 쓰는 할 일 목록 웹 페이지를 HTML 파일 하나(index.html)로 만들어 줘. 할 일 추가, 완료 표시, 삭제가 되고, 내용은 이 브라우저에 저장되게. 휴대폰에서 누르기 쉽게 큼직하게. 다 만들면 어떻게 여는지 쉬운 말로 알려 줘.' },
 ];
@@ -64,6 +64,7 @@ const EASY_CLAUDE_MD = `# 이 폴더에서 일하는 방법
   \`# 실행 버튼: 목록만 보기= | 실제로 바꾸기=--yes\`
   (버튼 이름=덧붙일 말, | 로 구분, 덧붙일 말이 없으면 = 뒤를 비움)
 - 필요한 부품(pip 패키지 등)은 직접 설치하고, 무엇을 설치했는지 한 줄로 알려 주세요.
+- 부품 설치 도구(pip 등)가 없으면 인터넷에서 설치 프로그램을 받아 실행하지 마세요. 먼저 부품 없이 되는 방법으로 만드세요(예: 엑셀 대신 엑셀에서 열리는 CSV, 파이썬 기본 기능만 쓰기). 휴대폰(Termux)이면 \`pkg install python-pip\` 같은 그 기기의 공식 설치 방법을 쓰세요.
 - 자동 안전장치가 작업을 막으면 설정이나 터미널 이야기를 하지 말고, 무엇이 왜 막혔는지 쉬운 말로 알려 주세요. 사용자는 앱의 "직접 확인하고 허용하기" 버튼으로 한 번만 허용할 수 있습니다. 허용 없이 할 수 있는 다른 방법이 있으면 그것부터 해 주세요.
 - 명령은 한 번에 하나씩 실행하세요 (; && | 로 여러 개를 잇지 마세요). 사용자가 승인 카드에서 무엇을 하는지 알아볼 수 있어야 합니다.
 `;
@@ -300,7 +301,8 @@ function easyBashSummary(c, i) {
       const run = /\b(?:python3?|node|bash)\s+(['"]?)([^\s'";&|]+\.(?:py|js|mjs|sh))\1/.exec(c);
       // a program outside the work folder (e.g. downloaded to /tmp) is not one Claude made here
       const cwd = String(state.sessionCwd || '').replace(/\/$/, '');
-      if (run && run[2].startsWith('/') && !(cwd && run[2].startsWith(cwd + '/'))) return tr('작업 폴더 밖의 프로그램을 실행하려고 합니다: {f}', { f: run[2].slice(0, 80) });
+      if (run && /(^|\/)get-pip\.py$/.test(run[2])) return tr('인터넷에서 받은 "pip(부품 설치 도구) 설치 프로그램"을 실행하려고 합니다. 이 컴퓨터에 바로 설치됩니다. 출처를 모르거나 꼭 필요한지 모르겠으면 거부하세요: {f}', { f: run[2].slice(0, 80) });
+      if (run && run[2].startsWith('/') && !(cwd && run[2].startsWith(cwd + '/'))) return tr('작업 폴더 밖의 프로그램을 실행하려고 합니다 (방금 인터넷에서 받은 파일일 수 있습니다). 무엇인지 모르면 거부하세요: {f}', { f: run[2].slice(0, 80) });
       if (run) return tr('만든 프로그램을 시험 실행하려고 합니다: {f}', { f: baseNm(run[2]) });
       if (/^\s*(mkdir|cp|mv|ls|cat|head|tail|touch|wc)\b/.test(c)) return tr('파일·폴더를 살펴보거나 정리하려고 합니다');
       const d = String(i.description || '');
@@ -317,39 +319,65 @@ const EASY_ERR = {
 // A line for an error: plain words, the original folded under 자세히.
 // The auto mode's safety check (a classifier) refused a step: no approval card comes, so the
 // user could not say yes. Say what was stopped and offer to decide once: the mode goes to
-// "편집 자동 승인" (commands are asked), Claude is asked to try again, and "자동" comes back when
-// that turn ends.
+// "수동" (every step asked, file saves too), Claude is asked to try that step again, and "자동"
+// comes back when that turn of that session ends, if the mode is still the one set here.
+// Steps from the saved history (or replayed old events) get the notice without the button.
 const AUTO_DENIED = /denied by the Claude Code auto mode classifier/i;
 const AUTO_WHY = { 'Undermining Oversight': '받은 프로그램을 확인 없이 실행하려 함', 'Data Exfiltration': '자료를 바깥으로 보내려 함', 'Destructive Action': '되돌리기 어려운 삭제·변경', 'Credential Access': '비밀번호·키에 접근하려 함' };
-function autoDenied(card, text) {
+const AUTO_FRESH_MS = 10 * 60 * 1000;
+function autoDenied(card, text, ts) {
   if (!AUTO_DENIED.test(text) || card.autoDenied) return;
   card.autoDenied = true;
   const why = (/Reason:\s*\[([^\]]+)\]/.exec(text) || [])[1] || '';
   const i = card.toolInput || {};
-  const what = String(i.command || i.file_path || i.url || toolSummary(card.dataset.name, i) || '').slice(0, 300);
-  const sum = easyOn() ? easyPermSummary({ toolName: card.dataset.name, input: i }) : card.dataset.name + ': ' + what;
-  const reason = why ? ' (' + (AUTO_WHY[why] ? tr(AUTO_WHY[why]) : why) + ')' : '';
-  log().append(h('div', { class: 'sys auto-denied' }, '🛡 ' + tr('자동 안전장치가 이 작업을 막았습니다') + reason + ': ' + sum + ' ',
-    h('button', { class: 'btn small', onclick: () => allowDeniedOnce(what) }, tr('직접 확인하고 허용하기'))));
+  const raw = String(i.command || i.file_path || i.url || toolSummary(card.dataset.name, i) || '').slice(0, 300);
+  const sum = easyOn() ? easyPermSummary({ toolName: card.dataset.name, input: i }) : card.dataset.name + ': ' + raw;
+  const reason = AUTO_WHY[why] ? tr(AUTO_WHY[why]) : easyOn() ? tr('위험할 수 있는 작업') : why;
+  const live = !state.histReplay && (!ts || (Date.now() - ts < AUTO_FRESH_MS && ts >= (state.streamFrom || 0) - 1000)) && state.status !== 'exited';
+  const btn = live ? h('button', { class: 'btn small' }, tr('직접 확인하고 허용하기')) : null;
+  if (btn) btn.onclick = () => allowDeniedOnce(btn, raw, sum);
+  log().append(h('div', { class: 'sys auto-denied' }, '🛡 ' + tr('자동 안전장치가 이 작업을 막았습니다') + (reason ? ' (' + reason + ')' : '') + ': ' + sum + ' ', btn));
   scrollDown();
 }
-async function allowDeniedOnce(what) {
+async function allowDeniedOnce(btn, raw, sum) {
   if (state.status === 'busy') { toast(tr('Claude가 지금 일하는 중입니다. 끝난 뒤 다시 눌러 주세요')); return; }
   if (!state.sessionId || state.status === 'exited') { toast(tr('세션이 끝났습니다')); return; }
+  // easy mode: the plain words; the command itself is on the card that comes
+  const what = easyOn() ? sum : raw;
   if (!confirm(tr('자동 안전장치가 위험할 수 있다고 본 작업입니다.\n\n{c}\n\nClaude에게 다시 시도하게 하고, 이번에는 승인 카드가 뜹니다. 카드에서 내용을 보고 직접 허용하거나 거부하세요. 잘 모르겠으면 개발을 아는 사람에게 먼저 물어보세요.\n\n계속할까요?', { c: what }))) return;
-  if ((state.cur && state.cur.permissionMode) === 'auto') {
-    if (await applySetting({ permissionMode: 'acceptEdits' }) === false) return;
-    state.autoRestore = true;
+  btn.disabled = true;
+  const sid = state.sessionId;
+  const was = state.cur && state.cur.permissionMode;
+  if (was === 'auto') {
+    if (await applySetting({ permissionMode: 'manual' }) === false) { btn.disabled = false; return; }
+    prefs.mode = 'auto'; savePrefs(); // this session only: new sessions still start in "자동"
+    sys(tr('이번 한 번은 "수동" 모드로 바꿔 모든 작업을 묻습니다. 끝나면 "자동"으로 돌려 놓습니다.'));
   }
-  const inp = $('#input'); const draft = inp.value;
-  inp.value = tr('방금 자동 안전장치에 막힌 작업을 다시 시도해 줘: {c}\n이번에는 내가 승인 카드에서 직접 결정할게. 다른 작업은 하지 마.', { c: what });
+  // only the request goes: the draft and any attachments stay for the user's own message
+  const inp = $('#input'); const draft = inp.value; const kept = attach.items;
+  attach.items = [];
+  const msg = tr('방금 자동 안전장치에 막힌 작업을 다시 시도해 줘: {c}\n이번에는 내가 승인 카드에서 직접 결정할게. 다른 작업은 하지 마.', { c: raw });
+  inp.value = msg;
+  const sentAt = Date.now();
   await send();
-  if (draft && !inp.value) { inp.value = draft; autosize(); }
+  const sent = inp.value !== msg;
+  attach.items = kept.concat(attach.items); renderAttach();
+  inp.value = draft; autosize();
+  if (!sent) { // not sent: everything as it was
+    btn.disabled = false;
+    if (was === 'auto') await applySetting({ permissionMode: 'auto' });
+    return;
+  }
+  btn.textContent = tr('다시 시도를 요청함');
+  if (was === 'auto') state.autoRestore = { sid, after: sentAt };
 }
-// the turn that retried has ended: back to "자동"
-async function autoRestore() {
-  if (!state.autoRestore) return;
-  state.autoRestore = false;
+// The turn that retried (in that session, ended after the request) is over: back to "자동",
+// unless the user picked another mode meanwhile.
+async function autoRestore(ts) {
+  const r = state.autoRestore;
+  if (!r || r.sid !== state.sessionId || (ts && ts < r.after)) return;
+  state.autoRestore = null;
+  if ((state.cur && state.cur.permissionMode) !== 'manual') return;
   if (await applySetting({ permissionMode: 'auto' }) !== false) sys(tr('그 작업이 끝나 다시 "자동" 모드로 돌려 놓았습니다.'));
 }
 
