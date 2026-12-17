@@ -352,11 +352,13 @@ function addPermCard(p) {
   // "Allow from now on": the choices open under the buttons.
   const choices = p.toolName === 'AskUserQuestion' || p.toolName === 'ExitPlanMode' ? [] : alwaysChoices(p);
   const list = h('div', { class: 'always-list hidden' }, ...choices.map((c) => h('button', { class: 'opt-row', onclick: () => answer('allow', { always: { scope: c.scope, index: c.index } }) },
-    h('span', { class: 'check' }, '✓'), h('div', { class: 'grow' }, h('div', { class: 'main' }, c.label), c.sub ? h('div', { class: 'sub' }, c.sub) : null))));
+    h('span', { class: 'check' }, '✓'), h('div', { class: 'grow' }, h('div', { class: 'main' }, easyOn() ? (c.scope === 'folder' ? tr('이 폴더에서는 다시 묻지 않기') : tr('이번 대화에서는 다시 묻지 않기')) : c.label), c.sub && !easyOn() ? h('div', { class: 'sub' }, c.sub) : null))));
   if (choices.length) actions.append(h('button', { class: 'btn', onclick: () => list.classList.toggle('hidden') }, tr('계속 허용…')));
   actions.append(h('button', { class: 'btn danger', onclick: () => answer('deny') }, tr('거부')));
-  const card = h('div', { class: 'perm' + (p.risk ? ' risky' : '') }, h('h4', null, tr('승인 요청') + ' · ' + p.toolName), p.risk ? h('div', { class: 'risk' }, '⚠ ' + p.risk) : null,
-    h('div', { class: 'detail' }, permDetail(p)), actions, choices.length ? list : null);
+  const easy = easyOn() && p.toolName !== 'ExitPlanMode' && p.toolName !== 'AskUserQuestion';
+  const card = h('div', { class: 'perm' + (p.risk ? ' risky' : '') }, h('h4', null, tr('승인 요청') + ' · ' + (easyOn() ? toolLabel(p.toolName) : p.toolName)), p.risk ? h('div', { class: 'risk' }, '⚠ ' + p.risk) : null,
+    easy ? h('div', { class: 'easy-sum' }, easyPermSummary(p)) : null,
+    easy ? h('details', { class: 'detail easy-detail' }, h('summary', null, tr('자세히 보기')), permDetail(p)) : h('div', { class: 'detail' }, permDetail(p)), actions, choices.length ? list : null);
   // Keyboard (wide screens): Y allows, N denies the oldest open request.
   // AskUserQuestion needs a choice first, so Y does not answer it.
   card.answer = answer; card.simple = p.toolName !== 'AskUserQuestion'; card.toolUseId = p.toolUseId;
@@ -428,9 +430,15 @@ function onEvent(e) {
     case 'stderr':
       if (/dangerously-skip-permissions cannot be used with root/.test(e.text)) {
         sys(tr('모든 권한 허용 모드는 Claude가 root 계정에서 거부합니다. 권한 모드에서 실행 계정을 일반 사용자로 고른 뒤 새 세션을 시작하세요.'), 'err');
-      } else if (e.text.trim()) sys(e.text.trim().slice(0, 500), 'err');
+      } else if (e.text.trim()) {
+        if (easyOn()) { log().append(easyErrorLine(tr('Claude 쪽에서 알림이 왔습니다. 대부분 그대로 두어도 됩니다.'), e.text.trim().slice(0, 2000))); scrollDown(); }
+        else sys(e.text.trim().slice(0, 500), 'err');
+      }
       break;
-    case 'bridge_error': sys(tr('브리지 오류') + ': ' + e.message, 'err'); break;
+    case 'bridge_error':
+      if (easyOn()) { log().append(easyErrorLine(tr('문제가 생겼습니다. 다시 보내 보거나, 메뉴의 상태 점검을 눌러 보세요.'), e.message)); scrollDown(); }
+      else sys(tr('브리지 오류') + ': ' + e.message, 'err');
+      break;
     case 'bridge_warning': sys(e.message); break;
     case 'claude': onClaude(e.data, e.ts); break;
     default: break;
@@ -479,7 +487,8 @@ function onClaude(m, ts) {
     const secs = m.duration_ms ? tr('{s}초', { s: (m.duration_ms / 1000).toFixed(1) }) : '';
     const c = ctxInfo();
     const extra = (c ? ' · ' + tr('컨텍스트 {k} ({p}%)', { k: c.k, p: c.pct }) : '') + (typeof m.total_cost_usd === 'number' && m.total_cost_usd > 0 ? ' · ' + tr('누적 API 환산 ${c}', { c: m.total_cost_usd.toFixed(2) }) : '');
-    if (m.subtype !== 'success' || m.is_error) sys(tr('오류로 끝남 ({kind})', { kind: m.subtype }) + ' ' + secs + extra, 'err');
+    if ((m.subtype !== 'success' || m.is_error) && easyOn()) { log().append(easyErrorLine(tr(EASY_ERR[m.subtype] || '작업이 끝나지 못했습니다. "다시 해 줘"라고 보내 보세요.'), m.subtype + (typeof m.result === 'string' ? '\n' + m.result.slice(0, 1500) : ''))); scrollDown(); }
+    else if (m.subtype !== 'success' || m.is_error) sys(tr('오류로 끝남 ({kind})', { kind: m.subtype }) + ' ' + secs + extra, 'err');
     else sys(tr('완료') + ' · ' + secs + extra);
     if (c && c.pct >= 70 && !state.compactOffered) {
       state.compactOffered = true;
@@ -613,7 +622,7 @@ async function openStream(id) {
     if (e.status === 503 && e.body && e.body.restoring) {
       if (!state.restoreNoted) { sys(tr('브리지가 다시 시작되어 이 대화를 여는 중…')); state.restoreNoted = true; }
     } else {
-      if (!state.reconnectNoted) { sys(tr('브리지 연결 대기 중…') + ' (' + e.message + ')', 'err'); state.reconnectNoted = true; state.downSince = Date.now(); }
+      if (!state.reconnectNoted) { if (easyOn()) sys(tr('앱이 휴대폰의 작업 프로그램(브리지)에 다시 연결하는 중입니다. 잠시 기다려 주세요.'), 'err'); else sys(tr('브리지 연결 대기 중…') + ' (' + e.message + ')', 'err'); state.reconnectNoted = true; state.downSince = Date.now(); }
       reviveBridge();
     }
     state.reconnectTimer = setTimeout(() => openStream(id), 3000);

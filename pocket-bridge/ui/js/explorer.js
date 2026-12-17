@@ -151,6 +151,8 @@ function fxItemMenu(e) {
   const isDir = fxIsDir(e); const full = fxJoin(fx.path, e.name);
   return fxItems(e.name, isDir ? tr('폴더') : fxSize(e.size), [
     { label: tr('열기'), fn: () => { fxClearSel(); if (isDir) openDir(full); else openFile(full, e.size); } },
+    !isDir && canView(full) ? { label: tr('보기'), sub: tr('만든 페이지를 앱 안 브라우저로 엽니다'), fn: () => { fxClearSel(); viewFile(full); } } : null,
+    !isDir && canRun(full) ? { label: tr('실행'), sub: tr('이 프로그램을 실행하고 결과를 보여 줍니다'), fn: () => { fxClearSel(); runFile(full); } } : null,
     !isDir ? { label: NATIVE ? tr('다른 앱으로 열기') : tr('내려받기'), fn: () => openExternal(full) } : null,
     { label: tr('공유'), sub: isDir ? tr('zip으로 묶어 카카오톡, 메일 같은 앱으로 보냅니다') : tr('카카오톡, 메일 같은 앱으로 보냅니다'), keep: isDir, fn: () => fxShare([full]) },
     !isDir ? { label: tr('로그로 보기'), sub: tr('끝부분부터 보고, 새 줄을 따라가고, 전체에서 찾습니다'), fn: () => { fxClearSel(); openLog(full); } } : null,

@@ -493,6 +493,7 @@ Choose extra developer tools (several with commas, e.g. 1,3)
   5) Java 8 + compiling for Java 6 (for older projects, about 170MB)
   0) Nothing extra
 (JavaScript and TypeScript come with Node.js, and Python/JS/TS code completion is included)
+New to programming and want small tools like spreadsheet cleanups: 3. Not sure: just Enter (you can add later in the app)
 EOF
   else cat >/dev/tty <<'EOF'
 
@@ -505,6 +506,7 @@ EOF
   5) Java 8 + Java 6용 컴파일 (예전 프로젝트용, 약 170MB)
   0) 추가 없음
 (JavaScript·TypeScript는 Node.js로 기본 설치되고, Python·JS·TS 코드 자동완성도 기본으로 들어갑니다)
+개발이 처음이고 엑셀 정리 같은 작은 프로그램을 만들려면 3, 잘 모르겠으면 그냥 Enter (나중에 앱에서 추가 가능)
 EOF
   fi
   printf '%s [0]: ' "$(L 번호 Number)" >/dev/tty

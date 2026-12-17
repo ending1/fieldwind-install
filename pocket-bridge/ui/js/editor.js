@@ -588,7 +588,8 @@ function toolActions(name, input, getCard) {
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
   return h('div', { class: 'tool-actions hidden' },
     h('button', { class: 'btn small', onclick: stop(() => showToolChange(getCard())) }, tr('변경 보기')),
-    h('button', { class: 'btn small', onclick: stop(() => { openFiles(true); openFile(input.file_path); }) }, tr('파일 열기')));
+    h('button', { class: 'btn small', onclick: stop(() => { openFiles(true); openFile(input.file_path); }) }, tr('파일 열기')),
+    ...(typeof viewRunButtons === 'function' ? viewRunButtons(input.file_path, true) : []));
 }
 
 // After Claude's Edit/Write succeeded: show the buttons, and in a live session keep the
@@ -664,6 +665,8 @@ function edMoreSheet() {
     t.ed.setExecLine && debuggable(t.path) ? row(tr('디버그 실행'), dbgLive() ? tr('디버깅 중 · 끝내고 새로 시작') : tr('Python · 줄 번호를 누르면 중단점'), () => { closeSheet(); openDebugStart(t); }) : null,
     row(tr('줄 이동'), null, () => { closeSheet(); if (t.showingDiff) toggleDiff(t); t.ed.gotoLine(); }, 'Ctrl+Alt+G'),
     row(tr('빌드·실행…'), tr('mvn, ant, gradle, npm … 출력의 파일:줄을 누르면 그 줄로'), () => { closeSheet(); openBuildMenu(t.path.replace(/\/[^/]*$/, '')); }),
+    canView(t.path) ? row(tr('보기'), tr('만든 페이지를 앱 안 브라우저로 엽니다'), () => { closeSheet(); viewFile(t.path); }) : null,
+    canRun(t.path) ? row(tr('실행'), tr('이 프로그램을 실행하고 결과를 보여 줍니다'), () => { closeSheet(); runFile(t.path); }) : null,
     row(tr('이 파일의 기록'), tr('SVN/git 로그, 누르면 그 리비전의 차이'), () => { closeSheet(); vcsLog(t.path); }),
     row(tr('저장소 버전과 비교'), tr('SVN BASE / git HEAD 대비 지금 내용 (Claude가 명령으로 바꾼 것도)'), () => { closeSheet(); vcsCompareTab(t); }),
     h('div', { class: 'sheet-sep' }),

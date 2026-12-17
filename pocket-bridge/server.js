@@ -35,6 +35,7 @@ const Zip = require('./lib/zip');
 const LogView = require('./lib/logview');
 const Vcs = require('./lib/vcs');
 const Guard = require('./lib/guard');
+const View = require('./lib/view');
 const Remote = require('./lib/remote');
 const Build = require('./lib/build');
 const History = require('./lib/history');
@@ -52,7 +53,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.48.1';
+const VERSION = '0.49.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -948,6 +949,7 @@ async function handle(req, res) {
   // --- models and plan usage
   if (method === 'GET' && url.pathname === '/api/models') return sendJson(res, 200, { models: Models.MODELS });
   if (method === 'GET' && url.pathname === '/api/commands') return sendJson(res, 200, { commands: COMMANDS });
+  if (method === 'POST' && url.pathname === '/api/view') return sendJson(res, 200, await View.viewUrl((await readJson(req)).path));
   // Claude Code's own files for /memory, /permissions, /hooks, /agents (opened in the editor).
   if (method === 'GET' && url.pathname === '/api/claude-files') {
     const cwd = await safePath(url.searchParams.get('cwd') || CONFIG.defaultCwd);
@@ -1254,6 +1256,7 @@ initRoots().then(() => {
     log(`pocket-bridge ${VERSION} (${NATIVE ? 'native Termux' : 'proot Ubuntu'}) listening on http://${CONFIG.host}:${CONFIG.port}`);
     log('roots:', ROOTS.join(', '), '| token file:', TOKEN_FILE);
     if (CONFIG.restore) restoreSessions().catch((e) => log('restore:', e.message));
+    View.start(); // pages Claude made, on port + 1
   });
 });
 

@@ -492,6 +492,19 @@ body.wide .sym-row:hover { background: var(--panel2); }
 .rm-pub { white-space: pre-wrap; word-break: break-all; font-size: 11px; margin: 4px 10px; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; user-select: all; }
 .plan-md { max-height: 55vh; overflow: auto; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .ctx-mini { margin-left: 8px; font-size: 11px; opacity: .75; }
+.easy-ask { margin: 18px 16px 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel, #1e2226); text-align: left; }
+.easy-ask .main { font-weight: 700; font-size: 16px; margin-bottom: 6px; } .easy-ask .sub { font-size: 13px; opacity: .85; }
+.easy-ask-btns { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.easy-title { margin: 10px 14px 6px; font-weight: 700; text-align: left; }
+.easy-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 0 12px; }
+.easy-card { display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel, #1e2226); color: var(--text); font-size: 13.5px; text-align: left; min-height: 48px; line-height: 1.25; }
+.easy-icon { font-size: 20px; flex: none; }
+#empty:has(#easy-start .easy-cards), #empty:has(#easy-start .easy-ask) { top: 6%; bottom: 150px; overflow-y: auto; justify-content: flex-start; pointer-events: auto; }
+#easy-start { width: 100%; max-width: 520px; }
+.easy-note { margin: 10px 16px; font-size: 12px; opacity: .75; text-align: left; }
+.easy-sum { font-size: 15px; font-weight: 600; margin: 6px 0 8px; }
+.easy-detail summary, .easy-raw summary { cursor: pointer; font-size: 12px; opacity: .8; }
+.easy-raw pre { white-space: pre-wrap; font-size: 11px; max-height: 200px; overflow: auto; }
 .build-jdk { margin: 4px 10px; width: calc(100% - 20px); }
 .vcs-log { cursor: pointer; }
 .log-rx { display: flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: 12px; }
