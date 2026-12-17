@@ -822,6 +822,17 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
   }
   const after = await listAll().catch(() => new Map());
   const res = items.map((it) => { const now = at(after, it.d, it.name); return { path: it.rpath, size: it.size, replaced: Boolean(it.had), backup: it.had ? (where === 'home' ? it.homeBak : it.besideBak) : null, mode: it.mode, modeOk: Boolean(now && permOctal(now.perms) === it.mode), ownerChanged: Boolean(it.had && now && it.had.owner !== now.owner), owner: now && now.owner, oldOwner: it.had && it.had.owner, checked: it.size <= BIG_CHECK ? 'content' : 'size' }; });
+  // owners by name, not number (the listings above are numeric; sftp gives numbers for one file
+  // too): the new file, and the backup, which still belongs to the old owner. Only when one changed.
+  const changed = res.filter((r) => r.ownerChanged);
+  if (changed.length) {
+    try {
+      const paths = changed.flatMap((r) => [r.path, ...(r.backup ? [r.backup.startsWith('/') ? r.backup : '$HOME/' + r.backup] : [])]);
+      const out = (await sshExec(h.name, paths.map((x) => (x.startsWith('$HOME/') ? 'stat -c %U "$HOME"/' + shq(x.slice(6)) : 'stat -c %U ' + shq(x)) + ' 2>/dev/null || echo ?').join('; '), 30000)).out.split('\n');
+      let i = 0;
+      for (const r of changed) { r.ownerName = (out[i++] || '').trim().replace(/^\?$/, '') || null; if (r.backup) r.oldOwnerName = (out[i++] || '').trim().replace(/^\?$/, '') || null; }
+    } catch { /* numbers then */ }
+  }
   const one = res[0];
   return { ok: true, host: h.name, files: res, made: mk, skipped, compared, serverOnly: serverOnly.slice(0, 200), serverOnlyCount: serverOnly.length, oldBackupsRemoved: oldRemoved, backupWhere: res.some((r) => r.backup) ? where : null, gap, modeFailed: res.filter((r) => !r.modeOk).map((r) => r.path), ...(res.length === 1 ? one : {}) };
 }

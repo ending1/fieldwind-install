@@ -1685,6 +1685,16 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "PC 세션 실시간 보기 ": "Watch a PC session live",
  "🖥 PC 보기": "🖥 PC view",
  "PC의 Claude가 질문(승인 등)에 답을 기다리고 있습니다. PC 화면에서 먼저 답하세요. 보낼 글은 그대로 둡니다.": "Claude on the PC is waiting for an answer (an approval and so on). Answer it on the PC screen first; your text stays here.",
- "PC 세션": "PC session"
+ "PC 세션": "PC session",
+ "계정 번호 {n}": "account number {n}",
+ "연결이 끊겼습니다": "The line dropped",
+ "바꿔 넣는 도중 연결이 끊겼습니다. 다시 연결해서 서버의 파일을 모두 원래대로 되돌려 두었습니다.": "The line dropped while the files were being swapped. FieldWind reconnected and put every server file back as it was.",
+ "회선이 돌아왔으면 다시 올리세요. 처음부터 다시 올립니다.": "Upload again once the line is back. It starts from the beginning.",
+ "⏳ PC의 Claude가 답(승인 등)을 기다리고 있습니다. 아래 PC 화면을 보고 키로 답하세요.": "⏳ Claude on the PC is waiting for an answer (an approval and so on). Look at the PC screen below and answer with the keys.",
+ "PC의 Claude가 답을 기다립니다": "Claude on the PC is waiting for an answer",
+ "PC 화면의 질문이 바뀌었습니다. 새 화면을 보고 다시 누르세요.": "The question on the PC screen has changed. Look at the new screen and press again.",
+ "지금 PC 화면에 질문이 없습니다. 숫자는 보내지 않았습니다.": "There is no question on the PC screen now. The number was not sent.",
+ "이 폴더에서 Claude를 실행 중인 tmux 창이 여럿입니다. 입력할 창을 고르세요.": "Several tmux panes run Claude in this folder. Pick the one to type into.",
+ "이 세션의 폴더에서 Claude를 실행 중인 tmux 창을 찾지 못했습니다. 보기만 됩니다. 아래에 이 세션의 창이 있으면 고르세요. (PC에서 이 폴더로 가서 tmux 안에 claude --resume 해도 됩니다)": "No tmux pane running Claude was found in this session's folder. Watching only. If this session's pane is below, pick it. (Or on the PC, go to this folder and run claude --resume inside tmux)"
 }/*END*/);
 translateStatic();

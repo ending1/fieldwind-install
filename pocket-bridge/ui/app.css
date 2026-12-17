@@ -803,3 +803,5 @@ body.wide #slash-pop { left: max(14px, calc((100% - 840px) / 2)); right: max(14p
 .pc-input { flex: 1; resize: vertical; }
 .pc-screen { max-height: 260px; overflow: auto; font-size: 12px; background: var(--code); padding: 8px; border-radius: 6px; white-space: pre-wrap; }
 .pc-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pc-wait { margin: 6px 12px; padding: 8px 10px; border-radius: 8px; background: var(--warn); color: #1a1200; font-weight: 700; font-size: 15px; }
+.pc-pane-pick { margin: 4px 6px 0 0; }

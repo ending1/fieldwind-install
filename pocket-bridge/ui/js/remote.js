@@ -287,7 +287,7 @@ async function rmUploadSheet(localOrList, opts = {}) {
       toast((files.length > 1 ? tr('{n}개 파일을 올렸습니다 (바꾼 것 {r}개는 서버에 백업)', { n: files.length, r: files.filter((f) => f.replaced).length }) + ((u.made || []).length ? ' · ' + tr('새 폴더 {n}개', { n: u.made.length }) : '') + (u.skipped ? ' · ' + tr('같은 파일 {n}개는 건너뜀', { n: u.skipped }) : '') + (u.compared && u.compared.n ? ' · ' + tr('비교하려고 {n}개 {s} 받음', { n: u.compared.n, s: fmtSize(u.compared.bytes) }) : '') + (u.oldBackupsRemoved ? ' · ' + tr('이전 원본 옆 백업 {n}개 지움', { n: u.oldBackupsRemoved }) : '')
         : files[0].replaced ? tr('올렸습니다: {p} · 원래 파일은 백업: {b}', { p: files[0].path, b: bk(files[0].backup) }) : tr('올렸습니다: {p}', { p: files[0].path }))
         + (modeBad.length ? ' · ⚠ ' + tr('권한을 맞추지 못한 파일 {n}개: {p}', { n: modeBad.length, p: modeBad.slice(0, 3).join(', ') }) : '')
-        + (owners.length ? ' · ⚠ ' + tr('파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요', { a: owners[0].oldOwner, b: owners[0].owner }) : ''));
+        + (owners.length ? ' · ⚠ ' + tr('파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요', { a: owners[0].oldOwnerName || tr('계정 번호 {n}', { n: owners[0].oldOwner }), b: owners[0].ownerName || tr('계정 번호 {n}', { n: owners[0].owner }) }) : ''));
     } catch (e) {
       if (e.body && e.body.backupFallback) {
         const yes = await askSheet({ title: tr('서버 홈에 백업할 수 없습니다'), ok: tr('옆에 백업하고 바꿔 넣기'),
@@ -311,7 +311,13 @@ async function rmUploadSheet(localOrList, opts = {}) {
       }
       if (e.body && e.body.perm) { toast(tr('이 서버 폴더에는 접속 계정으로 쓸 수 없습니다. root·tomcat 소유 폴더는 터미널에서 sudo로 하세요')); return; }
       if (e.body && e.body.uploadFailed && e.body.restored === false) { alert(tr('올리지 못했고, 아래 파일은 원래대로 되돌리지 못했습니다. 서버의 백업에서 직접 되돌리세요.') + '\n\n' + (e.body.files || []).join('\n') + (e.body.backup ? '\n\n' + tr('백업') + ': ' + e.body.backup : '') + '\n\n' + e.message); return; }
-      if (e.body && e.body.uploadFailed && e.body.network) { if (confirm(tr('바꿔 넣는 도중 연결이 끊겼습니다. 다시 연결해서 서버의 파일을 모두 원래대로 되돌려 두었습니다. 다시 올릴까요?'))) go(allowBeside, gapOk); return; }
+      if (e.body && e.body.uploadFailed && e.body.network) {
+        // the line dropped: in the app's own large sheet, like the other deploy questions
+        const again = await askSheet({ title: tr('연결이 끊겼습니다'), ok: tr('다시 올리기'),
+          lines: [{ text: tr('바꿔 넣는 도중 연결이 끊겼습니다. 다시 연결해서 서버의 파일을 모두 원래대로 되돌려 두었습니다.'), warn: true }, tr('회선이 돌아왔으면 다시 올리세요. 처음부터 다시 올립니다.')] });
+        if (again) go(allowBeside, gapOk);
+        return;
+      }
       if (e.body && e.body.uploadFailed) { toast(tr('올리지 못해 서버의 파일을 모두 원래대로 되돌려 두었습니다') + ': ' + e.message); return; }
       rmError(e, sel.value, () => go(allowBeside, gapOk));
     }

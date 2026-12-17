@@ -55,7 +55,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.57.0';
+const VERSION = '0.57.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1259,7 +1259,7 @@ async function handle(req, res) {
       case 'POST unwatch': return sendJson(res, 200, PcWatch.unwatch(await readJson(req)));
       case 'GET panes': return sendJson(res, 200, await PcWatch.panes({ host: sp.get('host'), cwd: sp.get('cwd') }));
       case 'POST type': { const b = await readJson(req); return sendJson(res, 200, await PcWatch.type({ host: b.host, pane: b.pane, text: b.text, enter: b.enter !== false })); }
-      case 'POST key': { const b = await readJson(req); return sendJson(res, 200, await PcWatch.key({ host: b.host, pane: b.pane, key: b.key })); }
+      case 'POST key': { const b = await readJson(req); return sendJson(res, 200, await PcWatch.key({ host: b.host, pane: b.pane, key: b.key, menu: b.menu })); }
       case 'GET screen': return sendJson(res, 200, await PcWatch.screen({ host: sp.get('host'), pane: sp.get('pane'), lines: sp.get('lines') }));
       default: throw new HttpError(404, 'no such pc route');
     }

@@ -96,7 +96,9 @@ function poll({ id, since } = {}) {
   if (!w) throw new HttpError(404, 'no such watch (stopped): ' + id);
   w.lastPoll = Date.now();
   const s = Number(since) || 0;
-  return { id, items: w.items.filter((x) => x.seq > s).slice(0, 400), seq: w.seq, stopped: w.stopped, error: w.stopped && w.stopped !== 'stopped' ? w.errMsg || null : null };
+  const rest = w.items.filter((x) => x.seq > s);
+  const items = rest.slice(0, 400); // a page, oldest first: the app asks again at once while "more"
+  return { id, items, seq: items.length ? items[items.length - 1].seq : s, more: rest.length > items.length, stopped: w.stopped, error: w.stopped && w.stopped !== 'stopped' ? w.errMsg || null : null };
 }
 
 function unwatch({ id } = {}) { const w = WATCHES.get(id); if (w) stopWatch(w, 'stopped'); return { ok: true }; }
@@ -104,63 +106,93 @@ function unwatch({ id } = {}) { const w = WATCHES.get(id); if (w) stopWatch(w, '
 setInterval(() => { for (const w of WATCHES.values()) if (!w.stopped && Date.now() - w.lastPoll > IDLE_MS) stopWatch(w, 'idle'); }, 15000).unref?.();
 
 // ---------------------------------------------------------------- tmux: type into the CLI on the PC
-// The panes on the PC running the CLI (claude, or node running it), with their folder: the one
-// whose folder is the session's is the one to type into.
+// The panes on the PC running the CLI, with their folder: the one whose folder is the session's
+// (as the PC resolves it: a link in the path, the logical vs physical name) is the one to type into.
+// The CLI shows as "claude", "node" (npm install) or its version number (the native install runs
+// ~/.local/share/claude/versions/<version>).
+const CLI_CMD = /^(claude|node|\d+\.\d+\.\d+)$/;
 async function panes({ host, cwd } = {}) {
   const r = await Remote.sshExec(host, `command -v tmux >/dev/null 2>&1 || exit 4
+${cwd ? `printf '@@R<:>%s\\n' "$(cd -- ${shq(cwd)} 2>/dev/null && pwd -P)"` : 'true'}
 tmux list-panes -a -F '#{pane_id}<:>#{pane_current_command}<:>#{pane_current_path}<:>#{session_name}:#{window_index}.#{pane_index}<:>#{pane_active}' 2>/dev/null || exit 5`, 30000);
   if (r.code === 4) return { host, tmux: false, panes: [] };
   if (r.code === 5) return { host, tmux: true, server: false, panes: [] };
   // (tmux prints a tab in a format as "_": a visible separator)
-  const all = r.out.split('\n').filter(Boolean).map((l) => { const [id, cmd, path, name, active] = l.split('<:>'); return { id, cmd, path, name, active: active === '1' }; });
-  const claude = all.filter((p) => /^(claude|node)$/.test(p.cmd));
-  const match = cwd ? claude.filter((p) => p.path === cwd) : [];
-  return { host, tmux: true, server: true, panes: claude, match: match.length === 1 ? match[0].id : null, matches: match.length };
+  let real = '';
+  const all = [];
+  for (const l of r.out.split('\n').filter(Boolean)) {
+    const f = l.split('<:>');
+    if (f[0] === '@@R') { real = f[1] || ''; continue; }
+    all.push({ id: f[0], cmd: f[1], path: f[2], name: f[3], active: f[4] === '1' });
+  }
+  const claude = all.filter((p) => CLI_CMD.test(p.cmd));
+  const match = cwd ? claude.filter((p) => p.path === cwd || (real && p.path === real)) : [];
+  // the others (a shell while a long command runs, another tool) for the app to offer a choice
+  return { host, tmux: true, server: true, panes: claude, others: all.filter((p) => !CLI_CMD.test(p.cmd)).slice(0, 20), match: match.length === 1 ? match[0].id : null, matches: match.length };
 }
 
 function paneOk(pane) { if (!PANE_OK.test(String(pane || ''))) throw new HttpError(400, 'bad tmux pane: ' + pane); }
 
-// Text typed into the CLI's prompt, then Enter (a separate send-keys, so it is not pasted with it).
+// The pane's visible screen, and whether the CLI is asking something there (a menu: approvals,
+// questions), with a fingerprint of that menu so a key is only sent to the menu the user saw.
+const MENU_LINE = /^\s*(❯\s*)?\d+\.\s|Esc to cancel|Do you want|\?\s*$/;
+function readMenu(visible) {
+  const last = visible.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim()).slice(-15);
+  const waiting = new RegExp(WAITING_RE, 'm').test(last.join('\n'));
+  const menu = waiting ? last.filter((l) => MENU_LINE.test(l)).map((l) => l.trim()).join('\n') : '';
+  return { waiting, menu: waiting ? crypto.createHash('sha1').update(menu).digest('hex').slice(0, 12) : null };
+}
+async function visible(host, pane) {
+  const r = await Remote.sshExec(host, `tmux capture-pane -p -t ${shq(pane)}`, 30000);
+  if (r.code) throw new HttpError(409, 'tmux could not show the pane: ' + (r.err || '').trim(), { tmux: true });
+  return r.out;
+}
+
+// Text for the CLI's prompt, pasted (bracketed paste: several lines stay one message, no Escape
+// that could stop a turn), then Enter. Refused while the CLI is asking something: the Enter would
+// answer it.
 async function type({ host, pane, text, enter = true } = {}) {
   paneOk(pane);
   const t = String(text || '');
   if (!t.trim() || t.length > 20000 || /[\0]/.test(t)) throw new HttpError(400, 'nothing to send, or too long');
-  // newlines go in as Escape+Enter, the CLI's own "new line" (a bare Enter would send early)
-  const parts = t.split('\n');
-  // The CLI is asking something (an approval menu): typing now could answer it (the Enter would
-  // pick the highlighted choice). Refused: answer on the PC screen first.
-  // (the visible screen only: an answered menu can still be in the scrollback)
-  let script = `tmux capture-pane -p -t ${shq(pane)} | grep -v '^ *$' | tail -n 15 | grep -qE ${shq(WAITING_RE)} && exit 6; `; // (blank lines below the text dropped first)
-  parts.forEach((p, i) => {
-    if (p) script += `tmux send-keys -t ${shq(pane)} -l -- ${shq(p)} && `;
-    if (i < parts.length - 1) script += `tmux send-keys -t ${shq(pane)} Escape Enter && `;
-  });
-  script += enter ? `tmux send-keys -t ${shq(pane)} Enter` : 'true';
+  const P = shq(pane);
+  const script = `tmux capture-pane -p -t ${P} | grep -v '^ *$' | tail -n 15 | grep -qE ${shq(WAITING_RE)} && exit 6
+printf '%s' ${shq(t)} | tmux load-buffer -b fwpc - && tmux paste-buffer -p -d -b fwpc -t ${P} || exit 7
+${enter ? `sleep 0.3; tmux send-keys -t ${P} Enter` : 'true'}`;
   const r = await Remote.sshExec(host, script, 30000);
   if (r.code === 6) throw new HttpError(409, 'Claude on the PC is waiting for an answer: answer it on the PC screen first', { waiting: true });
   if (r.code) throw new HttpError(409, 'tmux did not take it: ' + (r.err || '').trim(), { tmux: true });
   return { ok: true };
 }
 
-// One key for the CLI's own prompts and menus.
-// A number picks a choice in the CLI's menus; this CLI decides on Enter, so "1⏎" sends both (in a
-// version that decides on the number alone, the Enter after it lands on an empty prompt: nothing).
-const KEYS = { Enter: 'Enter', Escape: 'Escape', Up: 'Up', Down: 'Down', Tab: 'Tab', BTab: 'BTab', 1: '1', 2: '2', 3: '3', 4: '4', '1E': '1 Enter', '2E': '2 Enter', '3E': '3 Enter', '4E': '4 Enter', y: 'y', n: 'n', CtrlC: 'C-c' };
-async function key({ host, pane, key: k } = {}) {
+// One key for the CLI's own prompts and menus. A number picks a choice and decides (this CLI
+// decides on Enter, so "1E" sends both). Keys that answer (numbers, Enter, y, n) go only to the
+// menu the user saw: the app sends that menu's fingerprint and the screen is read again first.
+const KEYS = { Enter: 'Enter', Escape: 'Escape', Up: 'Up', Down: 'Down', Tab: 'Tab', BTab: 'BTab', '1E': '1 Enter', '2E': '2 Enter', '3E': '3 Enter', '4E': '4 Enter', y: 'y', n: 'n', CtrlC: 'C-c' };
+const ANSWERS = new Set(['1E', '2E', '3E', '4E', 'Enter', 'y', 'n']);
+async function key({ host, pane, key: k, menu } = {}) {
   paneOk(pane);
   if (!KEYS[k]) throw new HttpError(400, 'not an allowed key: ' + k);
+  if (ANSWERS.has(k)) {
+    const now = readMenu(await visible(host, pane));
+    // a number with no menu would become a message "1"; a changed menu is one the user did not see
+    if (k !== 'Enter' && !now.waiting) throw new HttpError(409, 'no question on the PC screen now', { noMenu: true });
+    if (now.waiting && now.menu !== menu) throw new HttpError(409, 'the question on the PC screen has changed: look at it again', { stale: true });
+  }
   const r = await Remote.sshExec(host, `tmux send-keys -t ${shq(pane)} ${KEYS[k]}`, 30000);
   if (r.code) throw new HttpError(409, 'tmux did not take it: ' + (r.err || '').trim(), { tmux: true });
   return { ok: true };
 }
 
-// What the pane shows now (the CLI's prompt, a question it asks), plain text.
+// What the pane shows (with some lines above it), whether it asks something, and that menu's fingerprint.
 async function screen({ host, pane, lines = 40 } = {}) {
   paneOk(pane);
   const n = Math.min(200, Math.max(5, Number(lines) || 40));
-  const r = await Remote.sshExec(host, `tmux capture-pane -p -J -t ${shq(pane)} -S -${n}`, 30000);
+  const r = await Remote.sshExec(host, `tmux capture-pane -p -J -t ${shq(pane)} -S -${n}; printf '\\n@@V\\n'; tmux capture-pane -p -t ${shq(pane)}`, 30000);
   if (r.code) throw new HttpError(409, 'tmux could not show the pane: ' + (r.err || '').trim(), { tmux: true });
-  return { text: r.out.replace(/\s+$/, '') };
+  const i = r.out.lastIndexOf('\n@@V\n');
+  const text = (i >= 0 ? r.out.slice(0, i) : r.out).replace(/\s+$/, '');
+  return { text, ...readMenu(i >= 0 ? r.out.slice(i + 5) : r.out) };
 }
 
 module.exports = { sessions, watch, poll, unwatch, panes, type, key, screen, KEYS, _watches: WATCHES };
