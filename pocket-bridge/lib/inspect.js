@@ -123,6 +123,9 @@ async function fillMain(args) {
     try { fs.writeFileSync(tmp, r.buf, { flag: 'wx' }); fs.renameSync(tmp, dest); }
     catch (e) { try { fs.unlinkSync(tmp); } catch { /* not made */ } console.error('fw-doc: ' + dest + ': ' + e.message); process.exit(1); }
     console.log('written: ' + dest);
+    console.log('next: read the copy again with fw-doc to check it; tell the user in a table what went where and what was not found;');
+    console.log('      say clearly that stamps and signatures are for them to add; ask them to open it once in the Hancom app');
+    console.log('      (no Hancom app on the phone: [Share] on the file card to another device, or "한컴오피스 Viewer" from the Play Store)');
   }
   else console.log('nothing filled: no copy written');
   if (r.report.missing.length) {
@@ -176,6 +179,6 @@ async function handle(method, readJson) {
 // For Claude's system prompt.
 const INSPECT_NOTE = 'FieldWind 앱 화면(사용자가 이 대화를 보고 있는 휴대폰 앱)을 직접 봐야 하면 fw-inspect 명령을 쓰세요: fw-inspect shot(스크린샷), text, eval, click, type, key, scroll, wait. 웹 페이지(이 폰의 개발 서버 등)는 fw-inspect open <url> (PC 화면은 --pc)로 앱 안 브라우저에 열어 같은 명령으로 확인합니다. 사용법은 fw-inspect help. 사용자가 앱의 설정과 도구 > 앱 검사 허용을 켜야 동작하니, 꺼져 있다고 나오면 켜 달라고 부탁하세요. 앱의 승인 요청 카드(허용·거부 버튼)는 절대 누르지 마세요.';
 
-const DOC_NOTE = '한글 문서(.hwp, .hwpx)는 직접 읽을 수 없으니 fw-doc <파일> 명령으로 글자를 꺼내 읽으세요(문단, 표는 칸을 " | "로 이은 줄). 한글 양식(.hwp, .hwpx)을 채울 때는 fw-doc fill <양식> <사본(같은 확장자, 새 이름)> <내용.json> 을 쓰세요(양식의 서식 그대로, 원본은 그대로; 사용법은 fw-doc --help). 채운 뒤에는 사본을 다시 읽어 확인하고, 무엇을 어디에 넣었는지와 못 찾은 칸을 표로 알려 주세요. 도장·서명 자리는 사용자가 직접 해야 한다고 눈에 띄게 알려 주세요. 한컴 앱에서 열어 확인해 달라고 하되, 폰에 한컴 앱이 없으면 파일 카드의 [공유]로 다른 기기에 보내거나 무료 한컴 뷰어를 설치해 열 수 있다고 알려 주세요. 문서보안(DRM)이 걸린 파일은 읽을 수 없다고 알려 주세요.';
+const DOC_NOTE = '한글 문서(.hwp, .hwpx)는 직접 읽을 수 없으니 fw-doc <파일> 명령으로 글자를 꺼내 읽으세요(표는 칸을 " | "로 이은 줄). 한글 양식은 fw-doc fill <양식> <양식이름_작성.같은확장자> <내용.json> 으로 채우세요(서식 그대로, 원본은 그대로; 사용법은 fw-doc --help, 채운 뒤 할 일은 fw-doc fill이 알려 줍니다). 문서보안(DRM)이 걸린 파일은 읽을 수 없다고 알려 주세요.';
 
 module.exports = { binDir, pathWithTools, STATE_FILE, INSPECT_NOTE, DOC_NOTE, handle, installCli, installDocCli, DOC_MAIN, state, set, clear };

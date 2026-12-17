@@ -55,7 +55,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.62.1';
+const VERSION = '0.63.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -460,6 +460,10 @@ class Session {
     if (!this.turnStart) this.turnStart = Date.now(); // files changed from here on count as Claude's (lib/made.js)
     if (text == null) text = '';
     if (typeof text !== 'string') throw new HttpError(400, 'text must be a string');
+    // The Android app names shared files /root/pocket-inbox/… (the Ubuntu mode's folder). In the
+    // native mode the bridge keeps them in its own inbox: the paths Claude reads are made real
+    // here, whatever state the page was in when the share arrived.
+    if (CONFIG.inbox !== '/root/pocket-inbox') text = text.replace(/\/root\/pocket-inbox(?=\/|\b)/g, CONFIG.inbox);
     const imgs = checkImages(images);
     if (!text.trim() && !imgs.length) throw new HttpError(400, 'text required');
     if (this.rewinding) throw new HttpError(409, 'files are being put back; send again in a moment', { busy: true });

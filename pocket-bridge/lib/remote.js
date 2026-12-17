@@ -583,6 +583,16 @@ const permOctal = (p) => { if (!/^[-dlcbps][rwxsStT-]{9}$/.test(p || '')) return
 const DEPLOY_DIR = /\/(webapps|autodeploy|deployments|stage|deploy)\/?$/i;
 
 const RETRY = { ms: 25000 }; // tests shorten it
+// Every program the app runs on a server over ssh (the rest is SFTP). Audited servers see these
+// in their logs: the settings text (ui/js/remote.js, "서버에서 명령 실행 안 함") and the public
+// MANUAL-FLOW.md list them. remote-test counts the sshExec/sshSpawn calls, so a new one fails
+// until this list and those two texts are brought up to date.
+const SERVER_COMMANDS = {
+  deploy: ['stat', 'sha256sum', 'shasum'], // owner names after a deploy; content check over 20 MB
+  pcView: ['ls', 'stat', 'head', 'cut', 'tail', 'tmux', 'grep', 'sleep', 'printf', 'pwd'], // a PC session watched (pcwatch.js)
+  keys: ['ssh-copy-id'], // run by the user in the terminal (not over the app's ssh)
+};
+const SSH_CALL_SITES = 10; // sshExec/sshSpawn calls in lib/*.js (remote-test checks)
 const BIG_CHECK = 20 * 1024 * 1024; // up to this the uploaded copy is read back and compared
 
 // Server folder listings for a deploy: dir -> entries by name ([] for a folder not there).
@@ -930,4 +940,4 @@ async function removeBackups({ host, names } = {}) {
   return { ok: true, removed: names.length };
 }
 
-module.exports = { RETRY, sshExec, sshSpawn, shq, upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };
+module.exports = { RETRY, SERVER_COMMANDS, SSH_CALL_SITES, sshExec, sshSpawn, shq, upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };
