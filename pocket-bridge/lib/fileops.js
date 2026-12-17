@@ -160,13 +160,13 @@ async function removeItems(reals, mode) {
 
 // A copy of a file in the trash before something replaces it (revert); move: the file itself
 // (an untracked file that a revert removes). Works across storage (copy, then remove).
-async function trashKeep(real, move = false) {
+async function trashKeep(real, move = false, reason = 'revert') {
   await trashDev();
   const id = Date.now().toString(36) + '-' + crypto.randomBytes(4).toString('hex');
   const box = path.join(TRASH_DIR(), id);
   await fsp.mkdir(box, { mode: 0o700 });
   const st = await fsp.lstat(real);
-  await fsp.writeFile(path.join(box, 'meta.json'), JSON.stringify({ path: real, name: path.basename(real), dir: st.isDirectory(), deleted: Date.now(), reason: 'revert' }));
+  await fsp.writeFile(path.join(box, 'meta.json'), JSON.stringify({ path: real, name: path.basename(real), dir: st.isDirectory(), deleted: Date.now(), reason }));
   const dest = path.join(box, 'item');
   if (move) await fsp.rename(real, dest).catch(async (e) => { if (e.code !== 'EXDEV') throw e; await fsp.cp(real, dest, { recursive: true }); await fsp.rm(real, { recursive: true, force: true }); });
   else await fsp.cp(real, dest, { recursive: true, preserveTimestamps: true });

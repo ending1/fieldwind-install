@@ -387,9 +387,28 @@ async function worktrees(dir) {
   }
   return { root: main.path, mainBranch: main.branch, worktrees: out };
 }
-// force: the worktree's uncommitted files are thrown away. The branch is only ever removed when
+// force: the worktree's uncommitted files go away, but each one is first copied to the bridge
+// trash (keep), as a revert does. The branch is only ever removed when
 // fully merged (git branch -d); dropping unmerged commits is a separate, explicit call.
-async function worktreeRemove({ root, wt, force, deleteBranch, busy } = {}) {
+// Branches a removal kept because of unmerged commits; only these may be dropped with -D, and
+// only for a while after (the UI asks right away).
+const KEPT = new Map();
+const KEPT_MS = 30 * 60 * 1000;
+// The worktree's uncommitted files (changed or new, ignored ones left out), as full paths.
+async function wtDirty(dir) {
+  const st = await run('git', ['status', '--porcelain', '-z', '--untracked-files=all'], dir, { ms: 20000 });
+  if (st.code) return [];
+  const parts = st.out.split('\0'); const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    const ln = parts[i]; if (!ln) continue;
+    const code = ln.slice(0, 2); const rel = ln.slice(3);
+    if (code[0] === 'R' || code[0] === 'C') i++; // the old name follows
+    if (code.includes('D') && !code.includes('?')) continue; // nothing left to keep
+    out.push(path.join(dir, rel));
+  }
+  return out;
+}
+async function worktreeRemove({ root, wt, force, deleteBranch, busy } = {}, keep) {
   const { list, main } = await worktreeRepo(root);
   const t = list.find((x) => x.path === wt);
   if (!t) throw new HttpError(404, 'no such worktree: ' + wt);
@@ -397,9 +416,23 @@ async function worktreeRemove({ root, wt, force, deleteBranch, busy } = {}) {
   if (!inRoots(t.path)) throw new HttpError(403, 'the worktree is outside the allowed folders');
   if (t.locked) throw new HttpError(409, 'the worktree is locked (git worktree unlock first)', { locked: true });
   if (busy && busy(t.path)) throw new HttpError(409, 'a session is working in this worktree; end it first', { inUse: true });
+  let kept = [];
+  if (force) {
+    // Copies first: a copy that fails stops the removal, nothing is lost.
+    const dirty = await wtDirty(t.path);
+    if (dirty.length > 2000) throw new HttpError(409, 'too many uncommitted files to keep a copy of (' + dirty.length + ')', { tooMany: dirty.length });
+    for (const f of dirty) {
+      const st = await fsp.lstat(f).catch(() => null);
+      if (!st || !(st.isFile() || st.isSymbolicLink())) continue;
+      if (keep) kept.push(await keep(f, false, 'worktree'));
+    }
+  }
   const r = await run('git', ['worktree', 'remove', ...(force ? ['--force'] : []), t.path], main.path);
   if (r.code) {
-    if (/modified or untracked|contains modified|is dirty/i.test(r.err)) throw new HttpError(409, 'the worktree has uncommitted files', { dirty: true });
+    if (/modified or untracked|contains modified|is dirty/i.test(r.err)) {
+      const files = (await wtDirty(t.path)).map((f) => path.relative(t.path, f));
+      throw new HttpError(409, 'the worktree has uncommitted files', { dirty: true, files: files.slice(0, 30), count: files.length });
+    }
     fail(r, 'git worktree remove');
   }
   let branch = null;
@@ -408,18 +441,23 @@ async function worktreeRemove({ root, wt, force, deleteBranch, busy } = {}) {
     if (b.code) {
       const n = await run('git', ['rev-list', '--count', main.branch + '..' + t.branch], main.path);
       branch = { name: t.branch, kept: true, unmerged: Number((n.out || '').trim()) || null, why: (b.err || '').trim().split('\n').pop() };
+      KEPT.set(main.path + '\0' + t.branch, Date.now());
     } else branch = { name: t.branch, removed: true };
   }
-  return { ok: true, removed: t.path, branch };
+  return { ok: true, removed: t.path, branch, trashed: kept.length };
 }
 // A branch left by a removed worktree, with commits not in the main branch: removed only when
-// asked for by name (git branch -D), never the main worktree's branch or one checked out.
+// asked for by name (git branch -D), only one that a removal here just kept, never the main
+// worktree's branch or one checked out.
 async function branchDrop({ root, branch } = {}) {
   const { list, main } = await worktreeRepo(root);
   if (typeof branch !== 'string' || !/^[\w./-]{1,200}$/.test(branch) || branch.startsWith('-')) throw new HttpError(400, 'bad branch name');
   if (branch === main.branch || list.some((x) => x.branch === branch)) throw new HttpError(409, 'the branch is checked out in a worktree');
+  const k = main.path + '\0' + branch; const at = KEPT.get(k);
+  if (!at || Date.now() - at > KEPT_MS) throw new HttpError(409, 'only a branch kept by a worktree removal here, within 30 minutes', { notKept: true });
   const b = await run('git', ['branch', '-D', branch], main.path);
   if (b.code) fail(b, 'git branch -D');
+  KEPT.delete(k);
   return { ok: true, removed: branch };
 }
 

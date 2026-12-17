@@ -91,7 +91,7 @@ async function sessionChanges(s, { last } = {}) {
     if (!p) return { since: null, files: [], insertions: 0, deletions: 0, last: true };
     const x = await s.controlP({ subtype: 'rewind_files', user_message_id: p.id, dry_run: true }, REWIND_TIMEOUT_MS);
     if (!x.canRewind) return { since: null, files: [], insertions: 0, deletions: 0, last: true, note: x.error || null };
-    s.lastSinceTs = p.ts || 0;
+    s.lastSinceTs = p.ts || 0; s.lastSinceId = p.id;
     return listed(s, x, p, true);
   }
   // The first few earlier messages, then the first one sent here: messages from before
@@ -134,17 +134,49 @@ async function readSmall(p) {
   return { text: buf.toString('utf8'), size: buf.length };
 }
 
-// Before (session start) and now, for one file of the last change list.
-// The copy of a file from just before the last request: the CLI backs a file up right before
-// its first edit in a turn, so the first backup made after that request holds it. Null when
-// there is none (then the conversation-start copy is used, and said so).
-async function beforeTurn(s, file, ts) {
+// The copy of a file from just before the last request. The CLI writes a file-history snapshot
+// into the transcript at each user message (and updates for files first touched in that turn):
+// trackedFileBackups[file].backupFileName is that copy, null when the file did not exist yet.
+// Seen on CLI 2.1.x transcripts (2026-12). Returns { file } | { none: true } | null (unknown).
+function transcriptOf(s) {
+  const sid = (s.info && s.info.claudeSessionId) || s.id;
+  const dirs = [s.startCwd, s.cwd].filter(Boolean).map((c) => path.join(CLAUDE_DIR, 'projects', c.replace(/[^A-Za-z0-9]/g, '-')));
+  for (const d of dirs) { const p = path.join(d, sid + '.jsonl'); if (fs.existsSync(p)) return p; }
+  return null;
+}
+async function snapshotCopy(s, file, msgId) {
+  const t = msgId && transcriptOf(s);
+  if (!t) return null;
+  const st = await fsp.stat(t).catch(() => null);
+  if (!st || st.size > 64 * 1024 * 1024) return null;
+  const text = await fsp.readFile(t, 'utf8');
+  const base = s.startCwd || s.cwd || '';
+  const hash = crypto.createHash('sha256').update(file).digest('hex').slice(0, 16);
+  let found = null;
+  for (const ln of text.split('\n')) {
+    if (!ln.includes('"file-history-snapshot"') || !ln.includes(msgId)) continue;
+    let e; try { e = JSON.parse(ln); } catch { continue; }
+    const snap = e.snapshot || {};
+    if ((snap.messageId || e.messageId) !== msgId) continue;
+    for (const [k, b] of Object.entries(snap.trackedFileBackups || {})) {
+      const same = path.resolve(base, k) === file || (b && typeof b.backupFileName === 'string' && b.backupFileName.startsWith(hash + '@'));
+      if (!same || found) continue;
+      found = b && b.backupFileName ? { file: path.join(historyDir(s), path.basename(b.backupFileName)) } : { none: true };
+    }
+  }
+  return found;
+}
+// Without a transcript entry: the first backup made after that request (the CLI backs a file
+// up right before its first edit in a turn). Null when there is none.
+async function beforeTurn(s, file, ts, msgId) {
+  const snap = await snapshotCopy(s, file, msgId).catch(() => null);
+  if (snap) return snap;
   if (!ts) return null;
   for (let v = 1; v < 500; v++) {
     const f = backupFile(s, file, v);
     const st = await fsp.stat(f).catch(() => null);
     if (!st) return null;
-    if (st.mtimeMs >= ts - 2000) return f;
+    if (st.mtimeMs >= ts) return { file: f };
   }
   return null;
 }
@@ -153,11 +185,12 @@ async function changeFile(s, file, { last } = {}) {
   if (typeof file !== 'string' || !s.lastChanges || !s.lastChanges.has(file)) throw new HttpError(404, 'not in the change list; reload it');
   // Same rule as the file API: contents only from inside the roots.
   try { await safePath(file, { mustExist: false }); } catch { return { path: file, before: null, after: null, outside: true }; }
-  const turnCopy = last ? await beforeTurn(s, file, s.lastSinceTs) : null;
-  const before = await readSmall(turnCopy || backupFile(s, file));
+  const turn = last ? await beforeTurn(s, file, s.lastSinceTs, s.lastSinceId) : null;
+  // none: the file did not exist before that request (made in it)
+  const before = turn && turn.none ? { text: null } : await readSmall((turn && turn.file) || backupFile(s, file));
   const after = await readSmall(file);
   const created = await createdHere(s, file, s.changesSince && s.changesSince.ts);
-  return { path: file, before: before.text, after: after.text, created: created === true, unknown: created === null, base: !last ? 'start' : turnCopy || !(await isFile(backupFile(s, file))) ? 'last' : 'start',
+  return { path: file, before: before.text, after: after.text, created: turn && turn.none ? true : created === true, unknown: turn && turn.none ? false : created === null, base: !last ? 'start' : turn || !(await isFile(backupFile(s, file))) ? 'last' : 'start',
     tooBig: Boolean(before.tooBig || after.tooBig), binary: Boolean(before.binary || after.binary) };
 }
 

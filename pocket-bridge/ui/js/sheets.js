@@ -623,6 +623,13 @@ function updateSheet() {
 const chg = { data: null, sid: null, loading: false, err: '', busy: '', scope: load('pocketChgScope') === 'all' ? 'all' : 'last' };
 const CHG_KO = { created: tr('새 파일'), modified: LANG === 'en' ? 'Modified' : '수정', deleted: tr('없어짐'), unknown: tr('확인 불가') };
 
+// Easy mode: a path as the user knows it (inside the conversation's folder), not from /data/…
+function easyPath(p) {
+  const c = state.sessionCwd;
+  return c && p.startsWith(c + '/') ? p.slice(c.length + 1) : shortPath(p);
+}
+const DIFF_HINT = () => h('div', { class: 'chg-hint' }, tr('빨간 줄은 지워진 내용, 초록 줄은 새로 들어간 내용입니다.'));
+
 function changeError(e) {
   if (e.body && e.body.busy) return tr('Claude가 작업 중입니다. 끝난 뒤 다시 해 주세요.');
   if (e.body && e.body.notRunning) return tr('대화가 실행 중이 아닙니다. 이어가기 후 다시 해 주세요.');
@@ -661,7 +668,7 @@ function changesSheet() {
     for (const f of d.files) {
       out.push(h('div', { class: 'svc-row chg-row' },
         h('span', { class: 'chg-badge ' + f.status }, CHG_KO[f.status] || f.status),
-        h('div', { class: 'grow', onclick: () => openChange(f) }, h('div', { class: 'main' }, baseName(f.path)), h('div', { class: 'sub' }, f.path)),
+        h('div', { class: 'grow', onclick: () => openChange(f) }, h('div', { class: 'main' }, baseName(f.path)), h('div', { class: 'sub' }, easyOn() ? easyPath(f.path) : f.path)),
         h('button', { class: 'btn small', onclick: () => openChange(f) }, tr('비교')),
         f.canRevert && !d.last ? h('button', { class: 'btn small', disabled: Boolean(chg.busy), onclick: () => revertChange(f) }, chg.busy === f.path ? '…' : tr('되돌리기')) : null));
     }
@@ -672,7 +679,12 @@ function changesSheet() {
   if (state.sessionCwd && !easyOn()) out.push(h('button', { class: 'opt-row', onclick: () => { closeSheet(); openFiles(true); openVcs(state.sessionCwd); } },
     h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('작업 폴더 전체 변경 (SVN/git)')),
       h('div', { class: 'sub' }, tr('명령으로 바뀐 파일까지 저장소 기준으로 보고, 직접 커밋합니다')))));
-  out.push(h('div', { class: 'sheet-note muted' }, easyOn() ? tr('Claude가 고친 파일입니다. "차례로 검토"로 하나씩 보고, "되돌리기"로 고치기 전으로 돌릴 수 있습니다. Claude가 프로그램을 실행해서 생긴 파일은 여기 나오지 않습니다.') : tr('Claude가 Edit·Write 도구로 바꾼 파일입니다. 명령(Bash)으로 바뀐 파일은 나오지 않습니다. 대화의 내 메시지를 누르면 그 요청 전으로 되돌릴 수도 있습니다. "확인 불가"는 대화 전 사본이 없는 파일이라 하나씩 되돌리기를 하지 않습니다.')));
+  const hasUnknown = Boolean(d && d.files.some((f) => f.status === 'unknown'));
+  out.push(h('div', { class: 'sheet-note muted' }, easyOn() ? (d && d.last
+    ? tr('Claude가 마지막 요청에서 고친 파일입니다. "차례로 검토"로 하나씩 보고, 마음에 들지 않으면 아래 "이 요청 전으로 모두 되돌리기"를 누르세요. 파일 하나씩 되돌리려면 위에서 "대화 전체"를 고르세요.')
+    : tr('Claude가 이 대화에서 고친 파일입니다. "차례로 검토"로 하나씩 보고, 파일마다 "되돌리기"로 고치기 전으로 돌릴 수 있습니다.'))
+    + ' ' + tr('Claude가 프로그램을 실행해서 생긴 파일은 여기 나오지 않습니다.')
+    + (hasUnknown ? ' ' + tr('"확인 불가"는 고치기 전 사본이 없는 파일이라 하나씩 되돌릴 수 없습니다.') : '') : tr('Claude가 Edit·Write 도구로 바꾼 파일입니다. 명령(Bash)으로 바뀐 파일은 나오지 않습니다. 대화의 내 메시지를 누르면 그 요청 전으로 되돌릴 수도 있습니다. "확인 불가"는 대화 전 사본이 없는 파일이라 하나씩 되돌리기를 하지 않습니다.')));
   return out;
 }
 
@@ -692,8 +704,9 @@ async function openChange(f) {
   catch (e) { t.el.replaceChildren(h('div', { class: 'note' }, changeError(e))); return; }
   if (r.outside) { t.el.replaceChildren(h('div', { class: 'note' }, tr('허용된 폴더 밖의 파일이라 여기서는 열 수 없습니다.'))); return; }
   if (r.binary || r.tooBig) { t.el.replaceChildren(h('div', { class: 'note' }, r.binary ? tr('바이너리 파일이라 비교할 수 없습니다.') : tr('파일이 커서(1 MB 넘음) 비교할 수 없습니다.'))); return; }
-  t.title = (r.base === 'last' ? tr('마지막 요청 전 → 지금') : tr('대화 시작 전 → 지금')) + ' · ' + f.path + (r.created ? ' ' + tr('(새 파일)') : '') + (r.unknown ? ' ' + tr('(이전 사본 없음)') : '') + (r.after == null ? ' ' + tr('(지금은 없음)') : '');
+  t.title = (r.base === 'last' ? tr('마지막 요청 전 → 지금') : tr('대화 시작 전 → 지금')) + ' · ' + (easyOn() ? easyPath(f.path) : f.path) + (r.created ? ' ' + tr('(새 파일)') : '') + (r.unknown ? ' ' + tr('(이전 사본 없음)') : '') + (r.after == null ? ' ' + tr('(지금은 없음)') : '');
   t.el.replaceChildren();
+  if (easyOn()) t.el.append(DIFF_HINT());
   const host = h('div', { class: 'ed-host' }); t.el.append(host);
   t.diff = makeDiff(host, r.before || '', r.after || '', f.path);
   renderBar();
@@ -715,7 +728,7 @@ async function reviewTab(key, title, files, i, load, act, label) {
     if (t.diff) { t.diff.destroy(); t.diff = null; }
     const nav = h('div', { class: 'chg-nav' },
       h('button', { class: 'btn small', onclick: () => show(i - 1) }, '◀'),
-      h('div', { class: 'grow' }, h('div', { class: 'main' }, (i + 1) + '/' + files.length + ' · ' + baseName(f.path) + ' ', f.badge ? h('span', { class: 'chg-badge ' + (f.status || '') }, f.badge) : null), h('div', { class: 'sub mono' }, shortPath(f.path))),
+      h('div', { class: 'grow' }, h('div', { class: 'main' }, (i + 1) + '/' + files.length + ' · ' + baseName(f.path) + ' ', f.badge ? h('span', { class: 'chg-badge ' + (f.status || '') }, f.badge) : null), h('div', { class: 'sub mono' }, easyOn() ? easyPath(f.path) : shortPath(f.path))),
       act ? act(f, () => { files.splice(i, 1); show(i); }) : null,
       h('button', { class: 'btn small', onclick: () => show(i + 1) }, '▶'));
     let x0 = null;
@@ -726,9 +739,9 @@ async function reviewTab(key, title, files, i, load, act, label) {
     try { r = await load(f); } catch (e) { t.el.replaceChildren(nav, h('div', { class: 'note' }, e.message)); return; }
     if (files[i] !== f) return; // moved on meanwhile
     if (r.outside || r.binary || r.tooBig) { t.el.replaceChildren(nav, h('div', { class: 'note' }, r.outside ? tr('허용된 폴더 밖의 파일이라 여기서는 열 수 없습니다.') : r.binary ? tr('바이너리 파일이라 비교할 수 없습니다.') : tr('파일이 커서(1 MB 넘음) 비교할 수 없습니다.'))); return; }
-    t.title = (typeof label === 'function' ? label(f) : label) + ' · ' + f.path;
+    t.title = (typeof label === 'function' ? label(f) : label) + ' · ' + (easyOn() ? easyPath(f.path) : f.path);
     const host = h('div', { class: 'ed-host' });
-    t.el.replaceChildren(nav, host);
+    t.el.replaceChildren(...[nav, easyOn() ? DIFF_HINT() : null, host].filter(Boolean));
     t.diff = makeDiff(host, r.before || '', r.after || '', f.path);
     renderBar();
   };

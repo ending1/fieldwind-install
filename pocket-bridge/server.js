@@ -54,7 +54,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.56.1';
+const VERSION = '0.56.2';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1303,8 +1303,11 @@ async function handle(req, res) {
       case 'GET worktrees': return sendJson(res, 200, await Vcs.worktrees(sp.get('path') || CONFIG.defaultCwd));
       case 'POST worktree-remove': {
         // not while a running session works in it
-        const busy = (p) => [...sessions.values()].some((x) => x.alive() && x.cwd && (x.cwd === p || x.cwd.startsWith(p + '/')));
-        return sendJson(res, 200, await Vcs.worktreeRemove({ ...(await readJson(req)), busy }));
+        // Compared as real paths: a session may sit in the worktree through a link or another
+        // name for the same storage (/sdcard vs /storage/emulated/0).
+        const realOf = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+        const busy = (p) => { const r = realOf(p); return [...sessions.values()].some((x) => { if (!x.alive() || !x.cwd) return false; const c = realOf(x.cwd); return c === r || c.startsWith(r + '/'); }); };
+        return sendJson(res, 200, await Vcs.worktreeRemove({ ...(await readJson(req)), busy }, FileOps.trashKeep));
       }
       case 'POST branch-drop': return sendJson(res, 200, await Vcs.branchDrop(await readJson(req)));
       case 'GET worktree-diff': return sendJson(res, 200, await Vcs.worktreeDiff({ root: sp.get('path'), wt: sp.get('wt') }));
