@@ -20,7 +20,7 @@ let uploaded = new Set();
 const userEdits = new Map(); // path -> time the user saved it in the app (not Claude's)
 function load() {
   if (made) return;
-  try { const j = JSON.parse(fs.readFileSync(FILE(), 'utf8')); made = new Map((j.made || []).map(([p, v]) => [p, typeof v === 'number' ? { t: v, how: 'write' } : v])); uploaded = new Set(j.uploaded || []); } catch { made = new Map(); }
+  try { const j = JSON.parse(fs.readFileSync(FILE(), 'utf8')); made = new Map((j.made || []).map(([p, v]) => [real(p), typeof v === 'number' ? { t: v, how: 'write' } : v])); uploaded = new Set((j.uploaded || []).map(real)); /* older records: written paths */ } catch { made = new Map(); }
 }
 function save() {
   const list = [...made].sort((a, b) => b[1].t - a[1].t).slice(0, MAX);
@@ -32,9 +32,9 @@ function save() {
 function real(p) { try { return fs.realpathSync(p); } catch { return p; } }
 function mtime(p) { try { return fs.statSync(p).mtimeMs; } catch { return 0; } }
 function note(p) { load(); p = real(p); if (!uploaded.has(p)) { made.set(p, { t: Date.now(), how: 'write' }); save(); } }
-function noteUpload(p) { load(); uploaded.add(p); made.delete(p); save(); }
+function noteUpload(p) { load(); p = real(p); uploaded.add(p); made.delete(p); save(); }
 // The user saved it in the app: a turn's scan does not count it as Claude's.
-function noteUserEdit(p) { userEdits.set(p, Date.now()); }
+function noteUserEdit(p) { userEdits.set(real(p), Date.now()); }
 function isMade(p) { load(); p = real(p); const m = made.get(p); return m && !uploaded.has(p) ? { made: true, how: m.how } : { made: false }; }
 
 // Received attachments (the inbox) by size and hash: a copy of one is "received", not Claude's.

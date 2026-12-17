@@ -41,10 +41,11 @@ function rmAddHost(x) {
   jumpAuth.value = edit && x.jumpAuth === 'password' ? 'password' : 'key';
   const backup = h('select', { class: 'sheet-input' }, h('option', { value: 'home' }, tr('서버 백업: 접속 계정 홈의 .fw-backup (권장)')), h('option', { value: 'beside' }, tr('서버 백업: 원본 옆 (웹 폴더면 홈으로)')));
   backup.value = edit && x.backup === 'beside' ? 'beside' : 'home';
+  const besideDeploy = h('input', { type: 'checkbox' }); besideDeploy.checked = Boolean(edit && x.deployBeside);
   const config = edit && x.from === 'config';
   if (config) for (const i of [name, host, user, port]) i.disabled = true;
   const go = async () => {
-    const b = { name: name.value.trim() || host.value.trim(), auth: auth.value, legacy: legacy.checked, jump: jump.value.trim(), encoding: enc.value, backup: backup.value, jumpAuth: jumpAuth.value };
+    const b = { name: name.value.trim() || host.value.trim(), auth: auth.value, legacy: legacy.checked, jump: jump.value.trim(), encoding: enc.value, backup: backup.value, jumpAuth: jumpAuth.value, deployBeside: besideDeploy.checked };
     try {
       if (config) await api('POST', '/api/remote/prefs', b);
       else {
@@ -57,6 +58,7 @@ function rmAddHost(x) {
   const cleanup = () => rmBackupsSheet(x.name);
   const remove = async () => { if (!confirm(tr("'{n}' 서버를 목록에서 뺄까요?", { n: x.name }))) return; await api('POST', '/api/remote/remove-host', { name: x.name }); closeSheet(); openRemote(); };
   fx.view = () => [h('div', { class: 'sheet-title' }, edit ? x.name : tr('서버 추가'), config ? h('span', { class: 'muted' }, '~/.ssh/config') : null), name, host, user, port, auth, jump, jumpAuth, enc, backup,
+    edit && x.deployBeside ? h('label', { class: 'opt-row' }, besideDeploy, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('배포 백업: 원본 옆 (기억됨)')), h('div', { class: 'sub' }, tr('홈이 다른 디스크라 배포 때 원래 파일을 같은 배포 폴더에 숨긴 이름으로 남깁니다. 끄면 다음 배포에서 다시 홈을 먼저 씁니다.')))) : null,
     h('label', { class: 'opt-row' }, legacy, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('옛 서버 호환')), h('div', { class: 'sub' }, tr('옛 AIX·Solaris·SunSSH: ssh-rsa, SHA1 키 교환, CBC 암호를 켭니다. 접속이 "no matching ..."로 실패할 때만')))),
     h('div', { class: 'sheet-note' }, tr('비밀번호는 저장하지 않습니다. 키로 접속하면 "키 등록"으로 한 번 등록하고, 비밀번호로 접속하면 브리지가 켜져 있는 동안만 기억합니다.')),
     edit ? h('button', { class: 'opt-row', onclick: cleanup }, h('span', { class: 'check' }, '🗄'), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('서버 백업 정리')), h('div', { class: 'sub' }, tr('~/.fw-backup에 쌓인 백업 보기·지우기')))) : null,
@@ -248,9 +250,10 @@ async function rmBackupsSheet(host) {
 
 // Deploy: a file on this phone (a build's war or class, a script) onto a server folder. A file of
 // that name there is moved to ~/.fw-backup first (on the server), and moved back if it fails.
+// opts.folder: the files of that folder keep their places under the server folder (sub-folders made).
 async function rmUploadSheet(localOrList, opts = {}) {
-  const locals = Array.isArray(localOrList) ? localOrList : [localOrList];
-  const local = locals[0];
+  const locals = opts.folder ? [] : Array.isArray(localOrList) ? localOrList : [localOrList];
+  const local = opts.folder || locals[0];
   let r;
   try { r = await api('GET', '/api/remote/hosts'); rmHostsCache = r.hosts; } catch (e) { toast(e.message); return; }
   if (!r.hosts.length) { toast(tr('서버가 없습니다. ★ → 서버 (SFTP)에서 먼저 추가하세요')); return; }
@@ -266,12 +269,14 @@ async function rmUploadSheet(localOrList, opts = {}) {
     store('pocketRmUpDir:' + sel.value, rdir);
     closeSheet(); toast(tr('올리는 중…'));
     try {
-      const u = await api('POST', '/api/remote/upload', { host: sel.value, locals, rdir, allowBeside: Boolean(allowBeside) });
+      const u = await api('POST', '/api/remote/upload', { host: sel.value, ...(opts.folder ? { folder: opts.folder } : { locals }), rdir, allowBeside: Boolean(allowBeside) });
       const files = u.files || [u];
       const bk = (b) => (b && !b.startsWith('/') ? '~/' + b : b);
       const owners = files.filter((f) => f.ownerChanged);
-      toast((files.length > 1 ? tr('{n}개 파일을 올렸습니다 (바꾼 것 {r}개는 서버에 백업)', { n: files.length, r: files.filter((f) => f.replaced).length })
+      const modeBad = u.modeFailed || [];
+      toast((files.length > 1 ? tr('{n}개 파일을 올렸습니다 (바꾼 것 {r}개는 서버에 백업)', { n: files.length, r: files.filter((f) => f.replaced).length }) + ((u.made || []).length ? ' · ' + tr('새 폴더 {n}개', { n: u.made.length }) : '')
         : files[0].replaced ? tr('올렸습니다: {p} · 원래 파일은 백업: {b}', { p: files[0].path, b: bk(files[0].backup) }) : tr('올렸습니다: {p}', { p: files[0].path }))
+        + (modeBad.length ? ' · ⚠ ' + tr('권한을 맞추지 못한 파일 {n}개: {p}', { n: modeBad.length, p: modeBad.slice(0, 3).join(', ') }) : '')
         + (owners.length ? ' · ⚠ ' + tr('파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요', { a: owners[0].oldOwner, b: owners[0].owner }) : ''));
     } catch (e) {
       if (e.body && e.body.backupFallback) {
@@ -279,11 +284,12 @@ async function rmUploadSheet(localOrList, opts = {}) {
         return;
       }
       if (e.body && e.body.perm) { toast(tr('이 서버 폴더에는 접속 계정으로 쓸 수 없습니다. root·tomcat 소유 폴더는 터미널에서 sudo로 하세요')); return; }
-      if (e.body && e.body.uploadFailed) { toast((e.body.restored ? tr('올리지 못해 원래 파일을 되돌려 두었습니다') : tr('올리지 못했고, 원래 파일을 되돌리지도 못했습니다. 서버 백업에서 되돌리세요')) + ': ' + e.message); return; }
+      if (e.body && e.body.uploadFailed && e.body.restored === false) { alert(tr('올리지 못했고, 아래 파일은 원래대로 되돌리지 못했습니다. 서버의 백업에서 직접 되돌리세요.') + '\n\n' + (e.body.files || []).join('\n') + (e.body.backup ? '\n\n' + tr('백업') + ': ' + e.body.backup : '') + '\n\n' + e.message); return; }
+      if (e.body && e.body.uploadFailed) { toast(tr('올리지 못해 서버의 파일을 모두 원래대로 되돌려 두었습니다') + ': ' + e.message); return; }
       rmError(e, sel.value, () => go(allowBeside));
     }
   };
-  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버에 올리기'), h('span', { class: 'muted mono' }, locals.length > 1 ? tr('{n}개 파일', { n: locals.length }) : local.split('/').pop())),
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버에 올리기'), h('span', { class: 'muted mono' }, opts.folder ? tr('{f} 폴더째', { f: opts.folder.split('/').pop() }) : locals.length > 1 ? tr('{n}개 파일', { n: locals.length }) : local.split('/').pop())),
     sel, dir,
     h('div', { class: 'sheet-note' }, tr('먼저 숨긴 임시 이름으로 모두 올리고 내용을 맞춰 본 뒤, 한 번의 접속 안에서 같은 이름의 파일을 서버의 ~/.fw-backup으로 옮기고 새 파일로 바꿔 넣습니다. 올리는 동안 서버의 파일은 그대로입니다. 권한은 원래 파일(새 파일은 폴더의 다른 파일)을 따릅니다. WAS 재기동은 터미널에서 ssh -t로 하세요.')),
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: () => go(false) }, tr('올리기')))];

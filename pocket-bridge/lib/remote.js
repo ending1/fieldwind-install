@@ -72,7 +72,7 @@ function hosts() {
   return { hosts: [...saved, ...cfg].map((x) => ({ ...x, ...(prefs[x.name] || {}), loggedIn: PASSWORDS.has(x.name) })), key, cache: cacheDir() };
 }
 
-function setPrefs({ name, auth, legacy, jump, encoding, backup, jumpAuth } = {}) {
+function setPrefs({ name, auth, legacy, jump, encoding, backup, jumpAuth, deployBeside } = {}) {
   const prefs = readJson(prefsFile(), {});
   const cur = prefs[name] || {};
   if (auth != null) { if (!['key', 'password'].includes(auth)) throw new HttpError(400, 'auth: key or password'); cur.auth = auth; }
@@ -81,18 +81,19 @@ function setPrefs({ name, auth, legacy, jump, encoding, backup, jumpAuth } = {})
   if (encoding != null) { if (!['utf-8', 'euc-kr', ''].includes(encoding)) throw new HttpError(400, 'encoding: utf-8 or euc-kr'); cur.encoding = encoding || undefined; }
   if (backup != null) { if (!['home', 'beside'].includes(backup)) throw new HttpError(400, 'backup: home or beside'); cur.backup = backup; }
   if (jumpAuth != null) { if (!['key', 'password'].includes(jumpAuth)) throw new HttpError(400, 'jumpAuth: key or password'); cur.jumpAuth = jumpAuth; }
+  if (deployBeside != null) cur.deployBeside = Boolean(deployBeside) || undefined; // deploys keep the old file beside it (home on another disk)
   prefs[name] = cur; writeJson(prefsFile(), prefs);
   return { ok: true, prefs: cur };
 }
 
-function addHost({ name, host, user, port, auth, legacy, jump, encoding, backup, jumpAuth } = {}) {
+function addHost({ name, host, user, port, auth, legacy, jump, encoding, backup, jumpAuth, deployBeside } = {}) {
   name = String(name || host || '').trim(); host = String(host || '').trim(); user = String(user || '').trim();
   port = port ? Number(port) : 22;
   if (!NAME_OK.test(name) || !HOST_OK.test(host) || (user && !USER_OK.test(user)) || !(port > 0 && port < 65536)) throw new HttpError(400, 'bad server: name, host, user or port');
   const list = readJson(hostsFile(), []).filter((x) => x.name !== name);
   list.push({ name, host, user: user || undefined, port });
   writeJson(hostsFile(), list);
-  setPrefs({ name, auth: auth || 'key', legacy: Boolean(legacy), jump: jump || '', encoding: encoding || '', backup: backup || 'home', jumpAuth: jumpAuth || 'key' });
+  setPrefs({ name, auth: auth || 'key', legacy: Boolean(legacy), jump: jump || '', encoding: encoding || '', backup: backup || 'home', jumpAuth: jumpAuth || 'key', deployBeside });
   return { ok: true };
 }
 
@@ -532,96 +533,165 @@ const permOctal = (p) => { if (!/^[-dlcbps][rwxsStT-]{9}$/.test(p || '')) return
 // WAS deploy folders themselves (not served as documents); an app's own folder under them is
 const DEPLOY_DIR = /\/(webapps|autodeploy|deployments|stage|deploy)\/?$/i;
 
-async function sameUp(h, temp, local, size) {
-  const up = await statRemote(h, temp).catch(() => null);
-  if (!up || up.size !== size) return false;
-  if (size > 20 * 1024 * 1024) return true;
-  const back = path.join(stateDir(), 'deploy-check-' + process.pid + '-' + Math.random().toString(36).slice(2));
-  try { await fsp.mkdir(stateDir(), { recursive: true, mode: 0o700 }); await sftp(h, [['get', R(temp), L(back)]]); return Buffer.compare(await fsp.readFile(back), await fsp.readFile(local)) === 0; } catch { return false; } finally { await fsp.rm(back, { force: true }); }
+const BIG_CHECK = 20 * 1024 * 1024; // up to this the uploaded copy is read back and compared
+
+// Server folder listings for a deploy: dir -> entries by name ([] for a folder not there).
+// ASCII folders in one connection (sftp prints "dir/name" for each); others one by one, as
+// their printed names come back in the server's encoding.
+async function listDirs(h, dirs) {
+  const out = new Map();
+  const plain = dirs.filter((d) => /^[\x20-\x7e]+$/.test(d));
+  const other = dirs.filter((d) => !plain.includes(d));
+  if (plain.length) {
+    const txt = await sftp(h, plain.map((d) => ['-ls', '-lan', R(d)]));
+    for (const d of plain) out.set(d, []);
+    for (const e of parseLs(txt)) {
+      const i = e.name.lastIndexOf('/');
+      const d = i > 0 ? e.name.slice(0, i) : plain[0];
+      if (out.has(d)) out.get(d).push({ ...e, name: e.name.slice(i + 1) });
+    }
+  }
+  for (const d of other) {
+    try { out.set(d, parseLs(await sftp(h, [['ls', '-lan', R(d)]])).map((e) => ({ ...e, name: e.name.split('/').pop() }))); }
+    catch (e) { if (e.status === 404) out.set(d, []); else throw e; }
+  }
+  return out;
 }
 
-async function upload({ host, local, locals, rdir, allowBeside } = {}) {
+// Put files from this phone onto a server (a build's war, classes, JSPs, or a folder of them
+// keeping their places under it): deploy.
+// 1. All files go up in one connection under hidden temporary names next to their targets
+//    (".shop.war.fw-part": a WAS does not deploy it); missing sub-folders are made. They are
+//    checked (size; content up to 20 MB) and given the mode of the file they replace (a new
+//    file: the usual mode of its folder). The server's files stay whole while this runs.
+// 2. Then, in ONE connection, for every file: the old one moves to ~/.fw-backup and the temp
+//    is renamed into place. If the home cannot take the backups (another disk), the old file is
+//    kept next to it as a hidden hard link and the temp renamed over it (asked once per server;
+//    never inside a served folder); without hard links, two renames, still one connection.
+// Any failure puts every file back as it was (old versions in place, new files gone) and
+// checks that by listing again; what could not be put back is named.
+async function upload({ host, local, locals, base, rdir, allowBeside } = {}) {
   const h = findHost(host);
   if (!rdir || !String(rdir).startsWith('/')) throw new HttpError(400, 'absolute server folder needed');
   const files = (locals && locals.length ? locals : [local]).filter(Boolean);
-  if (!files.length || files.length > 50) throw new HttpError(400, '1 to 50 files');
-  const dir = String(rdir).replace(/\/+$/, '');
+  if (!files.length || files.length > 500) throw new HttpError(400, '1 to 500 files');
+  const top = String(rdir).replace(/\/+$/, '') || '/';
   const items = [];
+  let total = 0;
   for (const f of files) {
     const st = await fsp.stat(f);
     if (!st.isFile()) throw new HttpError(400, 'a file only: ' + f);
     if (st.size > MAX) throw new HttpError(413, 'over 500 MB: ' + f);
-    const name = path.basename(f);
-    if (items.some((x) => x.name === name)) throw new HttpError(400, 'two files named ' + name);
-    items.push({ local: f, name, size: st.size, rpath: dir + '/' + name, temp: dir + '/.' + name + '.fw-part' });
+    let rel = path.basename(f);
+    if (base) { rel = path.relative(base, f).split(path.sep).join('/'); if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) throw new HttpError(400, 'not under the folder: ' + f); }
+    const rpath = path.posix.join(top, rel);
+    if (items.some((x) => x.rpath === rpath)) throw new HttpError(400, 'two files for ' + rpath);
+    const d = path.posix.dirname(rpath); const name = path.posix.basename(rpath);
+    items.push({ local: f, name, d, size: st.size, rpath, temp: d + '/.' + name + '.fw-part' });
+    total += st.size;
   }
-  // what is there now (one listing), and the usual mode of the folder's files for new ones
-  let listing = [];
-  // (sftp prints "dir/name" when listing a path: names only here)
-  const lsDir = async () => parseLs(await sftp(h, [['ls', '-lan', R(dir)]])).map((e) => ({ ...e, name: e.name.split('/').pop() }));
-  try { listing = await lsDir(); } catch (e) { throw e.status === 404 ? new HttpError(404, 'no such server folder: ' + dir) : e; }
-  const usual = (() => { const m = {}; for (const e of listing) if (!e.dir && !e.link && !e.name.startsWith('.')) { const o = permOctal(e.perms); if (o) m[o] = (m[o] || 0) + 1; } return Object.entries(m).sort((a, b) => b[1] - a[1])[0]?.[0] || '644'; })();
+  const dirs = [...new Set(items.map((it) => it.d))];
+  let ls;
+  try { ls = await listDirs(h, [...new Set([top, ...dirs])]); } catch (e) { throw e; }
+  if (!(ls.get(top) || []).length && !(await statRemote(h, top).catch(() => null))) throw new HttpError(404, 'no such server folder: ' + top);
+  const at = (m, d, n) => (m.get(d) || []).find((x) => x.name === n);
+  // folders to make (below the chosen one), parents first
+  const mk = [];
+  for (const d of dirs) for (let x = d; x !== top && x.startsWith(top + '/') && !(ls.get(x) || []).length; x = path.posix.dirname(x)) if (!mk.includes(x)) mk.push(x);
+  for (const x of mk) { const p = at(ls, path.posix.dirname(x), path.posix.basename(x)); if (p && !p.dir) throw new HttpError(409, 'a file is where a folder should be: ' + x); }
+  mk.sort((a, b) => a.length - b.length);
+  const usualOf = (d) => { const m = {}; for (const e of ls.get(d) || []) if (!e.dir && !e.link && !e.name.startsWith('.')) { const o = permOctal(e.perms); if (o) m[o] = (m[o] || 0) + 1; } return Object.entries(m).sort((a, b) => b[1] - a[1])[0]?.[0] || null; };
+  const topUsual = usualOf(top) || '644';
   for (const it of items) {
-    const e = listing.find((x) => x.name === it.name);
+    const e = at(ls, it.d, it.name);
     if (e && e.dir) throw new HttpError(409, 'a folder of that name is there: ' + it.rpath);
-    it.had = e || null; it.mode = (e && permOctal(e.perms)) || usual;
+    it.had = e || null; it.mode = (e && permOctal(e.perms)) || usualOf(it.d) || topUsual;
   }
-  const dropTemps = async () => { try { await sftp(h, items.map((it) => ['-rm', R(it.temp)])); } catch { /* gone */ } };
-  // 1. temps up (a temp left by an asked-about try is reused when it is the same)
-  for (const it of items) {
-    if (allowBeside && await sameUp(h, it.temp, it.local, it.size)) continue;
-    try { await sftp(h, [['put', L(it.local), R(it.temp)]], Math.max(RUN_MS * 2, it.size / 30000)); }
-    catch (e) { await dropTemps(); throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish (' + it.name + '): ' + e.message, { uploadFailed: true, restored: true, perm: e.status === 403 }); }
-    if (!await sameUp(h, it.temp, it.local, it.size)) { await dropTemps(); throw new HttpError(502, 'the file on the server is not the same after the upload: ' + it.name, { verifyFailed: true, restored: true }); }
-  }
-  try { await sftp(h, items.map((it) => ['chmod', it.mode, R(it.temp)])); } catch { /* kept as they are */ }
+  const dropTemps = async () => { try { await sftp(h, [...items.map((it) => ['-rm', R(it.temp)]), ...[...mk].reverse().map((x) => ['-rmdir', R(x)])]); } catch { /* gone */ } };
+  const listAll = () => listDirs(h, dirs);
+  // 1. temps up in one connection (a temp left by an asked-about try is reused when the same)
+  const reuse = new Set(allowBeside ? items.filter((it) => { const e = at(ls, it.d, '.' + it.name + '.fw-part'); return e && e.size === it.size; }) : []);
+  const puts = items.filter((it) => !reuse.has(it));
+  try { await sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], Math.max(RUN_MS * 2, total / 30000)); }
+  catch (e) { await dropTemps(); throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish: ' + e.message, { uploadFailed: true, restored: true, perm: e.status === 403 }); }
+  const bad = await (async () => {
+    const now = await listAll();
+    for (const it of items) { const e = at(now, it.d, '.' + it.name + '.fw-part'); if (!e || e.size !== it.size) return it.name; }
+    const small = items.filter((it) => it.size <= BIG_CHECK);
+    if (!small.length) return null;
+    const cd = path.join(stateDir(), 'deploy-check-' + process.pid + '-' + Math.random().toString(36).slice(2));
+    try {
+      await fsp.mkdir(cd, { recursive: true, mode: 0o700 });
+      await sftp(h, small.map((it, i) => ['get', R(it.temp), L(path.join(cd, String(i)))]), Math.max(RUN_MS * 2, total / 30000));
+      for (let i = 0; i < small.length; i++) if (Buffer.compare(await fsp.readFile(path.join(cd, String(i))), await fsp.readFile(small[i].local)) !== 0) return small[i].name;
+      return null;
+    } catch { return small[0].name; } finally { await fsp.rm(cd, { recursive: true, force: true }); }
+  })();
+  if (bad) { await dropTemps(); throw new HttpError(502, 'the file on the server is not the same after the upload: ' + bad, { verifyFailed: true, restored: true }); }
+  try { await sftp(h, items.map((it) => ['-chmod', it.mode, R(it.temp)])); } catch { /* shown below */ }
+
+  // every file back as it was; returns the ones that are not
+  const rollback = async (bakOf) => {
+    const now = await listAll().catch(() => new Map());
+    const lines = [];
+    for (const it of items) {
+      const cur = at(now, it.d, it.name); const tmp = at(now, it.d, '.' + it.name + '.fw-part'); const bak = bakOf(it);
+      const swapped = Boolean(cur && !tmp);
+      // a new file in place goes back to its temporary name (another way may be tried with it)
+      if (!it.had) { if (swapped) lines.push(['-rename', R(it.rpath), R(it.temp)]); continue; }
+      if (!cur) lines.push(['-rename', R(bak), R(it.rpath)]); // moved away, not swapped
+      else if (swapped) lines.push(['-rename', R(it.rpath), R(it.temp)], ['-rename', R(bak), R(it.rpath)]); // new one in place
+      else if (bak.startsWith('/') && at(now, it.d, path.posix.basename(bak))) lines.push(['-rm', R(bak)]); // only linked: the old one is still in place
+    }
+    if (lines.length) await sftp(h, lines).catch(() => {});
+    const after = await listAll().catch(() => null);
+    if (!after) return items.filter((it) => it.had);
+    return items.filter((it) => { const e = at(after, it.d, it.name); return it.had ? !e || e.size !== it.had.size || e.mtime !== it.had.mtime : Boolean(e); });
+  };
+  const notBack = (left, e) => new HttpError(502, 'the swap failed and ' + left.length + ' file(s) are not as they were: ' + e.message, { uploadFailed: true, restored: false, files: left.map((it) => it.rpath), backup: left.map((it) => it.homeBak || it.besideBak).filter(Boolean).join(', ') });
+
   // 2. the swap, in one connection
   const flat = (rp) => { let f = rp.replace(/^\/+/, '').replace(/\//g, '__'); if (Buffer.byteLength(f) > 180) f = crypto.createHash('sha1').update(rp).digest('hex').slice(0, 12) + '__' + path.posix.basename(rp); return f; };
   const t = stamp();
   for (const it of items) if (it.had) it.homeBak = '.fw-backup/' + flat(it.rpath) + '.' + t + '.bak';
   let where = 'home';
+  const remembered = Boolean(h.deployBeside);
   try {
+    if (remembered && !allowBeside) throw new HttpError(507, 'beside chosen for this server');
     const lines = [['-mkdir', R('.fw-backup')]];
     for (const it of items) { if (it.had) lines.push(['rename', R(it.rpath), R(it.homeBak)]); lines.push(['rename', R(it.temp), R(it.rpath)]); }
     await sftp(h, lines);
   } catch (e) {
-    // sftp stops at the first failing line: put back whatever moved (one connection again)
-    const undo = [];
-    for (const it of items) { if (it.had) undo.push(['-rename', R(it.homeBak), R(it.rpath)]); }
-    try { await sftp(h, undo); } catch { /* checked below */ }
-    const now = await lsDir().catch(() => []);
-    const missing = items.filter((it) => it.had && !now.some((x) => x.name === it.name));
-    if (missing.length) throw new HttpError(502, 'the swap failed and ' + missing.length + ' file(s) could not be put back: ' + e.message, { uploadFailed: true, restored: false, backup: missing.map((it) => it.homeBak).join(', ') });
+    if (e.status !== 507 || !remembered) {
+      const left = await rollback((it) => it.homeBak);
+      if (left.length) throw notBack(left, e);
+    }
     if (/rename[^\n]*Permission denied/i.test(e.message)) { await dropTemps(); throw new HttpError(403, 'the server folder is not writable for this account: ' + e.message, { perm: true }); }
     if (!items.some((it) => it.had)) { await dropTemps(); throw new HttpError(502, 'the new file(s) could not be put in place: ' + e.message, { uploadFailed: true, restored: true }); }
-    // the home cannot take the backups: hidden hard links next to the files, asked first, and
+    // the home cannot take the backups: hidden backups next to the files, asked first, and
     // never in a folder a web server shows (an app's own folder under webapps is one)
-    const served = WEB_ROOT.test(dir + '/') && !DEPLOY_DIR.test(dir);
-    if (served) { await dropTemps(); throw new HttpError(409, 'no backup could be made in the home and this folder is served by a web server: ' + e.message, { backupFailed: true }); }
-    if (!allowBeside) throw new HttpError(409, 'no backup in the home: ' + e.message, { backupFallback: items.filter((it) => it.had).map((it) => dir + '/.' + it.name + '.fw-' + t + '.bak').join(', '), reason: e.message, tempsKept: true });
-    for (const it of items) if (it.had) it.besideBak = dir + '/.' + it.name + '.fw-' + t + '.bak';
-    try {
-      // the old file stays (as a hard link); the temp replaces the name (posix-rename overwrites)
+    const served = items.filter((it) => it.had && WEB_ROOT.test(it.d + '/') && !DEPLOY_DIR.test(it.d));
+    if (served.length) { await dropTemps(); throw new HttpError(409, 'no backup could be made in the home and this folder is served by a web server: ' + served[0].d, { backupFailed: true }); }
+    for (const it of items) if (it.had) it.besideBak = it.d + '/.' + it.name + '.fw-' + t + '.bak';
+    if (!allowBeside && !remembered) throw new HttpError(409, 'no backup in the home: ' + e.message, { backupFallback: items.filter((it) => it.had).map((it) => it.besideBak).slice(0, 5).join(', ') + (items.filter((it) => it.had).length > 5 ? ' …' : ''), reason: e.message, tempsKept: true });
+    let done = false; let last = e;
+    for (const how of ['link', 'move']) {
       const lines = [];
-      for (const it of items) { if (it.had) lines.push(['ln', R(it.rpath), R(it.besideBak)]); lines.push(['rename', R(it.temp), R(it.rpath)]); }
-      await sftp(h, lines);
-    } catch (e2) {
-      // no hard links or no overwriting rename: both renames, still in one connection
-      const lines = [];
-      for (const it of items) { lines.push(['-rm', R(it.besideBak || it.temp + '.none')]); if (it.had) lines.push(['rename', R(it.rpath), R(it.besideBak)]); lines.push(['rename', R(it.temp), R(it.rpath)]); }
-      try { await sftp(h, lines); } catch (e3) {
-        const undo2 = items.filter((it) => it.had).map((it) => ['-rename', R(it.besideBak), R(it.rpath)]);
-        try { await sftp(h, undo2); } catch { /* reported */ }
-        await dropTemps();
-        throw new HttpError(502, 'the new file(s) could not be put in place: ' + e3.message, { uploadFailed: true, restored: true });
+      for (const it of items) { if (it.had) lines.push(how === 'link' ? ['ln', R(it.rpath), R(it.besideBak)] : ['rename', R(it.rpath), R(it.besideBak)]); lines.push(['rename', R(it.temp), R(it.rpath)]); }
+      try { await sftp(h, lines); done = true; break; } catch (e2) {
+        last = e2;
+        const left = await rollback((it) => it.besideBak);
+        if (left.length) throw notBack(left, e2);
       }
     }
+    if (!done) { await dropTemps(); throw new HttpError(502, 'the new file(s) could not be put in place: ' + last.message, { uploadFailed: true, restored: true }); }
     where = 'beside';
+    if (allowBeside && !remembered) setPrefs({ name: h.name, deployBeside: true });
   }
-  const after = await lsDir().catch(() => []);
-  const res = items.map((it) => { const now = after.find((x) => x.name === it.name); return { path: it.rpath, size: it.size, replaced: Boolean(it.had), backup: it.had ? (where === 'home' ? it.homeBak : it.besideBak) : null, mode: it.mode, ownerChanged: Boolean(it.had && now && it.had.owner !== now.owner), owner: now && now.owner, oldOwner: it.had && it.had.owner }; });
+  const after = await listAll().catch(() => new Map());
+  const res = items.map((it) => { const now = at(after, it.d, it.name); return { path: it.rpath, size: it.size, replaced: Boolean(it.had), backup: it.had ? (where === 'home' ? it.homeBak : it.besideBak) : null, mode: it.mode, modeOk: Boolean(now && permOctal(now.perms) === it.mode), ownerChanged: Boolean(it.had && now && it.had.owner !== now.owner), owner: now && now.owner, oldOwner: it.had && it.had.owner, checked: it.size <= BIG_CHECK ? 'content' : 'size' }; });
   const one = res[0];
-  return { ok: true, host: h.name, files: res, backupWhere: res.some((r) => r.backup) ? where : null, ...(res.length === 1 ? one : {}) };
+  return { ok: true, host: h.name, files: res, made: mk, backupWhere: res.some((r) => r.backup) ? where : null, modeFailed: res.filter((r) => !r.modeOk).map((r) => r.path), ...(res.length === 1 ? one : {}) };
 }
 
 // The backups in ~/.fw-backup of a server (newest first), and removing chosen ones.
