@@ -663,6 +663,9 @@ function changesSheet() {
     out.push(h('div', { class: 'sheet-btns' },
       h('button', { class: 'btn small danger', disabled: Boolean(chg.busy), onclick: () => rewindAsk(d.since.id, d.since.text) }, tr('전부 대화 시작 전으로'))));
   }
+  if (state.sessionCwd) out.push(h('button', { class: 'opt-row', onclick: () => { closeSheet(); openFiles(true); openVcs(state.sessionCwd); } },
+    h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('작업 폴더 전체 변경 (SVN/git)')),
+      h('div', { class: 'sub' }, tr('명령으로 바뀐 파일까지 저장소 기준으로 보고, 직접 커밋합니다')))));
   out.push(h('div', { class: 'sheet-note muted' }, tr('Claude가 Edit·Write 도구로 바꾼 파일입니다. 명령(Bash)으로 바뀐 파일은 나오지 않습니다. 대화의 내 메시지를 누르면 그 요청 전으로 되돌릴 수도 있습니다. "확인 불가"는 대화 전 사본이 없는 파일이라 하나씩 되돌리기를 하지 않습니다.')));
   return out;
 }

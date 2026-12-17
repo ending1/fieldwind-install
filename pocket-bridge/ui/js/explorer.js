@@ -68,7 +68,7 @@ function renderFileList() {
     const isDir = fxIsDir(e);
     const full = fxJoin(fx.path, e.name);
     const on = fx.sel.has(e.name);
-    const row = h('div', { class: 'entry' + (on ? ' sel' : '') + (e.name.startsWith('.') ? ' dim' : ''), tabindex: '-1' },
+    const row = h('div', { class: 'entry' + (on ? ' sel' : '') + (e.name.startsWith('.') ? ' dim' : ''), tabindex: '-1', 'data-name': e.name },
       fx.selMode ? h('span', { class: 'ck' + (on ? ' on' : '') }, on ? '✓' : '') : null,
       h('span', { class: 'icon' }, isDir ? '📁' : '📄'),
       h('span', { class: 'name' }, e.name + (e.type.endsWith('link') ? ' ↪' : '')),
@@ -85,6 +85,7 @@ function renderFileList() {
   }));
   if (!shown.length) list.append(h('div', { class: 'sys' }, hiddenCount ? tr('숨긴 항목만 있습니다') : tr('빈 폴더')));
   renderFileBar(shown.length, hiddenCount);
+  if (typeof vcsMarkList === 'function') vcsMarkList(fx.path); // vcs.js: M / ? marks, cached a few seconds
 }
 
 // A right-click places the menu at the pointer on a wide screen.
@@ -122,6 +123,7 @@ function renderFileBar(count, hiddenCount) {
       h('button', { class: 'btn small', title: tr('바로가기·최근 파일'), onclick: (e) => fxPlaces(e.currentTarget) }, '★'),
       h('button', { class: 'btn small', title: tr('정렬'), onclick: (e) => openFxMenu(fxSortMenu(), e.currentTarget) }, '⇅ ' + sortName),
       h('span', { class: 'fx-count muted' }, tr('항목 {n}개', { n: count }) + (hiddenCount ? ' · ' + tr('숨긴 항목 {n}개', { n: hiddenCount }) : '')),
+      fx.vcs ? h('button', { class: 'btn small vcs-btn', title: tr('버전 관리: 바뀐 파일, 비교, 커밋'), onclick: () => openVcs(fx.path) }, (fx.vcs.kind === 'svn' ? 'SVN' : 'git') + (fx.vcs.files.length ? ' ' + fx.vcs.files.length : ' ✓')) : null,
       h('button', { class: 'btn small', title: tr('선택'), onclick: () => { fx.selMode = true; renderFileList(); } }, tr('선택')),
       h('button', { class: 'btn small', title: tr('이 폴더 메뉴'), onclick: (e) => openFxMenu(fxFolderMenu(), e.currentTarget) }, '⋯'));
   }
@@ -137,7 +139,7 @@ function renderFileBar(count, hiddenCount) {
 // ------------------------------------------------------------------ menus (a bottom sheet; a popover when wide)
 
 function openFxMenu(view, anchor) { fx.view = view; openSheet('fx', anchor); }
-function fxSheet() { return fx.view ? fx.view() : []; }
+function fxSheet() { return fx.view ? fx.view().filter((x) => x != null && x !== false) : []; }
 function fxItems(title, sub, items) {
   return () => [h('div', { class: 'sheet-title' }, h('span', { class: 'sess-menu-name' }, title), sub ? h('span', { class: 'muted' }, sub) : null),
     ...items.filter(Boolean).map((it) => it === '-' ? h('div', { class: 'fx-sep' }) : h('button', { class: 'opt-row' + (it.danger ? ' danger' : ''), disabled: it.disabled, onclick: () => { if (!it.keep) closeSheet(); it.fn(); } },
@@ -151,6 +153,7 @@ function fxItemMenu(e) {
     { label: tr('열기'), fn: () => { fxClearSel(); if (isDir) openDir(full); else openFile(full, e.size); } },
     !isDir ? { label: NATIVE ? tr('다른 앱으로 열기') : tr('내려받기'), fn: () => openExternal(full) } : null,
     { label: tr('공유'), sub: isDir ? tr('zip으로 묶어 카카오톡, 메일 같은 앱으로 보냅니다') : tr('카카오톡, 메일 같은 앱으로 보냅니다'), keep: isDir, fn: () => fxShare([full]) },
+    !isDir ? { label: tr('로그로 보기'), sub: tr('끝부분부터 보고, 새 줄을 따라가고, 전체에서 찾습니다'), fn: () => { fxClearSel(); openLog(full); } } : null,
     isDir ? { label: tr('여기서 새 세션'), sub: tr('이 폴더에서 Claude와 대화를 시작합니다'), fn: () => { fxClearSel(); fxNewSessionIn(full); } } : null,
     isDir ? { label: tr('여기서 터미널'), fn: () => { fxClearSel(); fxTerminalIn(full); } } : null,
     isDir ? fxPinItem(full) : null,
@@ -205,6 +208,7 @@ function fxFolderMenu() {
     { label: tr('숨긴 항목 보기'), sub: tr('이름이 점(.)으로 시작하는 파일과 폴더'), check: hidden, fn: () => fxSavePrefs({ hidden: !hidden }) },
     { label: tr('새로 고침'), fn: refreshDir },
     '-',
+    fx.vcs ? { label: tr('버전 관리 ({kind})', { kind: fx.vcs.kind === 'svn' ? 'SVN' : 'git' }), sub: tr('바뀐 파일, 저장소 버전과 비교, 커밋, 되돌리기, 업데이트'), fn: () => openVcs(fx.path) } : null,
     fxPinItem(fx.path),
     { label: tr('여기서 새 세션'), fn: () => fxNewSessionIn(fx.path) },
     { label: tr('여기서 터미널'), fn: () => fxTerminalIn(fx.path) },

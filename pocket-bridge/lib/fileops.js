@@ -158,6 +158,21 @@ async function removeItems(reals, mode) {
   return { trashed: plan.filter((x) => x.trash).length, deleted: plan.filter((x) => !x.trash).length };
 }
 
+// A copy of a file in the trash before something replaces it (revert); move: the file itself
+// (an untracked file that a revert removes). Works across storage (copy, then remove).
+async function trashKeep(real, move = false) {
+  await trashDev();
+  const id = Date.now().toString(36) + '-' + crypto.randomBytes(4).toString('hex');
+  const box = path.join(TRASH_DIR(), id);
+  await fsp.mkdir(box, { mode: 0o700 });
+  const st = await fsp.lstat(real);
+  await fsp.writeFile(path.join(box, 'meta.json'), JSON.stringify({ path: real, name: path.basename(real), dir: st.isDirectory(), deleted: Date.now(), reason: 'revert' }));
+  const dest = path.join(box, 'item');
+  if (move) await fsp.rename(real, dest).catch(async (e) => { if (e.code !== 'EXDEV') throw e; await fsp.cp(real, dest, { recursive: true }); await fsp.rm(real, { recursive: true, force: true }); });
+  else await fsp.cp(real, dest, { recursive: true, preserveTimestamps: true });
+  return path.basename(real);
+}
+
 async function fsDelete({ paths, mode = 'trash' } = {}) {
   pathList(paths);
   if (!['trash', 'permanent'].includes(mode)) throw new HttpError(400, 'bad mode');
@@ -286,4 +301,4 @@ async function fsPlaces() {
   return { places: out };
 }
 
-module.exports = { fsPlaces, fsRename, fsNewFile, fsPaste, fsDelete, fsProps, trashList, trashRestore, trashEmpty, freeName, TRASH_DAYS };
+module.exports = { trashKeep, fsPlaces, fsRename, fsNewFile, fsPaste, fsDelete, fsProps, trashList, trashRestore, trashEmpty, freeName, TRASH_DAYS };

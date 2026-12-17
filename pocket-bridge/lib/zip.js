@@ -151,11 +151,11 @@ async function zipCreate({ paths, dest, exclude } = {}) {
 // ---------------------------------------------------------------- read / extract
 
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
-let KO = null; try { KO = new TextDecoder('euc-kr'); } catch { /* small ICU */ }
 // Zips made on Korean Windows store names in CP949 without the UTF-8 flag.
 function decodeName(buf, utf8Flag) {
   if (utf8Flag) return buf.toString('utf8');
-  try { return UTF8.decode(buf); } catch { return KO ? KO.decode(buf) : buf.toString('latin1'); }
+  try { return UTF8.decode(buf); } catch { /* not UTF-8 */ }
+  try { return require('./legacy').decodeEucKr(buf, true); } catch { return buf.toString('latin1'); }
 }
 
 async function readEntries(fh, size) {

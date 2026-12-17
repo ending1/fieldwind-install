@@ -255,6 +255,30 @@ function alwaysChoices(p) {
   return out;
 }
 
+// "고쳐서 허용": the person rewrites what Claude proposed (the new text of an edit, a whole
+// file, a command) and allows that instead. Claude is told the tool ran with this input.
+const EDITABLE_INPUT = { Edit: 'new_string', Write: 'content', Bash: 'command' };
+function editThenAllow(p, field, answer) {
+  const i = p.input || {};
+  const ta = h('textarea', { class: 'allow-edit', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', rows: p.toolName === 'Bash' ? '4' : '14' });
+  ta.value = i[field];
+  const what = p.toolName === 'Bash' ? tr('실행할 명령') : p.toolName === 'Write' ? tr('파일 전체 내용') : tr('바꿀 내용 (새 글)');
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('고쳐서 허용'), h('span', { class: 'muted' }, p.toolName)),
+    i.file_path ? h('div', { class: 'sheet-note mono' }, i.file_path) : null,
+    p.toolName === 'Edit' && i.old_string ? h('details', { class: 'allow-old' }, h('summary', null, tr('바뀔 원래 부분 보기')), h('pre', null, i.old_string)) : null,
+    h('div', { class: 'sheet-note' }, what), ta,
+    h('div', { class: 'sheet-note' }, tr('고친 내용으로 실행합니다. Claude에게는 이 내용으로 실행되었다고 전해집니다.')),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')),
+      h('button', { class: 'btn ok', onclick: () => {
+        const v = ta.value;
+        if (!v.trim() && p.toolName === 'Bash') { toast(tr('명령이 비어 있습니다')); return; }
+        closeSheet();
+        answer('allow', v === i[field] ? undefined : { updatedInput: { ...i, [field]: v } });
+      } }, tr('이대로 허용')))];
+  openSheet('fx');
+  setTimeout(() => ta.focus(), 60);
+}
+
 function addPermCard(p) {
   if (state.permCards.has(p.requestId)) return;
   const answer = async (behavior, extra) => {
@@ -285,6 +309,8 @@ function addPermCard(p) {
     actions.append(h('button', { class: 'btn ok', onclick: () => answer('allow', { updatedInput: { ...p.input, answers } }) }, tr('답변 보내기')));
   } else {
     actions.append(h('button', { class: 'btn ok', onclick: () => answer('allow') }, tr('허용')));
+    const field = EDITABLE_INPUT[p.toolName];
+    if (field && typeof (p.input || {})[field] === 'string') actions.append(h('button', { class: 'btn', onclick: () => editThenAllow(p, field, answer) }, tr('고쳐서 허용…')));
   }
   // "Allow from now on": the choices open under the buttons.
   const choices = p.toolName === 'AskUserQuestion' ? [] : alwaysChoices(p);

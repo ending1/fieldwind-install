@@ -10,6 +10,7 @@ const {
   CONFIG, HttpError, inRoots, readBody, safePath, sendJson
 } = require('./core');
 const Models = require('./models');
+const Legacy = require('./legacy');
 
 // ---------------------------------------------------------------- file API
 
@@ -123,6 +124,9 @@ async function atomicWrite(real, data) {
 
 async function fsWrite(body) {
   if (typeof body.content !== 'string') throw new HttpError(400, 'content (string) required');
+  if (body.encoding != null && body.encoding !== 'euc-kr') throw new HttpError(400, 'encoding: only euc-kr');
+  const legacy = body.encoding === 'euc-kr';
+  const data = legacy ? Legacy.encodeEucKr(body.content) : Buffer.from(body.content, 'utf8'); // 422 before anything is touched
   const real = await safePath(body.path, { mustExist: false });
   let st = null;
   try { st = await fsp.stat(real); } catch { /* new file */ }
@@ -135,16 +139,16 @@ async function fsWrite(body) {
       : Math.abs(st.mtimeMs - body.expectedMtime) > 1;
     if (changed) throw new HttpError(409, 'file changed on disk since it was read', await conflictInfo(real, st));
     // The app read it as UTF-8, which loses the bytes of EUC-KR and the like: writing it back would break the file.
-    if (body.expectedHash && st.size <= CONFIG.maxReadBytes && !isUtf8(await fsp.readFile(real))) {
+    if (!legacy && body.expectedHash && st.size <= CONFIG.maxReadBytes && !isUtf8(await fsp.readFile(real))) {
       throw new HttpError(422, 'file is not UTF-8 (EUC-KR?); saving from here would break its text', { notUtf8: true });
     }
   }
   if (!st && body.expectedHash) throw new HttpError(409, 'file was deleted since it was read', { conflict: true, deleted: true });
   if (!st && body.createOnly === false) throw new HttpError(404, 'file does not exist');
   if (st && body.createOnly === true) throw new HttpError(409, 'file exists', await conflictInfo(real, st));
-  await atomicWrite(real, body.content);
+  await atomicWrite(real, data);
   const after = await fsp.stat(real);
-  return { path: real, size: after.size, mtime: after.mtimeMs, hash: contentHash(Buffer.from(body.content, 'utf8')) };
+  return { path: real, size: after.size, mtime: after.mtimeMs, hash: contentHash(data) };
 }
 
 async function fsUpload(req, p, overwrite) {

@@ -159,7 +159,7 @@ function lspStatusText() {
   const off = lspStatus.languages.filter((l) => !l.installed).map((l) => l.name);
   return (on.length ? on.join(' · ') : tr('설치된 언어 서버 없음')) + (off.length ? ' · ' + tr('없음: {list} (왼쪽 메뉴 > 개발 도구 관리에서 설치)', { list: off.join(', ') }) : '');
 }
-const FILE_KINDS = new Set(['loading', 'text', 'doc', 'media', 'other', 'error']); // tabs that show one file
+const FILE_KINDS = new Set(['loading', 'text', 'doc', 'media', 'other', 'error', 'log']); // tabs that show one file
 const tabFor = (p) => state.tabs.find((t) => FILE_KINDS.has(t.kind) && (t.path === p || t.asked === p));
 const activeTab = () => state.tabs.find((t) => t.id === state.activeTab) || null;
 const viewerShown = () => !$('#viewer').classList.contains('hidden');
@@ -206,6 +206,7 @@ function renderBar() {
   $('#btn-open').textContent = NATIVE ? tr('앱으로 열기') : tr('내려받기');
   const text = t && t.kind === 'text' && t.ed;
   $('#ed-bar').classList.toggle('hidden', !text);
+  $('#ed-keys').classList.toggle('hidden', !(text && t.editing && t.ed.key && edKeysWanted()));
   if (text) {
     $('#btn-edit').textContent = t.editing ? tr('보기') : tr('편집');
     $('#btn-save').disabled = !t.dirty;
@@ -257,6 +258,7 @@ function closeTab(t, quiet) {
   if (t.path && t.ed && t.ed.cursorLine && typeof fxRecentTouch === 'function') { try { fxRecentTouch(t.path, 'me', t.ed.cursorLine()); } catch { /* no cursor */ } }
   lspStop(t);
   pauseMedia(t);
+  if (t.logStop) t.logStop();
   if (t.ed) t.ed.destroy(); if (t.diff) t.diff.destroy();
   if (t.blobUrl) URL.revokeObjectURL(t.blobUrl);
   t.el.remove();
@@ -329,6 +331,10 @@ async function loadTab(t, size) {
       if (!t.legacy) t.legacy = tr('UTF-8 아님');
       if (stale()) return;
     }
+    // CodeMirror keeps lines with \n only: remember CRLF files and write CRLF back (a whole-file
+    // line-ending change would show up as every line changed in SVN/git).
+    t.eol = /\r\n/.test(text) ? '\r\n' : '\n';
+    if (t.eol === '\r\n') text = text.replace(/\r\n/g, '\n');
     t.kind = 'text'; t.path = f.path; t.content = text; t.hash = f.hash; t.mtime = f.mtime;
     const host = h('div', { class: 'ed-host' });
     show(host);
@@ -338,13 +344,13 @@ async function loadTab(t, size) {
     debugTabReady(t);
     if (t.goto && t.ed.jumpTo) { const [ln, col] = t.goto; requestAnimationFrame(() => t.ed.jumpTo(ln, col)); }
     t.goto = null;
-    if (t.legacy) setNote(t, { kind: 'info', text: tr('{enc} 파일입니다. 저장하면 글자가 깨질 수 있어 여기서는 읽기만 됩니다.', { enc: t.legacy }) });
+    if (t.legacy) setNote(t, { kind: 'info', text: t.legacy === 'EUC-KR' ? tr('EUC-KR 파일입니다. 편집해서 저장해도 EUC-KR 그대로 저장합니다.') : tr('{enc} 파일입니다. 저장하면 글자가 깨질 수 있어 여기서는 읽기만 됩니다.', { enc: t.legacy }) });
     if (t.id === state.activeTab) renderTabs();
   } catch (e) {
     if (stale()) return;
     t.kind = 'error';
-    show(e.status === 413 ? otherAppNote(tr('파일이 너무 커서 여기서는 표시할 수 없습니다 (2MB 초과)') + sizeText, p)
-      : h('div', { class: 'note' }, tr('읽기 실패') + ': ' + e.message));
+    if (e.status === 413) { logView(t, sizeText); return; } // logview.js: big files open as a log
+    show(h('div', { class: 'note' }, tr('읽기 실패') + ': ' + e.message));
     renderBar();
   }
 }
@@ -383,7 +389,8 @@ function onEdited(t) {
 
 function toggleEdit() {
   const t = activeTab(); if (!t || !t.ed) return;
-  if (t.legacy && !t.editing) { toast(tr('{enc} 파일은 여기서 편집할 수 없습니다 (UTF-8만)', { enc: t.legacy })); return; }
+  if (t.legacy && t.legacy !== 'EUC-KR' && !t.editing) { toast(tr('{enc} 파일은 여기서 편집할 수 없습니다 (UTF-8만)', { enc: t.legacy })); return; }
+  if (t.legacy === 'EUC-KR' && !t.editing && !t.legacyNoted) { t.legacyNoted = true; toast(tr('EUC-KR 파일입니다. 저장할 때도 EUC-KR로 저장합니다')); }
   if (t.showingDiff) toggleDiff(t);
   t.editing = !t.editing;
   t.ed.setReadOnly(!t.editing);
@@ -395,8 +402,10 @@ function toggleEdit() {
 // Puts disk content into the editor (not dirty), keeping the place on screen.
 function takeDisk(t, d) {
   const pos = t.ed.scrollPos();
-  t.content = d.content; t.hash = d.hash; t.mtime = d.mtime;
-  t.ed.setText(d.content); t.dirty = false; t.disk = null;
+  t.eol = /\r\n/.test(d.content) ? '\r\n' : '\n';
+  const text = d.content.replace(/\r\n/g, '\n');
+  t.content = text; t.hash = d.hash; t.mtime = d.mtime;
+  t.ed.setText(text); t.dirty = false; t.disk = null;
   t.ed.restorePos(pos);
   renderTabs();
 }
@@ -406,7 +415,8 @@ async function saveTab(t, baseHash) {
   const text = t.ed.getText();
   t.saving = true;
   try {
-    const body = { path: t.path, content: text };
+    const body = { path: t.path, content: t.eol === '\r\n' ? text.replace(/\r?\n/g, '\r\n') : text };
+    if (t.legacy === 'EUC-KR') body.encoding = 'euc-kr'; // the bridge writes it back in EUC-KR (CP949)
     if (baseHash === 'create') body.createOnly = true;
     else if (baseHash !== null) body.expectedHash = baseHash || t.hash;
     const r = await api('PUT', '/api/fs/write', body);
@@ -419,6 +429,7 @@ async function saveTab(t, baseHash) {
   } catch (e) {
     if (e.status === 409 && e.body && e.body.conflict) return showConflict(t, e.body);
     if (e.body && e.body.notUtf8) { toast(tr('UTF-8이 아닌 파일(EUC-KR 등)이라 저장하지 않았습니다')); return; }
+    if (e.body && e.body.badChars) { toast(tr('EUC-KR로 저장할 수 없는 글자가 있어 저장하지 않았습니다: {c}', { c: e.body.badChars.join(' ') })); return; }
     toast(tr('저장 실패') + ': ' + e.message);
   } finally { t.saving = false; }
 }
@@ -481,6 +492,7 @@ async function checkTab(t) {
 // Diff inside a text tab (replaces the editor until closed).
 function showDiff(t, original, modified, title) {
   if (t.diff) { t.diff.destroy(); t.diff = null; }
+  original = String(original).replace(/\r\n/g, '\n'); modified = String(modified).replace(/\r\n/g, '\n'); // line ends are kept on save
   const host = h('div', { class: 'ed-host diff-host' });
   const head = h('div', { class: 'diff-title' }, title + (original === modified ? ' · ' + tr('차이 없음') : ''));
   const wrapEl = h('div', { class: 'diff-wrap' }, head, host);
@@ -644,7 +656,13 @@ function edMoreSheet() {
     nav ? row(tr('프로젝트에서 찾아 바꾸기'), word ? tr('‘{word}’로 시작', { word }) : tr('여러 파일을 한꺼번에'), () => { closeSheet(); replaceFromEditor(t); }, 'Ctrl+Shift+H') : null,
     t.ed.setExecLine && debuggable(t.path) ? row(tr('디버그 실행'), dbgLive() ? tr('디버깅 중 · 끝내고 새로 시작') : tr('Python · 줄 번호를 누르면 중단점'), () => { closeSheet(); openDebugStart(t); }) : null,
     row(tr('줄 이동'), null, () => { closeSheet(); if (t.showingDiff) toggleDiff(t); t.ed.gotoLine(); }, 'Ctrl+Alt+G'),
+    row(tr('저장소 버전과 비교'), tr('SVN BASE / git HEAD 대비 지금 내용 (Claude가 명령으로 바꾼 것도)'), () => { closeSheet(); vcsCompareTab(t); }),
     h('div', { class: 'sheet-sep' }),
+    h('div', { class: 'opt-row ed-fs-row' }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('글자 크기')), h('div', { class: 'sub' }, tr('편집기와 비교 화면 (모든 파일)'))),
+      h('button', { class: 'btn small', onclick: () => { setEdFont(edFont() - 1); renderSheet(); } }, 'A−'),
+      h('span', { class: 'ed-fs-val' }, edFont() + 'px'),
+      h('button', { class: 'btn small', onclick: () => { setEdFont(edFont() + 1); renderSheet(); } }, 'A+')),
+    row(tr('편집 키 줄'), tr('편집할 때 키보드 위에 Tab, 괄호, 방향키, 주석 버튼'), () => { store('pocketEdKeys', edKeysWanted() ? '0' : '1'); renderSheet(); renderBar(); }, null, edKeysWanted()),
     row(tr('자동 줄바꿈'), null, () => { t.wrap = !t.wrap; t.ed.setWrap(t.wrap); store('pocketEditorWrap', t.wrap ? '1' : '0'); renderSheet(); }, null, t.wrap),
     t.ed.setComplete ? row(tr('자동 완성'), tr('입력하면 목록 (언어 서버가 없으면 파일 안의 단어)'), () => {
       const on = !completePref(); store('pocketEditorComplete', on ? '1' : '0');
@@ -989,3 +1007,33 @@ async function uploadFiles(files) {
   }
   openDir(state.filesPath);
 }
+
+// ------------------------------------------------------------------ font size and the key row (phone keyboards)
+
+const ED_FONT_MIN = 10; const ED_FONT_MAX = 26;
+function edFont() { const n = Number(load('pocketEdFont')); return n >= ED_FONT_MIN && n <= ED_FONT_MAX ? n : 13; }
+function setEdFont(n) {
+  n = Math.max(ED_FONT_MIN, Math.min(ED_FONT_MAX, Math.round(n)));
+  store('pocketEdFont', String(n));
+  document.documentElement.style.setProperty('--ed-fs', n + 'px');
+}
+setEdFont(edFont());
+
+// On by default where the keyboard is on screen (touch); a PC keyboard has these keys.
+function edKeysWanted() { const v = load('pocketEdKeys'); return v ? v === '1' : matchMedia('(pointer: coarse)').matches; }
+
+const ED_KEYS = [
+  ['Tab', (e) => e.key('tab')], ['⇤', (e) => e.key('untab')], ['//', (e) => e.key('comment')],
+  ['←', (e) => e.key('left')], ['→', (e) => e.key('right')], ['↑', (e) => e.key('up')], ['↓', (e) => e.key('down')],
+  ['Home', (e) => e.key('home')], ['End', (e) => e.key('end')],
+  ['( )', (e) => e.insert('(', ')')], ['{ }', (e) => e.insert('{', '}')], ['[ ]', (e) => e.insert('[', ']')], ['< >', (e) => e.insert('<', '>')],
+  ['" "', (e) => e.insert('"', '"')], ["' '", (e) => e.insert("'", "'")],
+  ...[';', ':', '=', '.', ',', '+', '-', '*', '/', '\\', '|', '&', '!', '_', '$', '#', '@', '%', '?'].map((c) => [c, (e) => e.insert(c)]),
+  ['↶', (e) => e.undo()], ['↷', (e) => e.redo()],
+];
+$('#ed-keys').append(...ED_KEYS.map(([label, fn]) => {
+  const b = h('button', { type: 'button', tabindex: '-1' }, label);
+  b.addEventListener('pointerdown', (ev) => ev.preventDefault()); // keep the editor focused (the keyboard stays up)
+  b.addEventListener('click', () => { const t = activeTab(); if (t && t.ed && t.ed.key && t.editing) { fn(t.ed); renderBar(); } });
+  return b;
+}));

@@ -32,6 +32,8 @@ const Doctor = require('./lib/doctor');
 const Files = require('./lib/files');
 const FileOps = require('./lib/fileops');
 const Zip = require('./lib/zip');
+const LogView = require('./lib/logview');
+const Vcs = require('./lib/vcs');
 const History = require('./lib/history');
 const Lsp = require('./lib/lsp');
 const Models = require('./lib/models');
@@ -47,7 +49,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.44.0';
+const VERSION = '0.45.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -141,6 +143,10 @@ class Session {
     if (this.resumed) args.push('--resume', this.id); else args.push('--session-id', this.id);
     if (this.model) args.push('--model', this.model);
     if (this.effort) args.push('--effort', this.effort);
+    // Files shared to the app and photo/file attachments land in the inbox: Claude reads them
+    // without asking (edits still ask, as in the work folder).
+    if (CONFIG.inbox && !(this.cwd === CONFIG.inbox || String(this.cwd).startsWith(CONFIG.inbox + '/') || CONFIG.inbox.startsWith(this.cwd + '/'))
+      && fs.existsSync(CONFIG.inbox)) args.push('--add-dir', CONFIG.inbox);
     const asUser = Boolean(CLAUDE_USER) && this.runAs === 'user';
     // Not root: "skip all permission checks" can be chosen later in the session too.
     if (asUser || !BRIDGE_IS_ROOT) args.push('--allow-dangerously-skip-permissions');
@@ -1064,6 +1070,21 @@ async function handle(req, res) {
     return sendJson(res, 200, { ok: true, name: name || null });
   }
 
+  // --- version control by hand (lib/vcs.js)
+  if (parts[1] === 'vcs') {
+    const sp = url.searchParams;
+    switch (`${method} ${parts[2] || ''}`) {
+      case 'GET detect': return sendJson(res, 200, (await Vcs.detect(sp.get('path') || CONFIG.defaultCwd)) || { kind: null });
+      case 'GET status': return sendJson(res, 200, await Vcs.vcsStatus(sp.get('path') || CONFIG.defaultCwd));
+      case 'GET base': return sendJson(res, 200, await Vcs.vcsBase(sp.get('path')));
+      case 'GET log': return sendJson(res, 200, await Vcs.vcsLog(sp.get('path') || CONFIG.defaultCwd, sp.get('n')));
+      case 'POST commit': return sendJson(res, 200, await Vcs.vcsCommit(await readJson(req)));
+      case 'POST update': return sendJson(res, 200, await Vcs.vcsUpdate(await readJson(req)));
+      case 'POST revert': return sendJson(res, 200, await Vcs.vcsRevert(await readJson(req), FileOps.trashKeep));
+      default: return sendJson(res, 404, { error: 'not found' });
+    }
+  }
+
   // --- files
   if (parts[1] === 'fs') {
     const p = url.searchParams.get('path');
@@ -1082,6 +1103,8 @@ async function handle(req, res) {
       case 'POST delete': return sendJson(res, 200, await FileOps.fsDelete(await readJson(req)));
       case 'GET props': return sendJson(res, 200, await FileOps.fsProps(p));
       case 'GET places': return sendJson(res, 200, await FileOps.fsPlaces());
+      case 'GET range': return sendJson(res, 200, await LogView.fsRange(p, url.searchParams.get('from'), url.searchParams.get('len')));
+      case 'GET grep': return sendJson(res, 200, await LogView.fsGrep(p, url.searchParams.get('q'), { regex: url.searchParams.get('regex') === '1', max: url.searchParams.get('max') }));
       case 'GET trash': return sendJson(res, 200, await FileOps.trashList());
       case 'POST trash-restore': return sendJson(res, 200, await FileOps.trashRestore(await readJson(req)));
       case 'POST trash-empty': return sendJson(res, 200, await FileOps.trashEmpty(await readJson(req)));
