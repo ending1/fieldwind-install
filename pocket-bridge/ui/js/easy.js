@@ -116,11 +116,12 @@ function renderEasyStart() {
   if (!easyOn()) { box.replaceChildren(); return; }
   const office = officeOn();
   const starts = office ? OFFICE_STARTS : EASY_STARTS;
-  const quick = office ? h('div', { class: 'easy-quick' },
+  const quick = !office ? h('div', { class: 'easy-quick' },
+    h('button', { class: 'btn small', onclick: () => { fx.recentFilter = 'claude'; fxPlaces(); } }, '🤖 ' + tr('Claude가 만든 파일'))) : h('div', { class: 'easy-quick' },
     h('button', { class: 'btn small', onclick: () => { if (state.info && state.info.inbox) { openFiles(true); openDir(state.info.inbox); } } }, '📥 ' + tr('받은 파일')),
     h('button', { class: 'btn small', onclick: () => { fx.recentFilter = 'all'; fxPlaces(); } }, '🕘 ' + tr('바로가기·최근 파일')),
     h('button', { class: 'btn small', onclick: () => { fx.recentFilter = 'claude'; fxPlaces(); } }, '🤖 ' + tr('Claude가 만든 파일')),
-    h('button', { class: 'btn small', onclick: () => officeTools() }, '🧰 ' + tr('엑셀·워드·PDF 도구'))) : null;
+    h('button', { class: 'btn small', onclick: () => officeTools() }, '🧰 ' + tr('엑셀·워드·PDF 도구')));
   box.replaceChildren(h('div', { class: 'easy-title' }, office ? tr('어떤 일을 맡길까요?') : tr('이런 것을 만들어 볼 수 있어요')), quick,
     h('div', { class: 'easy-cards' }, ...starts.map((c) => h('button', { class: 'easy-card', onclick: () => easyStart(c) }, h('span', { class: 'easy-icon' }, c.icon), h('span', null, tr(c.name)))),
       h('button', { class: 'easy-card', onclick: () => easyStart(null) }, h('span', { class: 'easy-icon' }, '✏'), h('span', null, tr('직접 쓰기')))),
@@ -144,7 +145,7 @@ else
 fi
 python3 -c "import openpyxl, docx, fpdf; print('엑셀(openpyxl) · 워드(python-docx) · PDF(fpdf2) 준비 완료')"`;
 async function officeTools() {
-  if (!confirm(tr('엑셀·워드·PDF를 만들고 고치는 데 쓰는 부품을 설치합니다 (Python, openpyxl, python-docx, fpdf2).\n\n몇 분 걸리고 수십 MB를 받습니다. 와이파이에서 하세요. 설치 과정은 새 탭에 보입니다.\n\n설치할까요?'))) return;
+  if (!confirm(tr('Claude가 엑셀·워드·PDF 파일을 만들고 고칠 때 쓰는 도구를 설치합니다.\n\n보통 몇 분 걸리고 수십 MB를 받습니다. 휴대폰에 맞는 꾸러미가 없으면 직접 만들어 설치하느라 20분 넘게 걸리고 수백 MB를 받을 수 있습니다. 와이파이에 연결하고 충전기를 꽂은 채로 하세요. 설치 과정은 새 탭에 보입니다.\n\n설치할까요?'))) return;
   const dir = (state.info && state.info.home) || currentCwd();
   openFiles(true);
   runBuild(dir, OFFICE_TOOLS_CMD, undefined, { label: tr('엑셀·워드·PDF 도구 설치'), remember: false,
@@ -157,7 +158,7 @@ async function officeTools() {
         i.value = tr('엑셀·워드·PDF 도구 설치가 실패했어. 원인을 쉬운 말로 알려 주고, 네가 직접 해결해 줘. (Termux면 pkg로 먼저, 그다음 pip)') + '\n\n' + (lines || []).slice(-25).join('\n');
         autosize(); i.focus();
       } }, tr('Claude에게 해결해 달라고 하기'));
-      const note = h('div', { class: 'run-fail' }, h('div', null, '⚠ ' + tr('설치하지 못했습니다. 영어 오류는 몰라도 됩니다. 아래 버튼을 누르면 Claude가 원인을 찾아 해결합니다.')), ask);
+      const note = h('div', { class: 'run-fail' }, h('div', null, '⚠ ' + tr('설치하지 못했습니다. 영어 오류는 몰라도 됩니다. 아래 버튼을 누르면 입력창에 부탁 글이 들어갑니다. 보내기(➤)를 누르면 Claude가 원인을 찾아 해결합니다.')), ask);
       const view = t && t.el; if (view) view.prepend(note);
       toast(tr('설치하지 못했습니다'));
     } });
@@ -168,7 +169,8 @@ async function officeTools() {
 async function officeReceive(paths, text) {
   const i = $('#input'); const draft = i.value.trim(); // what the user had typed stays, first
   await easyStart({ folder: '받은문서', prompt: '받은 문서를 확인해 줘. 무엇인지 쉬운 말로 요약하고, 내가 해야 할 일과 기한이 있으면 알려 줘.' });
-  i.value = (draft ? draft + '\n\n' : (text ? text + '\n\n' : '') + i.value + '\n\n') + tr('첨부 파일:') + '\n' + paths.join('\n');
+  // the user's draft first, then what the sharing app sent, then the usual request: nothing is lost
+  i.value = [draft, (text || '').trim(), i.value.trim()].filter(Boolean).join('\n\n') + '\n\n' + tr('첨부 파일:') + '\n' + paths.join('\n');
   autosize();
 }
 

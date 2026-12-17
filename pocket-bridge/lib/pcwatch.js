@@ -138,10 +138,11 @@ function paneOk(pane) { if (!PANE_OK.test(String(pane || ''))) throw new HttpErr
 // The fingerprint covers the whole question block, the command or diff shown above the choices
 // included (two commands with the same choices are two different questions), from the box's top
 // border to the last line; spinner and timer lines are left out.
-const BORDER = /^\s*[─━╌═]{8,}/;
-// only the CLI's own spinner/timer lines (a glyph of its spinner first, or "esc to interrupt"):
-// a command line inside the box, or a "* item" of a plan, stays in the fingerprint
-const NOISE = /^\s*[✻✶✳✢✽]\s|esc to interrupt/i;
+const BORDER = /^\s*[╭┌╰└]?[─━╌═]{8,}/; // a plain rule or a box's corner first (CLI versions differ)
+// only the CLI's own spinner/timer lines (a glyph of its spinner first, or "esc to interrupt"; its
+// "·" and "*" frames only in the spinner's shape "* Word…" or "* Word… (12s"): a command line
+// inside the box, or a "* item" of a plan, stays in the fingerprint
+const NOISE = /^\s*[✻✶✳✢✽]\s|^\s*[·*]\s+\S+…\s*(\(|$)|esc to interrupt/i;
 function readMenu(visible) {
   const lines = visible.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
   const last = lines.slice(-15);

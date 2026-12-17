@@ -504,7 +504,7 @@ async function fxPlaces(anchor) {
     h('div', { class: 'grow', onclick }, h('div', { class: 'main' }, main), sub ? h('div', { class: 'sub' }, sub) : null), extra || null);
   fx.view = () => {
     const local = fxRecentList();
-    const merged = [...local, ...made.filter((m) => !local.some((r) => r.path === m.path))].sort((a, b) => (b.t || 0) - (a.t || 0));
+    const merged = [...local, ...made.filter((m) => !local.some((r) => r.path === m.path) && (!officeOn() || isDocFile(m.path)) /* office: documents, not Claude's work scripts */)].sort((a, b) => (b.t || 0) - (a.t || 0));
     const recent = merged.filter((r) => fx.recentFilter === 'all' || r.by === fx.recentFilter);
     const seg = h('div', { class: 'seg fx-seg' }, ...[['all', '전체'], ['me', '내가 연 파일'], ['claude', 'Claude가 바꾼 파일']].map(([k, label]) =>
       h('button', { class: fx.recentFilter === k ? 'sel' : '', onclick: () => { fx.recentFilter = k; renderSheet(); } }, tr(label))));

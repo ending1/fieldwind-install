@@ -60,6 +60,8 @@ function rmAddHost(x) {
   const remove = async () => { if (!confirm(tr("'{n}' 서버를 목록에서 뺄까요?", { n: x.name }))) return; await api('POST', '/api/remote/remove-host', { name: x.name }); closeSheet(); openRemote(); };
   fx.view = () => [h('div', { class: 'sheet-title' }, edit ? x.name : tr('서버 추가'), config ? h('span', { class: 'muted' }, '~/.ssh/config') : null), name, host, user, port, auth, jump, jumpAuth, enc, backup,
     edit && x.deployBeside ? h('label', { class: 'opt-row' }, besideDeploy, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('배포 백업: 원본 옆 (기억됨)')), h('div', { class: 'sub' }, tr('홈이 다른 디스크라 배포 때 원래 파일을 같은 배포 폴더에 숨긴 이름으로 남깁니다. 끄면 다음 배포에서 다시 홈을 먼저 씁니다.')))) : null,
+    // a new server: say once, before the first deploy, that this exists (audited customer servers)
+    edit ? null : h('div', { class: 'sheet-note' }, tr('고객사 운영 서버처럼 명령 감사가 있는 서버라면 아래 "서버에서 명령 실행 안 함"을 켜 두세요. 파일 올리기와 배포는 그대로 됩니다.')),
     h('label', { class: 'opt-row' }, noShell, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('서버에서 명령 실행 안 함 (SFTP만)')), h('div', { class: 'sub' }, tr('앱이 이 서버에서 명령을 실행하지 않습니다. 배포 뒤 소유자 이름 확인(stat)을 건너뛰고(소유자는 번호로 보입니다), PC 세션 보기에도 쓰지 않습니다. 명령 감사가 있는 고객사 운영 서버나 SFTP 전용 계정이면 켜 두기를 권합니다.')))),
     h('label', { class: 'opt-row' }, legacy, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('옛 서버 호환')), h('div', { class: 'sub' }, tr('옛 AIX·Solaris·SunSSH: ssh-rsa, SHA1 키 교환, CBC 암호를 켭니다. 접속이 "no matching ..."로 실패할 때만')))),
     h('div', { class: 'sheet-note' }, tr('비밀번호는 저장하지 않습니다. 키로 접속하면 "키 등록"으로 한 번 등록하고, 비밀번호로 접속하면 브리지가 켜져 있는 동안만 기억합니다.')),
@@ -100,6 +102,8 @@ async function rmKeySheet(hostName) {
   try { r = await api('GET', '/api/remote/hosts'); k = r.key; } catch (e) { toast(e.message); return; }
   const make = async () => { try { k = await api('POST', '/api/remote/key'); renderSheet(); } catch (e) { toast(e.message); } };
   const copyId = async (x) => {
+    // ssh-copy-id itself runs a command on the server (it edits authorized_keys there)
+    if (x.noShell && !confirm(tr("'{n}' 서버는 \"서버에서 명령 실행 안 함\"으로 설정되어 있습니다. 키 등록(ssh-copy-id)은 서버에서 명령을 한 번 실행합니다(~/.ssh/authorized_keys에 키 추가). 계속할까요?", { n: x.name }))) return;
     const cmd = 'ssh-copy-id ' + (x.from === 'app' ? (x.port && x.port !== 22 ? '-p ' + x.port + ' ' : '') + (x.user ? x.user + '@' : '') + x.host : x.name);
     closeSheet(); closeViewer();
     await openTermView();
