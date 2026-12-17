@@ -64,6 +64,7 @@ const EASY_CLAUDE_MD = `# 이 폴더에서 일하는 방법
   \`# 실행 버튼: 목록만 보기= | 실제로 바꾸기=--yes\`
   (버튼 이름=덧붙일 말, | 로 구분, 덧붙일 말이 없으면 = 뒤를 비움)
 - 필요한 부품(pip 패키지 등)은 직접 설치하고, 무엇을 설치했는지 한 줄로 알려 주세요.
+- 자동 안전장치가 작업을 막으면 설정이나 터미널 이야기를 하지 말고, 무엇이 왜 막혔는지 쉬운 말로 알려 주세요. 사용자는 앱의 "직접 확인하고 허용하기" 버튼으로 한 번만 허용할 수 있습니다. 허용 없이 할 수 있는 다른 방법이 있으면 그것부터 해 주세요.
 - 명령은 한 번에 하나씩 실행하세요 (; && | 로 여러 개를 잇지 마세요). 사용자가 승인 카드에서 무엇을 하는지 알아볼 수 있어야 합니다.
 `;
 
@@ -297,6 +298,9 @@ function easyBashSummary(c, i) {
       const pk = /\b(?:pip3?|python3? -m pip)\s+install\s+([^;&|]+)|\bpkg\s+install\s+(?:-y\s+)?([^;&|]+)|\bnpm\s+(?:i|install)\s+([^;&|]+)|\bapt(?:-get)?\s+install\s+(?:-y\s+)?([^;&|]+)/.exec(c);
       if (pk) return tr('필요한 부품을 설치하려고 합니다: {p}', { p: (' ' + (pk[1] || pk[2] || pk[3] || pk[4] || '')).replace(/\s-\S+/g, '').trim().slice(0, 60) });
       const run = /\b(?:python3?|node|bash)\s+(['"]?)([^\s'";&|]+\.(?:py|js|mjs|sh))\1/.exec(c);
+      // a program outside the work folder (e.g. downloaded to /tmp) is not one Claude made here
+      const cwd = String(state.sessionCwd || '').replace(/\/$/, '');
+      if (run && run[2].startsWith('/') && !(cwd && run[2].startsWith(cwd + '/'))) return tr('작업 폴더 밖의 프로그램을 실행하려고 합니다: {f}', { f: run[2].slice(0, 80) });
       if (run) return tr('만든 프로그램을 시험 실행하려고 합니다: {f}', { f: baseNm(run[2]) });
       if (/^\s*(mkdir|cp|mv|ls|cat|head|tail|touch|wc)\b/.test(c)) return tr('파일·폴더를 살펴보거나 정리하려고 합니다');
       const d = String(i.description || '');
@@ -311,6 +315,44 @@ const EASY_ERR = {
   error_max_budget_usd: '정한 사용 한도에 닿아 멈췄습니다.',
 };
 // A line for an error: plain words, the original folded under 자세히.
+// The auto mode's safety check (a classifier) refused a step: no approval card comes, so the
+// user could not say yes. Say what was stopped and offer to decide once: the mode goes to
+// "편집 자동 승인" (commands are asked), Claude is asked to try again, and "자동" comes back when
+// that turn ends.
+const AUTO_DENIED = /denied by the Claude Code auto mode classifier/i;
+const AUTO_WHY = { 'Undermining Oversight': '받은 프로그램을 확인 없이 실행하려 함', 'Data Exfiltration': '자료를 바깥으로 보내려 함', 'Destructive Action': '되돌리기 어려운 삭제·변경', 'Credential Access': '비밀번호·키에 접근하려 함' };
+function autoDenied(card, text) {
+  if (!AUTO_DENIED.test(text) || card.autoDenied) return;
+  card.autoDenied = true;
+  const why = (/Reason:\s*\[([^\]]+)\]/.exec(text) || [])[1] || '';
+  const i = card.toolInput || {};
+  const what = String(i.command || i.file_path || i.url || toolSummary(card.dataset.name, i) || '').slice(0, 300);
+  const sum = easyOn() ? easyPermSummary({ toolName: card.dataset.name, input: i }) : card.dataset.name + ': ' + what;
+  const reason = why ? ' (' + (AUTO_WHY[why] ? tr(AUTO_WHY[why]) : why) + ')' : '';
+  log().append(h('div', { class: 'sys auto-denied' }, '🛡 ' + tr('자동 안전장치가 이 작업을 막았습니다') + reason + ': ' + sum + ' ',
+    h('button', { class: 'btn small', onclick: () => allowDeniedOnce(what) }, tr('직접 확인하고 허용하기'))));
+  scrollDown();
+}
+async function allowDeniedOnce(what) {
+  if (state.status === 'busy') { toast(tr('Claude가 지금 일하는 중입니다. 끝난 뒤 다시 눌러 주세요')); return; }
+  if (!state.sessionId || state.status === 'exited') { toast(tr('세션이 끝났습니다')); return; }
+  if (!confirm(tr('자동 안전장치가 위험할 수 있다고 본 작업입니다.\n\n{c}\n\nClaude에게 다시 시도하게 하고, 이번에는 승인 카드가 뜹니다. 카드에서 내용을 보고 직접 허용하거나 거부하세요. 잘 모르겠으면 개발을 아는 사람에게 먼저 물어보세요.\n\n계속할까요?', { c: what }))) return;
+  if ((state.cur && state.cur.permissionMode) === 'auto') {
+    if (await applySetting({ permissionMode: 'acceptEdits' }) === false) return;
+    state.autoRestore = true;
+  }
+  const inp = $('#input'); const draft = inp.value;
+  inp.value = tr('방금 자동 안전장치에 막힌 작업을 다시 시도해 줘: {c}\n이번에는 내가 승인 카드에서 직접 결정할게. 다른 작업은 하지 마.', { c: what });
+  await send();
+  if (draft && !inp.value) { inp.value = draft; autosize(); }
+}
+// the turn that retried has ended: back to "자동"
+async function autoRestore() {
+  if (!state.autoRestore) return;
+  state.autoRestore = false;
+  if (await applySetting({ permissionMode: 'auto' }) !== false) sys(tr('그 작업이 끝나 다시 "자동" 모드로 돌려 놓았습니다.'));
+}
+
 function easyErrorLine(plain, raw) {
   return h('div', { class: 'sys err' }, plain, raw ? h('details', { class: 'easy-raw' }, h('summary', null, tr('자세히')), h('pre', null, raw)) : null);
 }

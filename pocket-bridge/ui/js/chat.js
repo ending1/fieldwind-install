@@ -180,7 +180,7 @@ function updateGroup(g) {
     // A step with no end time was cut off (stopped, session ended) and never got a result.
     const cut = cards.filter((c) => !c.dataset.end).length;
     const end = Math.max(...cards.map((c) => Number(c.dataset.end) || Number(c.dataset.start) || 0));
-    st = (errors ? tr('오류 {n}', { n: errors }) : cut ? tr('중단됨') : tr('완료')) + (end > start ? ' · ' + fmtElapsed(end - start) : '');
+    st = (errors ? tr(easyOn() ? '안 된 시도 {n}' : '오류 {n}', { n: errors }) : cut ? tr('중단됨') : tr('완료')) + (end > start ? ' · ' + fmtElapsed(end - start) : '');
   }
   g.classList.toggle('running', running.length > 0);
   g.classList.toggle('error', errors > 0);
@@ -198,6 +198,7 @@ function addToolResult(block, ts) {
   card.dataset.end = String(ts || Date.now());
   finishTool(card, block.is_error ? tr('오류') : tr('완료'));
   if (!block.is_error) afterToolEdit(card, ts);
+  if (block.is_error) autoDenied(card, text); // the auto mode's safety check said no: say so, offer to decide
   if (isSubagent(card.dataset.name) && !block.is_error) {
     for (const r of card.querySelectorAll('.sub-step.running')) r.classList.remove('running');
     const rep = subagentReport(text);
@@ -575,6 +576,7 @@ function onClaude(m, ts) {
   }
   if (m.type === 'result') {
     setStatus('idle');
+    autoRestore();
     const secs = m.duration_ms ? tr('{s}초', { s: (m.duration_ms / 1000).toFixed(1) }) : '';
     const c = ctxInfo();
     const extra = (c ? ' · ' + tr('컨텍스트 {k} ({p}%)', { k: c.k, p: c.pct }) : '') + (typeof m.total_cost_usd === 'number' && m.total_cost_usd > 0 ? ' · ' + tr('누적 API 환산 ${c}', { c: m.total_cost_usd.toFixed(2) }) : '');
