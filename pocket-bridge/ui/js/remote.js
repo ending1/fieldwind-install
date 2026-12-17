@@ -290,13 +290,23 @@ async function rmUploadSheet(localOrList, opts = {}) {
         + (owners.length ? ' · ⚠ ' + tr('파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요', { a: owners[0].oldOwner, b: owners[0].owner }) : ''));
     } catch (e) {
       if (e.body && e.body.backupFallback) {
-        if (confirm(tr('서버 홈(~/.fw-backup)으로 원래 파일을 옮길 수 없습니다 ({r}). 같은 폴더에 숨긴 백업 이름으로 남기고 바꿔 넣을까요? (이미 올린 파일은 다시 올리지 않습니다)\n{p}', { r: e.body.reason || '', p: e.body.backupFallback }))) go(true, gapOk);
+        const yes = await askSheet({ title: tr('서버 홈에 백업할 수 없습니다'), ok: tr('옆에 백업하고 바꿔 넣기'),
+          lines: [tr('서버 홈(~/.fw-backup)으로 원래 파일을 옮길 수 없습니다. 홈이 다른 디스크이거나 가득 찼을 수 있습니다.'),
+            tr('같은 폴더에 숨긴 백업 이름으로 남기고 바꿔 넣을까요? 이미 올린 파일은 다시 올리지 않습니다.'),
+            { text: e.body.backupFallback, warn: false }, e.body.reason ? tr('이유') + ': ' + e.body.reason : null] });
+        if (yes) go(true, gapOk);
         return;
       }
       // hard links refused (protected_hardlinks: the old file belongs to another account):
       // replacing then leaves a moment without the file, which a WAS can notice
       if (e.body && e.body.linkRefused) {
-        if (confirm(tr('이 서버는 접속 계정이 원래 파일에 하드 링크를 만들지 못하게 합니다 ({r}). 다른 계정(tomcat 등) 소유 파일이면 흔한 일입니다.\n\n이대로 바꿔 넣으면 원래 파일을 백업으로 옮긴 뒤 새 파일을 넣는 아주 짧은 순간(실측 약 0.05초) 파일이 없습니다. 그 순간 회선이 끊기면 다시 붙어 되돌릴 때까지 없습니다(보통 몇 초. 25초 안에 회선이 돌아오지 않으면, 앱이 알려 주는 백업에서 직접 되돌려야 합니다). autoDeploy가 켜진 WAS는 그동안 앱을 내렸다 다시 올릴 수 있습니다. 운영 서버라면 WAS를 멈추고 하세요.\n\n올린 뒤 파일 소유자는 접속 계정이 됩니다. WAS가 다른 계정으로 돈다면 읽을 수 있는지 확인하세요(다음 배포부터는 틈 없이 바뀝니다).\n\n바꿔 넣을까요? (이미 올린 파일은 다시 올리지 않습니다)', { r: e.body.reason || '' }))) go(allowBeside || Boolean(e.body.beside), true);
+        const yes = await askSheet({ title: tr('잠깐 파일이 없는 순간이 생깁니다'), ok: tr('알고 바꿔 넣기'), danger: true,
+          lines: [tr('이 서버는 접속 계정이 원래 파일에 하드 링크를 만들지 못하게 합니다. 다른 계정(tomcat 등) 소유 파일이면 흔한 일입니다.'),
+            { text: tr('바꿔 넣는 동안 아주 짧은 순간(실측 약 0.05초) 파일이 없습니다. 그 순간 회선이 끊기면 다시 붙어 되돌릴 때까지 없습니다(보통 몇 초. 25초 안에 회선이 돌아오지 않으면, 앱이 알려 주는 백업에서 직접 되돌려야 합니다).'), warn: true },
+            { text: tr('autoDeploy가 켜진 WAS는 그동안 앱을 내렸다 다시 올릴 수 있습니다. 운영 서버라면 WAS를 멈추고 하세요.'), warn: true },
+            tr('올린 뒤 파일 소유자는 접속 계정이 됩니다. WAS가 다른 계정으로 돈다면 읽을 수 있는지 확인하세요(다음 배포부터는 틈 없이 바뀝니다).'),
+            tr('이미 올린 파일은 다시 올리지 않습니다.'), e.body.reason ? tr('이유') + ': ' + e.body.reason : null] });
+        if (yes) go(allowBeside || Boolean(e.body.beside), true);
         return;
       }
       if (e.body && e.body.perm) { toast(tr('이 서버 폴더에는 접속 계정으로 쓸 수 없습니다. root·tomcat 소유 폴더는 터미널에서 sudo로 하세요')); return; }

@@ -519,6 +519,10 @@ body.wide .sym-row:hover { background: var(--panel2); }
 .elicit.done { opacity: .7; }
 .log-src { color: #7cb7ff; text-decoration: underline; }
 .big-note { font-size: 16px; line-height: 1.5; }
+.ask-title { font-size: 18px; }
+.ask-line { font-size: 17px; line-height: 1.55; color: var(--fg, inherit); margin: 8px 0; overflow-wrap: anywhere; }
+.ask-line.warn { font-weight: 700; color: var(--warn); }
+.ask-btns .btn { font-size: 17px; padding: 12px 18px; }
 .easy-hide { display: none !important; }
 .easy-only { display: none; } .easy-only.easy-show { display: inline-flex; }
 .run-made { margin: 6px 8px; padding: 10px; border-radius: 8px; background: #1f3a2e; font-size: 14px; display: flex; flex-direction: column; gap: 6px; }

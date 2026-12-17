@@ -80,7 +80,7 @@ function subagentReport(raw) {
 
 // Messages from inside a subagent carry parent_tool_use_id: they go into its card as
 // steps instead of into the conversation.
-function addSubStep(m) {
+function addSubStep(m, ts) {
   const card = state.toolCards.get(m.parent_tool_use_id);
   const steps = card && $('.sub-steps', card);
   if (!steps) return false;
@@ -88,7 +88,8 @@ function addSubStep(m) {
     for (const c of m.message.content || []) {
       if (c.type === 'tool_use') {
         card.subCount = (card.subCount || 0) + 1;
-        const row = h('li', { class: 'sub-step running' }, h('span', { class: 'sub-name' }, toolLabel(c.name)), h('span', { class: 'sub-sum' }, toolSummary(c.name, c.input)));
+        const row = h('li', { class: 'sub-step running', 'data-name': c.name, 'data-id': c.id }, h('span', { class: 'sub-name' }, toolLabel(c.name)), h('span', { class: 'sub-sum' }, toolSummary(c.name, c.input)));
+        row.toolInput = c.input; // a step the safety check stops gets the same notice as a main one
         state.subSteps.set(c.id, row);
         steps.append(row);
         steps.scrollTop = steps.scrollHeight;
@@ -102,7 +103,10 @@ function addSubStep(m) {
   } else if (m.type === 'user' && Array.isArray(m.message && m.message.content)) {
     for (const c of m.message.content) {
       const row = c.type === 'tool_result' && state.subSteps.get(c.tool_use_id);
-      if (row) { row.classList.remove('running'); if (c.is_error) row.classList.add('error'); state.subSteps.delete(c.tool_use_id); }
+      if (row) {
+        row.classList.remove('running'); if (c.is_error) row.classList.add('error'); state.subSteps.delete(c.tool_use_id);
+        if (c.is_error) { let t = c.content; if (Array.isArray(t)) t = t.map((x) => (x.type === 'text' ? x.text : '')).join('\n'); autoDenied(row, String(t ?? ''), ts); }
+      }
     }
   }
   tick();
@@ -557,7 +561,7 @@ function onClaude(m, ts) {
     sys(tr('대화를 압축했습니다') + (md.pre_tokens && md.post_tokens ? ' (' + tr('{a} → {b} 토큰', { a: k(md.pre_tokens), b: k(md.post_tokens) }) + ')' : '') + (md.trigger === 'auto' ? ' · ' + tr('자동') : ''));
     return;
   }
-  if (m.parent_tool_use_id && (m.type === 'assistant' || m.type === 'user') && addSubStep(m)) return;
+  if (m.parent_tool_use_id && (m.type === 'assistant' || m.type === 'user') && addSubStep(m, ts)) return;
   if (m.type === 'assistant') {
     // After /compact the CLI sends the kept recent messages again, with the same uuid.
     if (m.uuid) { if (state.seenUuids.has(m.uuid)) return; state.seenUuids.add(m.uuid); }

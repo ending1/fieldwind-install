@@ -104,10 +104,27 @@ function openSheet(kind, anchor) {
   placeSheet();
 }
 function closeSheet() {
+  if (askResolve) { const r = askResolve; askResolve = null; r(false); } // closed without an answer: no
   if (sheetKind === 'handoff') closeHandoff();
   sheetKind = null;
   $('#sheet').classList.add('hidden'); $('#sheet-scrim').classList.add('hidden');
   for (const c of document.querySelectorAll('.chip, .ring')) c.classList.remove('on');
+}
+// A question in the app's own sheet instead of the browser's confirm(): large text that can be
+// read without glasses, the risky parts in bold, two big buttons. Closing it means no.
+let askResolve = null;
+function askSheet({ title, lines, ok, cancel, danger }) {
+  return new Promise((resolve) => {
+    if (askResolve) { const r = askResolve; askResolve = null; r(false); }
+    const done = (v) => { askResolve = null; closeSheet(); resolve(v); };
+    fx.view = () => [h('div', { class: 'sheet-title ask-title' }, title),
+      ...lines.filter(Boolean).map((l) => h('div', { class: 'sheet-note ask-line' + (l.warn ? ' warn' : '') }, typeof l === 'string' ? l : l.text)),
+      h('div', { class: 'sheet-btns ask-btns' }, h('button', { class: 'btn', onclick: () => done(false) }, cancel || tr('취소')),
+        h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onclick: () => done(true) }, ok))];
+    clearTimeout(toastTimer); $('#toast').classList.add('hidden'); // nothing over the question
+    openSheet('fx');
+    askResolve = resolve;
+  });
 }
 function placeSheet() {
   const sh = $('#sheet');
