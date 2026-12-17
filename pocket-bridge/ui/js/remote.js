@@ -245,3 +245,40 @@ async function rmBackupsSheet(host) {
       h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
   openSheet('fx');
 }
+
+// Deploy: a file on this phone (a build's war or class, a script) onto a server folder. A file of
+// that name there is moved to ~/.fw-backup first (on the server), and moved back if it fails.
+async function rmUploadSheet(local, opts = {}) {
+  let r;
+  try { r = await api('GET', '/api/remote/hosts'); rmHostsCache = r.hosts; } catch (e) { toast(e.message); return; }
+  if (!r.hosts.length) { toast(tr('서버가 없습니다. ★ → 서버 (SFTP)에서 먼저 추가하세요')); return; }
+  const sel = h('select', { class: 'sheet-input' }, ...r.hosts.map((x) => h('option', { value: x.name }, x.name)));
+  if (opts.host) sel.value = opts.host;
+  const dir = h('input', { class: 'sheet-input mono', placeholder: tr('서버 폴더 (예: /app/tomcat/webapps)'), autocapitalize: 'off', spellcheck: 'false' });
+  const fill = () => { dir.value = opts.rdir || load('pocketRmUpDir:' + sel.value) || load('pocketRmDir:' + sel.value) || ''; };
+  sel.onchange = () => { opts.rdir = null; fill(); };
+  fill();
+  const go = async (allowBeside) => {
+    const rdir = dir.value.trim();
+    if (!rdir.startsWith('/')) { toast(tr('서버 폴더는 /로 시작하는 전체 경로로 넣으세요')); return; }
+    store('pocketRmUpDir:' + sel.value, rdir);
+    closeSheet(); toast(tr('올리는 중…'));
+    try {
+      const u = await api('POST', '/api/remote/upload', { host: sel.value, local, rdir, allowBeside: Boolean(allowBeside) });
+      toast(u.replaced ? tr('올렸습니다: {p} · 원래 파일은 백업: {b}', { p: u.path, b: u.backup && !u.backup.startsWith('/') ? '~/' + u.backup : u.backup }) : tr('올렸습니다: {p}', { p: u.path }));
+    } catch (e) {
+      if (e.body && e.body.backupFallback) {
+        if (confirm(tr('서버 홈(~/.fw-backup)으로 원래 파일을 옮길 수 없습니다 ({r}). 같은 폴더에 백업 이름으로 남기고 올릴까요?\n{p}', { r: e.body.reason || '', p: e.body.backupFallback }))) go(true);
+        return;
+      }
+      if (e.body && e.body.perm) { toast(tr('이 서버 폴더에는 접속 계정으로 쓸 수 없습니다. root·tomcat 소유 폴더는 터미널에서 sudo로 하세요')); return; }
+      if (e.body && e.body.uploadFailed) { toast((e.body.restored ? tr('올리지 못해 원래 파일을 되돌려 두었습니다') : tr('올리지 못했고, 원래 파일을 되돌리지도 못했습니다. 서버 백업에서 되돌리세요')) + ': ' + e.message); return; }
+      rmError(e, sel.value, () => go(allowBeside));
+    }
+  };
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버에 올리기'), h('span', { class: 'muted mono' }, local.split('/').pop())),
+    sel, dir,
+    h('div', { class: 'sheet-note' }, tr('같은 이름의 파일이 있으면 서버에서 ~/.fw-backup으로 먼저 옮겨 두고 올립니다. 올린 뒤 크기를 맞춰 보고, 다르면 원래 파일을 되돌립니다. WAS 재기동은 터미널에서 ssh로 하세요.')),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: () => go(false) }, tr('올리기')))];
+  openSheet('fx');
+}

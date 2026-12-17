@@ -518,6 +518,44 @@ async function push({ local, force, noBackup, allowBeside } = {}) {
   return { ok: true, host: m.host, path: m.path, backup: bak, backupWhere };
 }
 
+// Put a file from this phone onto a server (a build's war or class, a script): deploy.
+// A file already there is first moved (renamed on the server: no copying through the phone) to
+// ~/.fw-backup (or, asked first, next to it); the new file is put and its size checked; when the
+// upload fails or the size differs the old one is moved back.
+async function upload({ host, local, rdir, allowBeside } = {}) {
+  const h = findHost(host);
+  if (!rdir || !String(rdir).startsWith('/')) throw new HttpError(400, 'absolute server folder needed');
+  const st = await fsp.stat(local);
+  if (!st.isFile()) throw new HttpError(400, 'a file only');
+  if (st.size > MAX) throw new HttpError(413, 'over 500 MB');
+  const rpath = String(rdir).replace(/\/+$/, '') + '/' + path.basename(local);
+  let had = null;
+  try { had = await statRemote(h, rpath); } catch (e) { if (e.status !== 404) throw e; }
+  if (had && had.dir) throw new HttpError(409, 'a folder of that name is there: ' + rpath);
+  let bak = null; let backupWhere = null;
+  if (had) {
+    let flat = rpath.replace(/^\/+/, '').replace(/\//g, '__');
+    if (Buffer.byteLength(flat) > 180) flat = crypto.createHash('sha1').update(rpath).digest('hex').slice(0, 12) + '__' + path.posix.basename(rpath);
+    const home = '.fw-backup/' + flat + '.' + stamp() + '.bak';
+    try { await sftp(h, [['-mkdir', R('.fw-backup')], ['rename', R(rpath), R(home)]]); bak = home; backupWhere = 'home'; }
+    catch (e) {
+      // the file's own folder is not writable (moving it out is refused): nothing can be replaced there
+      if (/rename[^\n]*Permission denied/i.test(e.message)) throw new HttpError(403, 'the server folder is not writable for this account: ' + e.message, { perm: true });
+      // another disk (rename cannot cross it) or no room in the home: next to it, asked first
+      const beside = rpath + '.fw-' + stamp() + '.bak';
+      if (WEB_ROOT.test(rpath)) throw new HttpError(409, 'no backup could be made in the home and this is a web folder: ' + e.message, { backupFailed: true });
+      if (!allowBeside) throw new HttpError(409, 'no backup in the home: ' + e.message, { backupFallback: beside, reason: e.message });
+      await sftp(h, [['rename', R(rpath), R(beside)]]); bak = beside; backupWhere = 'beside';
+    }
+  }
+  const putBack = async () => { if (bak) { try { await sftp(h, [['-rm', R(rpath)], ['rename', R(bak), R(rpath)]]); return true; } catch { return false; } } try { await sftp(h, [['rm', R(rpath)]]); } catch { /* none */ } return true; };
+  try { await sftp(h, [['put', L(local), R(rpath)]], Math.max(RUN_MS * 2, st.size / 30000)); }
+  catch (e) { const restored = await putBack(); throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish: ' + e.message, { uploadFailed: true, restored, backup: restored ? null : bak, perm: e.status === 403 }); }
+  const now = await statRemote(h, rpath).catch(() => null);
+  if (!now || now.size !== st.size) { const restored = await putBack(); throw new HttpError(502, 'the size on the server is not the same after the upload', { verifyFailed: true, restored, backup: restored ? null : bak }); }
+  return { ok: true, host: h.name, path: rpath, size: st.size, replaced: Boolean(had), backup: bak, backupWhere };
+}
+
 // The backups in ~/.fw-backup of a server (newest first), and removing chosen ones.
 async function backups({ host } = {}) {
   const h = findHost(host);
@@ -535,4 +573,4 @@ async function removeBackups({ host, names } = {}) {
   return { ok: true, removed: names.length };
 }
 
-module.exports = { backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };
+module.exports = { upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };

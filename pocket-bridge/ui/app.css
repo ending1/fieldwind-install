@@ -517,6 +517,7 @@ body.wide .sym-row:hover { background: var(--panel2); }
 .elicit-field { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .elicit-field .sheet-input { margin: 0; width: 100%; }
 .elicit.done { opacity: .7; }
+.log-src { color: #7cb7ff; text-decoration: underline; }
 .big-note { font-size: 16px; line-height: 1.5; }
 .easy-hide { display: none !important; }
 .easy-only { display: none; } .easy-only.easy-show { display: inline-flex; }

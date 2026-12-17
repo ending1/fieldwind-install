@@ -122,7 +122,8 @@ async function runFile(p) {
   // put there by the user (📎 / upload): Claude also makes files with commands (cp, python ...).
   // The bridge records what Claude wrote and what changed during its turns (not uploads).
   let byClaude = typeof fxRecentList === 'function' && fxRecentList().some((r) => r.path === p && r.by === 'claude') && !easyUploaded().includes(p);
-  if (!byClaude) { try { byClaude = (await api('GET', '/api/claude-made?' + q({ path: p }))).made; } catch { /* older bridge */ } }
+  let how = byClaude ? 'write' : null;
+  if (!byClaude) { try { const m = await api('GET', '/api/claude-made?' + q({ path: p })); byClaude = m.made; how = m.how || null; } catch { /* older bridge */ } }
   let buttons = [];
   if (byClaude) try {
     const f = await api('GET', '/api/fs/read?' + q({ path: p }));
@@ -140,7 +141,7 @@ async function runFile(p) {
     runBuild(dir, cmd + ' < /dev/null', undefined, { label: tr('실행 결과') + ' · ' + name, remember: false, onDone: (code, lines, t) => runDone(code, lines, t, name, dir, before) });
   };
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('실행'), h('span', { class: 'muted mono' }, name)),
-    byClaude ? h('div', { class: 'sheet-note' }, tr('Claude가 이 폴더에 만든 프로그램입니다. 실행 중에 글자를 입력받을 수는 없습니다.'))
+    byClaude ? h('div', { class: 'sheet-note' }, how === 'command' ? tr('Claude가 작업하는 동안 명령으로 생긴 파일입니다 (내려받은 코드일 수도 있습니다). 실행 중에 글자를 입력받을 수는 없습니다.') : tr('Claude가 이 폴더에 만든 프로그램입니다. 실행 중에 글자를 입력받을 수는 없습니다.'))
       : h('div', { class: 'sheet-note warn-text' }, tr('Claude가 이 앱에서 만든 파일이 아닙니다 (받은 파일 등). 프로그램은 휴대폰의 다른 파일도 읽거나 바꿀 수 있으니, 모르는 프로그램이면 먼저 무엇을 하는지 물어보세요.')),
     h('button', { class: 'opt-row', onclick: () => { closeSheet(); closeViewer(); const i = $('#input'); i.value = tr('{n} 프로그램이 무엇을 하는지, 실행하면 어떤 파일이 바뀌는지 쉬운 말로 알려 줘. 아직 실행하지는 마.', { n: p }); autosize(); i.focus(); } },
       h('span', { class: 'check' }, '?'), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('이 프로그램이 하는 일 물어보기')), h('div', { class: 'sub' }, tr('Claude에게 물어볼 글을 입력창에 넣습니다')))),
@@ -255,7 +256,9 @@ function easyPermSummary(p) {
       // several commands in one: no short summary that could hide the rest (details open, see chat.js)
       if (easyCompound(c)) return tr('여러 명령을 한꺼번에 실행하려고 합니다. 아래 내용을 확인하세요');
       const cdTo = easyCdTarget(i.command); const work = state.sessionCwd || state.newCwd || '';
-      const where = cdTo && cdTo.startsWith('/') && !(work && (cdTo === work || cdTo.startsWith(work + '/'))) ? ' ' + tr('(다른 폴더: {d})', { d: fxShort(cdTo) }) : '';
+      // ~ and .. leave the work folder too (shown as written)
+      const outside = cdTo && (/^(~|\.\.)(\/|$)/.test(cdTo) || (cdTo.startsWith('/') && !(work && (cdTo === work || cdTo.startsWith(work + '/')))));
+      const where = outside ? ' ' + tr('(다른 폴더: {d})', { d: cdTo.startsWith('/') ? fxShort(cdTo) : cdTo }) : '';
       return easyBashSummary(c, i) + where;
     }
     case 'WebFetch': return tr('인터넷 페이지를 읽으려고 합니다: {u}', { u: String(i.url || '').replace(/^https?:\/\//, '').split('/')[0] });

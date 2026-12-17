@@ -6,6 +6,7 @@
 'use strict';
 
 const fs = require('fs');
+const crypto = require('crypto');
 const fsp = fs.promises;
 const path = require('path');
 const { CONFIG } = require('./core');
@@ -14,26 +15,44 @@ const FILE = () => path.join(CONFIG.stateDir, 'claude-made.json');
 const MAX = 3000;
 const SKIP = new Set(['node_modules', '.git', '.svn', 'site-packages', 'venv', '.venv', '__pycache__', '.gradle', 'target', 'build', 'dist', '.idea', '.cache']);
 
-let made = null; // path -> time
+let made = null; // path -> { t, how: 'write' (Write/Edit) | 'command' (changed during a turn) }
 let uploaded = new Set();
+const userEdits = new Map(); // path -> time the user saved it in the app (not Claude's)
 function load() {
   if (made) return;
-  try { const j = JSON.parse(fs.readFileSync(FILE(), 'utf8')); made = new Map(j.made || []); uploaded = new Set(j.uploaded || []); } catch { made = new Map(); }
+  try { const j = JSON.parse(fs.readFileSync(FILE(), 'utf8')); made = new Map((j.made || []).map(([p, v]) => [p, typeof v === 'number' ? { t: v, how: 'write' } : v])); uploaded = new Set(j.uploaded || []); } catch { made = new Map(); }
 }
 function save() {
-  const list = [...made].sort((a, b) => b[1] - a[1]).slice(0, MAX);
+  const list = [...made].sort((a, b) => b[1].t - a[1].t).slice(0, MAX);
   made = new Map(list);
   try { fs.mkdirSync(path.dirname(FILE()), { recursive: true }); fs.writeFileSync(FILE(), JSON.stringify({ made: list, uploaded: [...uploaded].slice(-MAX) })); } catch { /* not kept */ }
 }
 
-function note(p) { load(); if (!uploaded.has(p)) { made.set(p, Date.now()); save(); } }
+function note(p) { load(); if (!uploaded.has(p)) { made.set(p, { t: Date.now(), how: 'write' }); save(); } }
 function noteUpload(p) { load(); uploaded.add(p); made.delete(p); save(); }
-function isMade(p) { load(); return made.has(p) && !uploaded.has(p); }
+// The user saved it in the app: a turn's scan does not count it as Claude's.
+function noteUserEdit(p) { userEdits.set(p, Date.now()); }
+function isMade(p) { load(); const m = made.get(p); return m && !uploaded.has(p) ? { made: true, how: m.how } : { made: false }; }
+
+// Received attachments (the inbox) by size and hash: a copy of one is "received", not Claude's.
+async function inboxPrints() {
+  const out = new Map(); // size -> [sha1]
+  const dir = CONFIG.inbox;
+  if (!dir) return out;
+  let list = [];
+  try { list = await fsp.readdir(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of list.slice(0, 300)) {
+    if (!e.isFile()) continue;
+    try { const f = path.join(dir, e.name); if ((await fsp.stat(f)).size > 20 * 1024 * 1024) continue; const b = await fsp.readFile(f); const k = b.length; if (!out.has(k)) out.set(k, []); out.get(k).push(crypto.createHash('sha1').update(b).digest('hex')); } catch { /* gone */ }
+  }
+  return out;
+}
 
 // Files under dir changed at or after since (ms), at most 3 levels down and 4000 entries.
 async function scan(dir, since) {
   load();
   let seen = 0; let added = 0;
+  const prints = await inboxPrints();
   const walk = async (d, depth) => {
     let list;
     try { list = await fsp.readdir(d, { withFileTypes: true }); } catch { return; }
@@ -42,7 +61,16 @@ async function scan(dir, since) {
       const p = path.join(d, e.name);
       if (e.isDirectory()) { if (depth < 3 && !SKIP.has(e.name) && !e.name.startsWith('.')) await walk(p, depth + 1); continue; }
       if (!e.isFile()) continue;
-      try { const st = await fsp.stat(p); if (st.mtimeMs >= since && !uploaded.has(p)) { made.set(p, Date.now()); added++; } } catch { /* gone */ }
+      try {
+        const st = await fsp.stat(p);
+        if (st.mtimeMs < since || uploaded.has(p) || (userEdits.get(p) || 0) >= since) continue;
+        if (made.has(p) && made.get(p).how === 'write') continue; // already known as written by Claude
+        if (prints.has(st.size) && st.size < 20 * 1024 * 1024) {
+          const h = crypto.createHash('sha1').update(await fsp.readFile(p)).digest('hex');
+          if (prints.get(st.size).includes(h)) { made.delete(p); continue; } // a copy of something received
+        }
+        made.set(p, { t: Date.now(), how: 'command' }); added++;
+      } catch { /* gone */ }
     }
   };
   await walk(dir, 0);
@@ -50,4 +78,4 @@ async function scan(dir, since) {
   return added;
 }
 
-module.exports = { note, noteUpload, isMade, scan };
+module.exports = { note, noteUpload, noteUserEdit, isMade, scan };

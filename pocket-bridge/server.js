@@ -23,7 +23,7 @@ const readline = require('readline');
 const {
   BRIDGE_IS_ROOT, CLAUDE_USER, asUser: runAsUser, CONFIG, CONTROL_TIMEOUT_MS, EFFORTS, HttpError, MODEL_RE,
   PERMISSION_MODES, ROOTS, TICKET_TTL_MS, TOKEN_FILE, USER_NOTE, authorized, checkImages,
-  NATIVE, cleanName, convNames, initRoots, issueTicket, log, normMode, readJson, safePath, saveNames,
+  NATIVE, cleanName, convNames, inRoots, initRoots, issueTicket, log, normMode, readJson, safePath, saveNames,
   sendJson, serverProof, useTicket
 } = require('./lib/core');
 const Account = require('./lib/account');
@@ -54,7 +54,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.51.1';
+const VERSION = '0.52.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -381,6 +381,7 @@ class Session {
 
     if (m.type === 'control_cancel_request') {
       if (this.pending.delete(m.request_id)) this.push({ kind: 'permission_resolved', requestId: m.request_id, behavior: 'cancelled' });
+      if (this.elicitations && this.elicitations.delete(m.request_id)) this.push({ kind: 'elicitation_resolved', requestId: m.request_id, action: 'cancel', byClaude: true });
       return;
     }
 
@@ -392,6 +393,9 @@ class Session {
 
     if (m.type === 'system' && m.subtype === 'init') {
       this.info = { claudeSessionId: m.session_id, model: m.model, cwd: m.cwd, permissionMode: m.permissionMode, tools: m.tools };
+      // A worktree session runs in the new worktree, not where it was started: resume, the
+      // changes list, the files Claude made and the explorer follow the real folder.
+      if (typeof m.cwd === 'string' && m.cwd && m.cwd !== this.cwd && inRoots(m.cwd)) { this.cwd = m.cwd; saveLive(); }
       if (Array.isArray(m.slash_commands)) saveCommands(m.slash_commands);
     }
     if (m.type === 'system' && typeof m.permissionMode === 'string' && normMode(m.permissionMode) !== this.permissionMode) {
@@ -596,12 +600,15 @@ function sessionProcs(s) {
   return commandProcs(s).filter((p) => p.cmd && !WRAPPER.test(p.cmd));
 }
 
+// A process's start time (clock ticks since boot): the same pid later may be another process.
+function startOf(pid) { try { const st = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return st.slice(st.lastIndexOf(')') + 2).split(' ')[19]; } catch { return null; } }
+
 function killProcs(s) {
   if (!s.proc || s.status === 'exited') return 0;
-  const pids = commandProcs(s).map((p) => p.pid);
-  for (const pid of pids) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
-  setTimeout(() => { for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } } }, 2000);
-  return pids.length;
+  const procs = commandProcs(s).map((p) => ({ pid: p.pid, start: startOf(p.pid) }));
+  for (const p of procs) { try { process.kill(p.pid, 'SIGTERM'); } catch { /* gone */ } }
+  setTimeout(() => { for (const p of procs) { if (p.start && startOf(p.pid) === p.start) { try { process.kill(p.pid, 'SIGKILL'); } catch { /* gone */ } } } }, 2000);
+  return procs.length;
 }
 
 function getSession(id) {
@@ -774,7 +781,11 @@ function attention() {
         requestId: p.requestId, toolName: p.toolName, summary: permSummary(p).text, full: permSummary(p).full,
         description: p.input && typeof p.input.description === 'string' ? p.input.description.slice(0, 200) : null,
         interactive: INTERACTIVE_TOOLS.has(p.toolName), ts: p.ts, risk: p.risk || null,
-      })),
+      })).concat([...(s.elicitations ? s.elicitations.values() : [])].map((e) => ({
+        // an MCP server's question (sign in again ...): notified, answered in the app
+        requestId: e.requestId, toolName: 'mcp__' + (e.server || 'mcp') + '__elicitation', summary: String(e.message || e.title || '').slice(0, 200), full: false,
+        description: null, interactive: true, ts: e.ts, risk: null,
+      }))),
     })),
     debug: Debug.attention(), // a debugger that stops while the app is away
   };
@@ -1000,7 +1011,7 @@ async function handle(req, res) {
   // --- models and plan usage
   if (method === 'GET' && url.pathname === '/api/models') return sendJson(res, 200, { models: Models.MODELS });
   if (method === 'GET' && url.pathname === '/api/commands') return sendJson(res, 200, { commands: COMMANDS });
-  if (method === 'GET' && url.pathname === '/api/claude-made') return sendJson(res, 200, { made: Made.isMade(await safePath(url.searchParams.get('path'))) });
+  if (method === 'GET' && url.pathname === '/api/claude-made') return sendJson(res, 200, Made.isMade(await safePath(url.searchParams.get('path'))));
   if (method === 'POST' && url.pathname === '/api/view') return sendJson(res, 200, await View.viewUrl((await readJson(req)).path));
   // Claude Code's own files for /memory, /permissions, /hooks, /agents (opened in the editor).
   if (method === 'GET' && url.pathname === '/api/claude-files') {
@@ -1185,6 +1196,7 @@ async function handle(req, res) {
       case 'POST prefs': return sendJson(res, 200, Remote.setPrefs(await readJson(req)));
       case 'POST login': return sendJson(res, 200, await Remote.login(await readJson(req)));
       case 'POST logout': return sendJson(res, 200, Remote.logout(await readJson(req)));
+      case 'POST upload': { const b = await readJson(req); return sendJson(res, 200, await Remote.upload({ host: b.host, local: await safePath(b.local), rdir: b.rdir, allowBeside: b.allowBeside === true })); }
       case 'GET backups': return sendJson(res, 200, await Remote.backups({ host: sp.get('host') }));
       case 'POST remove-backups': return sendJson(res, 200, await Remote.removeBackups(await readJson(req)));
       case 'GET ls': return sendJson(res, 200, await Remote.ls({ host: sp.get('host'), path: sp.get('path') || '' }));
@@ -1225,6 +1237,7 @@ async function handle(req, res) {
       case 'PUT write': {
         const b = await readJson(req);
         const r = await Files.fsWrite(b);
+        Made.noteUserEdit(r.path); // saved by the user, not made by Claude
         // A copy of a server file (lib/remote.js): saving puts it back on the server too.
         if (Remote.info(r.path)) {
           try { r.remote = await Remote.push({ local: r.path, force: b.remoteForce === true }); }
@@ -1299,6 +1312,9 @@ process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
 Native.init();
+// A bridge started from inside a Claude session (an update, a restart) must not carry that
+// session's mark: its terminals, builds and language servers would count as that session's commands.
+delete process.env.POCKET_SESSION;
 require('./lib/guard').init(); // Claude may not read the bridge token or saved DB passwords
 Inspect.installCli(); // fw-inspect: Claude looks at the app screen while 앱 검사 허용 is on
 initRoots().then(() => {

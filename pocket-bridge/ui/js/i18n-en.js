@@ -2,6 +2,22 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ "서버가 없습니다. ★ → 서버 (SFTP)에서 먼저 추가하세요": "No servers. Add one first under ★ → Servers (SFTP)",
+ "서버 폴더 (예: /app/tomcat/webapps)": "Server folder (e.g. /app/tomcat/webapps)",
+ "서버 폴더는 /로 시작하는 전체 경로로 넣으세요": "Enter the server folder as a full path starting with /",
+ "올리는 중…": "Uploading…",
+ "올렸습니다: {p} · 원래 파일은 백업: {b}": "Uploaded: {p} · the old file is backed up: {b}",
+ "올렸습니다: {p}": "Uploaded: {p}",
+ "이 서버 폴더에는 접속 계정으로 쓸 수 없습니다. root·tomcat 소유 폴더는 터미널에서 sudo로 하세요": "The login account cannot write to this server folder. Use sudo in the terminal for folders owned by root or tomcat",
+ "올리지 못해 원래 파일을 되돌려 두었습니다": "Not uploaded; the old file was put back",
+ "올리지 못했고, 원래 파일을 되돌리지도 못했습니다. 서버 백업에서 되돌리세요": "Not uploaded, and the old file could not be put back. Restore it from the server backup",
+ "서버에 올리기": "Upload to a server",
+ "같은 이름의 파일이 있으면 서버에서 ~/.fw-backup으로 먼저 옮겨 두고 올립니다. 올린 뒤 크기를 맞춰 보고, 다르면 원래 파일을 되돌립니다. WAS 재기동은 터미널에서 ssh로 하세요.": "A file of the same name is first moved to ~/.fw-backup on the server. After the upload the size is checked; if it differs, the old file is put back. Restart the WAS with ssh in the terminal.",
+ "올리기": "Upload",
+ "서버에 올리기…": "Upload to a server…",
+ "빌드 결과(war, class)나 파일을 SFTP 서버 폴더로. 있던 파일은 서버에 백업": "A build output (war, class) or a file to an SFTP server folder; a file already there is backed up on the server",
+ "작업 폴더({d})에서 {f}를 찾지 못했습니다. 소스가 있는 폴더를 작업 폴더로 고르세요": "{f} was not found in the work folder ({d}). Pick the folder with the sources as the work folder",
+ "Claude가 작업하는 동안 명령으로 생긴 파일입니다 (내려받은 코드일 수도 있습니다). 실행 중에 글자를 입력받을 수는 없습니다.": "This file appeared through a command while Claude was working (it may be downloaded code). It cannot take typed input while running.",
  "(다른 폴더: {d})": "(another folder: {d})",
  "보기는 앱 0.14.2부터 됩니다 (만든 페이지가 바깥으로 나가지 못하게 막는 기능). 메뉴에서 앱을 업데이트해 주세요.": "View needs app 0.14.2 or later (it keeps the page from leaving for other sites). Update the app from the menu.",
  "PC 브라우저로 열기": "Open in the PC browser",

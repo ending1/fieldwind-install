@@ -36,7 +36,7 @@ function logView(t, sizeText) {
     const frag = document.createDocumentFragment();
     for (const ln of lines) {
       const m = LOG_LEVEL.exec(ln);
-      frag.append(h('div', { class: 'log-line' + (m ? (m[1] ? ' err' : ' warn') : '') }, ln || ' '));
+      frag.append(h('div', { class: 'log-line' + (m ? (m[1] ? ' err' : ' warn') : '') }, ...logLinkify(ln || ' ')));
     }
     if (mode === 'replace') pre.replaceChildren(frag);
     else if (mode === 'before') pre.prepend(frag);
@@ -133,4 +133,39 @@ function openLog(p) {
   if (!t) { const old = tabFor(p); if (old && !old.dirty) closeTab(old, true); t = newTab(p, 'log'); }
   showViewer(); activateTab(t);
   if (!t.log) logView(t, '');
+}
+
+// "at shop.OrderDao.total(OrderDao.java:42)" and "File.py, line 9": the file and line become a
+// link that finds the source in the work folder and opens it at that line.
+const LOG_SRC = /(?:at ([\w$.]+)\.[\w$<>]+\()?([\w$-]+\.(?:java|kt|scala|groovy|jsp|py|js|ts|mjs|go|rb|php|cs|c|cpp|xml)):(\d+)\)?|File "([^"]+\.py)", line (\d+)/g;
+function logLinkify(ln) {
+  const out = []; let last = 0;
+  LOG_SRC.lastIndex = 0;
+  for (let m = LOG_SRC.exec(ln); m; m = LOG_SRC.exec(ln)) {
+    const file = m[2] || m[4]; const line = Number(m[3] || m[5]); const pkg = m[1] || '';
+    const at = m.index + m[0].indexOf(file);
+    if (at > last) out.push(ln.slice(last, at));
+    const text = m[2] ? file + ':' + m[3] : file + '", line ' + m[5];
+    out.push(h('a', { class: 'log-src', href: '#', onclick: (e) => { e.preventDefault(); e.stopPropagation(); logOpenSource(file, line, pkg); } }, text));
+    last = at + text.length;
+  }
+  if (last < ln.length) out.push(ln.slice(last));
+  return out.length ? out : [ln];
+}
+
+async function logOpenSource(file, line, pkg) {
+  if (file.startsWith('/')) { openFiles(true); openFile(file, null, line); return; }
+  const root = state.sessionCwd || state.newCwd || (state.info && state.info.defaultCwd);
+  let r;
+  try { r = await api('GET', '/api/fs/search?' + q({ path: root, q: file, mode: 'name', limit: 50 })); } catch (e) { toast(e.message); return; }
+  // the package (shop.OrderDao -> /shop/OrderDao.java) picks among files of the same name
+  const pkgPath = pkg ? '/' + pkg.split('.').slice(0, -1).join('/') + '/' + file : null;
+  let hits = r.results.filter((x) => x.path.split('/').pop() === file);
+  if (pkgPath && hits.some((x) => x.path.endsWith(pkgPath))) hits = hits.filter((x) => x.path.endsWith(pkgPath));
+  if (!hits.length) { toast(tr('작업 폴더({d})에서 {f}를 찾지 못했습니다. 소스가 있는 폴더를 작업 폴더로 고르세요', { d: fxShort(root), f: file })); return; }
+  if (hits.length === 1) { openFiles(true); openFile(hits[0].path, null, line); return; }
+  fx.view = () => [h('div', { class: 'sheet-title' }, file + ':' + line, h('span', { class: 'muted' }, tr('{n}곳', { n: hits.length }))),
+    ...hits.slice(0, 30).map((x) => h('button', { class: 'opt-row', onclick: () => { closeSheet(); openFiles(true); openFile(x.path, null, line); } }, h('span', { class: 'check' }, '📄'), h('div', { class: 'grow' }, h('div', { class: 'main mono' }, fxShort(x.path))))),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('닫기')))];
+  openSheet('fx');
 }

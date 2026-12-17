@@ -155,6 +155,7 @@ function fxItemMenu(e) {
     !isDir && canView(full) ? { label: tr('보기'), sub: tr('만든 페이지를 앱 안 브라우저로 엽니다'), fn: () => { fxClearSel(); viewFile(full); } } : null,
     !isDir && canRun(full) ? { label: tr('실행'), sub: tr('이 프로그램을 실행하고 결과를 보여 줍니다'), fn: () => { fxClearSel(); runFile(full); } } : null,
     !isDir ? { label: NATIVE ? tr('다른 앱으로 열기') : tr('내려받기'), fn: () => openExternal(full) } : null,
+    !isDir && !easyOn() ? { label: tr('서버에 올리기…'), sub: tr('빌드 결과(war, class)나 파일을 SFTP 서버 폴더로. 있던 파일은 서버에 백업'), fn: () => { fxClearSel(); rmUploadSheet(full); } } : null,
     { label: tr('공유'), sub: isDir ? tr('zip으로 묶어 카카오톡, 메일 같은 앱으로 보냅니다') : tr('카카오톡, 메일 같은 앱으로 보냅니다'), keep: isDir, fn: () => fxShare([full]) },
     !isDir && !easyOn() ? { label: tr('로그로 보기'), sub: tr('끝부분부터 보고, 새 줄을 따라가고, 전체에서 찾습니다'), fn: () => { fxClearSel(); openLog(full); } } : null,
     isDir ? { label: tr('여기서 새 세션'), sub: tr('이 폴더에서 Claude와 대화를 시작합니다'), fn: () => { fxClearSel(); fxNewSessionIn(full); } } : null,
