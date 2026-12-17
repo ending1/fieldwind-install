@@ -54,7 +54,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.52.0';
+const VERSION = '0.52.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -179,6 +179,7 @@ class Session {
       saveLive();
       for (const [rid] of this.pending) this.push({ kind: 'permission_resolved', requestId: rid, behavior: 'dropped' });
       this.pending.clear();
+      if (this.elicitations) { for (const [rid] of this.elicitations) this.push({ kind: 'elicitation_resolved', requestId: rid, action: 'cancel', byClaude: true }); this.elicitations.clear(); }
       // Our own control requests will never be answered now.
       const own = [...this.ownRequests.values()];
       this.ownRequests.clear();
@@ -404,14 +405,24 @@ class Session {
     }
     if (m.type === 'result') {
       this.status = 'idle';
-      if (this.turnStart && this.cwd) { const since = this.turnStart - 2000; this.turnStart = 0; Made.scan(this.cwd, since).catch(() => {}); }
+      if (this.turnStart && this.cwd) { const since = this.turnStart - 2000; const wrote = this.turnWrites || new Set(); this.turnStart = 0; this.turnWrites = null; Made.scan(this.cwd, since, wrote).catch(() => {}); }
       this.turns++;
       this.lastResult = { n: this.turns, ok: m.subtype === 'success' && !m.is_error, subtype: m.subtype || null,
         text: typeof m.result === 'string' ? m.result.slice(0, 400) : '', ms: m.duration_ms || null, ts: Date.now() };
       saveLive();
     }
+    // Files Claude wrote: noted when the tool's result comes back without an error (a refused or
+    // failed Write/Edit is not Claude's file).
     if (m.type === 'assistant' && m.message && Array.isArray(m.message.content)) {
-      for (const c of m.message.content) if (c.type === 'tool_use' && ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(c.name) && c.input && (c.input.file_path || c.input.notebook_path)) Made.note(c.input.file_path || c.input.notebook_path);
+      for (const c of m.message.content) if (c.type === 'tool_use' && ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(c.name) && c.input && (c.input.file_path || c.input.notebook_path)) {
+        this.writes = this.writes || new Map(); this.writes.set(c.id, c.input.file_path || c.input.notebook_path);
+      }
+    }
+    if (m.type === 'user' && m.message && Array.isArray(m.message.content) && this.writes) {
+      for (const c of m.message.content) if (c.type === 'tool_result' && this.writes.has(c.tool_use_id)) {
+        const f = this.writes.get(c.tool_use_id); this.writes.delete(c.tool_use_id);
+        if (!c.is_error) { Made.note(f); (this.turnWrites = this.turnWrites || new Set()).add(f); }
+      }
     }
     this.push({ kind: 'claude', data: m });
   }
@@ -849,7 +860,7 @@ async function handle(req, res) {
   // --- info
   if (method === 'GET' && url.pathname === '/api/info') {
     return sendJson(res, 200, {
-      version: VERSION, claude: CLAUDE_VERSION, roots: ROOTS, defaultCwd: CONFIG.defaultCwd, inbox: CONFIG.inbox, ext: Ext.load().length,
+      version: VERSION, claude: CLAUDE_VERSION, roots: ROOTS, defaultCwd: CONFIG.defaultCwd, inbox: CONFIG.inbox, home: require('os').homedir(), ext: Ext.load().length,
       permissionMode: CONFIG.permissionMode, idleMinutes: CONFIG.idleMinutes, node: process.version,
       // choice: the phone, where a session may run as the normal user or as root.
       runAs: { choice: Boolean(CLAUDE_USER), user: CLAUDE_USER ? CLAUDE_USER.name : null, default: CLAUDE_USER ? CONFIG.runAs : (BRIDGE_IS_ROOT ? 'root' : 'user') },

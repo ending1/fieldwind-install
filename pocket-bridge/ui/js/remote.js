@@ -265,7 +265,8 @@ async function rmUploadSheet(local, opts = {}) {
     closeSheet(); toast(tr('올리는 중…'));
     try {
       const u = await api('POST', '/api/remote/upload', { host: sel.value, local, rdir, allowBeside: Boolean(allowBeside) });
-      toast(u.replaced ? tr('올렸습니다: {p} · 원래 파일은 백업: {b}', { p: u.path, b: u.backup && !u.backup.startsWith('/') ? '~/' + u.backup : u.backup }) : tr('올렸습니다: {p}', { p: u.path }));
+      toast((u.replaced ? tr('올렸습니다: {p} · 원래 파일은 백업: {b}', { p: u.path, b: u.backup && !u.backup.startsWith('/') ? '~/' + u.backup : u.backup }) : tr('올렸습니다: {p}', { p: u.path }))
+        + (u.ownerChanged ? ' · ⚠ ' + tr('파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요', { a: u.oldOwner, b: u.owner }) : ''));
     } catch (e) {
       if (e.body && e.body.backupFallback) {
         if (confirm(tr('서버 홈(~/.fw-backup)으로 원래 파일을 옮길 수 없습니다 ({r}). 같은 폴더에 백업 이름으로 남기고 올릴까요?\n{p}', { r: e.body.reason || '', p: e.body.backupFallback }))) go(true);
@@ -278,7 +279,7 @@ async function rmUploadSheet(local, opts = {}) {
   };
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버에 올리기'), h('span', { class: 'muted mono' }, local.split('/').pop())),
     sel, dir,
-    h('div', { class: 'sheet-note' }, tr('같은 이름의 파일이 있으면 서버에서 ~/.fw-backup으로 먼저 옮겨 두고 올립니다. 올린 뒤 크기를 맞춰 보고, 다르면 원래 파일을 되돌립니다. WAS 재기동은 터미널에서 ssh로 하세요.')),
+    h('div', { class: 'sheet-note' }, tr('먼저 숨긴 임시 이름으로 올리고 내용을 맞춰 본 뒤, 같은 이름의 파일을 서버의 ~/.fw-backup으로 옮기고 새 파일로 바꿔 넣습니다. 올리는 동안 서버의 파일은 그대로입니다. 권한은 원래 파일을 따릅니다. WAS 재기동은 터미널에서 ssh -t로 하세요.')),
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: () => go(false) }, tr('올리기')))];
   openSheet('fx');
 }

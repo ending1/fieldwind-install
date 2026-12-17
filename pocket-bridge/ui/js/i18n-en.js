@@ -2,6 +2,8 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ "파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요": "The file owner changed ({a} → {b}). If the WAS runs as another account it may not be able to read it; check",
+ "먼저 숨긴 임시 이름으로 올리고 내용을 맞춰 본 뒤, 같은 이름의 파일을 서버의 ~/.fw-backup으로 옮기고 새 파일로 바꿔 넣습니다. 올리는 동안 서버의 파일은 그대로입니다. 권한은 원래 파일을 따릅니다. WAS 재기동은 터미널에서 ssh -t로 하세요.": "It first uploads under a hidden temporary name and checks it, then moves the file of the same name to ~/.fw-backup on the server and puts the new one in its place. The server file stays as it is during the upload. The mode follows the old file. Restart the WAS with ssh -t in the terminal.",
  "서버가 없습니다. ★ → 서버 (SFTP)에서 먼저 추가하세요": "No servers. Add one first under ★ → Servers (SFTP)",
  "서버 폴더 (예: /app/tomcat/webapps)": "Server folder (e.g. /app/tomcat/webapps)",
  "서버 폴더는 /로 시작하는 전체 경로로 넣으세요": "Enter the server folder as a full path starting with /",

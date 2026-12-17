@@ -49,7 +49,9 @@ async function inboxPrints() {
 }
 
 // Files under dir changed at or after since (ms), at most 3 levels down and 4000 entries.
-async function scan(dir, since) {
+// wrote: files Claude wrote with Write/Edit in this turn (a file written earlier and changed by a
+// command now is 'command').
+async function scan(dir, since, wrote = new Set()) {
   load();
   let seen = 0; let added = 0;
   const prints = await inboxPrints();
@@ -64,7 +66,7 @@ async function scan(dir, since) {
       try {
         const st = await fsp.stat(p);
         if (st.mtimeMs < since || uploaded.has(p) || (userEdits.get(p) || 0) >= since) continue;
-        if (made.has(p) && made.get(p).how === 'write') continue; // already known as written by Claude
+        if (wrote.has(p)) continue; // written with Write/Edit in this turn: stays 'write'
         if (prints.has(st.size) && st.size < 20 * 1024 * 1024) {
           const h = crypto.createHash('sha1').update(await fsp.readFile(p)).digest('hex');
           if (prints.get(st.size).includes(h)) { made.delete(p); continue; } // a copy of something received

@@ -118,9 +118,8 @@ async function runFile(p) {
   }
   // Buttons from the program's "# 실행 버튼: name=args | name=args" line (asked for in CLAUDE.md),
   // only for a file Claude wrote here: a file from elsewhere is "a program I have not seen".
-  // Claude wrote it (Write/Edit seen here), or it is in a start folder (만들기/...) and was not
-  // put there by the user (📎 / upload): Claude also makes files with commands (cp, python ...).
-  // The bridge records what Claude wrote and what changed during its turns (not uploads).
+  // The bridge records what Claude wrote (Write/Edit that worked) and what changed during its
+  // turns by commands (not uploads, not the user's own saves, not copies of received files).
   let byClaude = typeof fxRecentList === 'function' && fxRecentList().some((r) => r.path === p && r.by === 'claude') && !easyUploaded().includes(p);
   let how = byClaude ? 'write' : null;
   if (!byClaude) { try { const m = await api('GET', '/api/claude-made?' + q({ path: p })); byClaude = m.made; how = m.how || null; } catch { /* older bridge */ } }
@@ -256,8 +255,10 @@ function easyPermSummary(p) {
       // several commands in one: no short summary that could hide the rest (details open, see chat.js)
       if (easyCompound(c)) return tr('여러 명령을 한꺼번에 실행하려고 합니다. 아래 내용을 확인하세요');
       const cdTo = easyCdTarget(i.command); const work = state.sessionCwd || state.newCwd || '';
-      // ~ and .. leave the work folder too (shown as written)
-      const outside = cdTo && (/^(~|\.\.)(\/|$)/.test(cdTo) || (cdTo.startsWith('/') && !(work && (cdTo === work || cdTo.startsWith(work + '/')))));
+      // ~ is the home folder; .. leaves the work folder (shown as written)
+      const home = (state.info && state.info.home) || '';
+      const abs = /^~(\/|$)/.test(cdTo || '') && home ? home + cdTo.slice(1) : cdTo;
+      const outside = cdTo && (/^\.\.(\/|$)/.test(cdTo) || (/^~(\/|$)/.test(cdTo) && !home) || (abs.startsWith('/') && !(work && (abs.replace(/\/$/, '') === work || abs.startsWith(work + '/')))));
       const where = outside ? ' ' + tr('(다른 폴더: {d})', { d: cdTo.startsWith('/') ? fxShort(cdTo) : cdTo }) : '';
       return easyBashSummary(c, i) + where;
     }
