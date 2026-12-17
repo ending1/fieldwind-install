@@ -40,16 +40,24 @@ const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true, m
 function configHosts() {
   let text = '';
   try { text = fs.readFileSync(path.join(sshDir(), 'config'), 'utf8'); } catch { return []; }
-  const out = []; let cur = null;
+  // one entry per name: a "Host a b c" line with shared options names servers listed again
+  // below; as in ssh, the first value given for a server wins
+  const out = []; const byName = new Map(); let cur = [];
+  const set = (k, v) => { for (const e of cur) if (e[k] == null) e[k] = v; };
   for (const raw of text.split('\n')) {
     const ln = raw.trim(); if (!ln || ln.startsWith('#')) continue;
     const m = /^(\w+)\s*=?\s*(.*)$/.exec(ln); if (!m) continue;
     const k = m[1].toLowerCase(); const v = m[2].trim();
-    if (k === 'host') { cur = null; for (const n of v.split(/\s+/)) if (!/[*?!]/.test(n)) { cur = { name: n, host: n, from: 'config' }; out.push(cur); } }
-    else if (k === 'match') cur = null;
-    else if (cur && k === 'hostname') cur.hostName = v;
-    else if (cur && k === 'user') cur.user = v;
-    else if (cur && k === 'port') cur.port = Number(v);
+    if (k === 'host') {
+      cur = [];
+      for (const n of v.split(/\s+/)) if (n && !/[*?!]/.test(n)) {
+        let e = byName.get(n); if (!e) { e = { name: n, host: n, from: 'config' }; byName.set(n, e); out.push(e); }
+        cur.push(e);
+      }
+    } else if (k === 'match') cur = [];
+    else if (k === 'hostname') set('hostName', v);
+    else if (k === 'user') set('user', v);
+    else if (k === 'port') set('port', Number(v));
   }
   return out;
 }
@@ -692,34 +700,50 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
     for (let i = mk.length - 1; i >= 0; i--) if (!items.some((it) => it.d === mk[i] || it.d.startsWith(mk[i] + '/'))) mk.splice(i, 1);
   }
   const dirsNow = [...new Set(items.map((it) => it.d))];
-  const dropTemps = async () => { try { await sftp(h, [...items.map((it) => ['-rm', R(it.temp)]), ...[...mk].reverse().map((x) => ['-rmdir', R(x)])]); } catch { /* gone */ } };
+  // A dropped line is tried again for a few seconds before giving up
+  // (a phone moving from Wi-Fi to LTE or through a tunnel takes 10-30 s; a company VPN may need reconnecting by hand).
+  const isNet = (e) => Boolean(e && e.extra && e.extra.network);
+  const withRetry = async (fn) => { const until = Date.now() + RETRY.ms; for (;;) { try { return await fn(); } catch (e) { if (Date.now() >= until || !isNet(e)) throw e; await new Promise((r) => setTimeout(r, 1000)); } } };
+  // the temporary files (and folders made for them) taken away; false when the server could not be reached
+  const dropTemps = async () => { try { await withRetry(() => sftp(h, [...items.map((it) => ['-rm', R(it.temp)]), ...[...mk].reverse().map((x) => ['-rmdir', R(x)])])); return true; } catch (e) { return !isNet(e); } };
   const listAll = () => listDirs(h, dirsNow);
+  // the line dropped before anything was swapped: the server files were never touched
+  const droppedBefore = async (e, phase) => {
+    const gone = await dropTemps();
+    return new HttpError(502, (phase === 'upload' ? 'the line dropped during the upload' : 'the line dropped after the upload, before the swap') + '; the server files were not changed: ' + e.message,
+      { network: true, uploadFailed: true, restored: true, phase, tempLeft: !gone, temps: gone ? [] : items.map((it) => it.temp) });
+  };
   // 1. temps up in one connection (a temp left by an asked-about try is reused when the same)
   // (reused only when the same size and put up after this file was made; small ones are compared anyway)
   const reuse = new Set(allowBeside || gapOk ? items.filter((it) => { const e = at(ls, it.d, '.' + it.name + '.fw-part'); return e && e.size === it.size && e.mtime * 1000 + 60000 >= it.lmtime; }) : []);
   const puts = items.filter((it) => !reuse.has(it));
-  try { await sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], Math.max(RUN_MS * 2, total / 30000)); }
-  catch (e) { await dropTemps(); throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish: ' + e.message, { uploadFailed: true, restored: true, perm: e.status === 403 }); }
+  // (a dropped line: the upload is started again for a few seconds; a put writes the temp from the start)
+  try { await withRetry(() => sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], Math.max(RUN_MS * 2, total / 30000))); }
+  catch (e) {
+    if (isNet(e)) throw await droppedBefore(e, 'upload');
+    await dropTemps(); throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish: ' + e.message, { uploadFailed: true, restored: true, perm: e.status === 403 });
+  }
+  let netErr = null;
   const bad = await (async () => {
-    const now = await listAll();
+    let now;
+    try { now = await withRetry(listAll); } catch (e) { if (isNet(e)) { netErr = e; return null; } throw e; }
     for (const it of items) { const e = at(now, it.d, '.' + it.name + '.fw-part'); if (!e || e.size !== it.size) return it.name; }
     const small = items.filter((it) => it.size <= BIG_CHECK);
     if (!small.length) return null;
     const cd = path.join(stateDir(), 'deploy-check-' + process.pid + '-' + Math.random().toString(36).slice(2));
     try {
       await fsp.mkdir(cd, { recursive: true, mode: 0o700 });
-      await sftp(h, small.map((it, i) => ['get', R(it.temp), L(path.join(cd, String(i)))]), Math.max(RUN_MS * 2, total / 30000));
+      await withRetry(() => sftp(h, small.map((it, i) => ['get', R(it.temp), L(path.join(cd, String(i)))]), Math.max(RUN_MS * 2, total / 30000)));
       for (let i = 0; i < small.length; i++) if (Buffer.compare(await fsp.readFile(path.join(cd, String(i))), await fsp.readFile(small[i].local)) !== 0) return small[i].name;
       return null;
-    } catch { return small[0].name; } finally { await fsp.rm(cd, { recursive: true, force: true }); }
+    } catch (e) { if (isNet(e)) { netErr = e; return null; } return small[0].name; } finally { await fsp.rm(cd, { recursive: true, force: true }); }
   })();
+  if (netErr) throw await droppedBefore(netErr, 'verify');
   if (bad) { await dropTemps(); throw new HttpError(502, 'the file on the server is not the same after the upload: ' + bad, { verifyFailed: true, restored: true }); }
   try { await sftp(h, items.map((it) => ['-chmod', it.mode, R(it.temp)])); } catch { /* shown below */ }
 
   // every file back as it was; returns the ones that are not
-  // A dropped line is tried again for a few seconds before giving up.
-  // (a phone moving from Wi-Fi to LTE or through a tunnel takes 10-30 s)
-  const listRetry = async () => { const until = Date.now() + RETRY.ms; for (;;) { try { return await listAll(); } catch (e) { if (Date.now() >= until || !(e.extra && e.extra.network)) throw e; await new Promise((r) => setTimeout(r, 1000)); } } };
+  const listRetry = () => withRetry(listAll);
   const rollback = async (bakOf) => {
     const now = await listRetry().catch(() => null);
     if (!now) return items.filter((it) => it.had);
@@ -771,8 +795,8 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
   const lineDropped = async (e, bakOf) => {
     const left = await rollback(bakOf);
     if (left.length) throw notBack(left, e);
-    await dropTemps();
-    return new HttpError(502, 'the line dropped during the swap; every file is as it was before: ' + e.message, { network: true, uploadFailed: true, restored: true });
+    const gone = await dropTemps();
+    return new HttpError(502, 'the line dropped during the swap; every file is as it was before: ' + e.message, { network: true, uploadFailed: true, restored: true, phase: 'swap', tempLeft: !gone, temps: gone ? [] : items.map((it) => it.temp) });
   };
   try {
     if (remembered && !allowBeside) throw new HttpError(507, 'beside chosen for this server');

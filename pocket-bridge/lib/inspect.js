@@ -88,26 +88,42 @@ const DOC_MARK = 'fieldwind fw-doc';
 const DOC_MAIN = `
 // ---- main (fw-doc <file.hwp|file.hwpx>, fw-doc fill <form> <copy> <what.json|->)
 const USAGE = 'usage: fw-doc <file.hwp|file.hwpx>   prints the document text (paragraphs; tables as rows, cells joined with " | ")\\n' +
-  '       fw-doc fill <form.hwp|hwpx> <copy (same type)> <what.json | ->   writes a filled-in copy of a form (the form is not changed)\\n' +
+  '       fw-doc fill <form.hwp|hwpx> <copy (same type, new name)> <what.json | -> [--force]   writes a filled-in copy of a form (the form is never changed;\\n' +
+  '         an existing copy is replaced only with --force)\\n' +
   '         what.json: {"cells": {"성명": "홍길동"}, "below": {"비고": "..."}, "replace": {"○○○": "홍길동"}}\\n' +
   '           cells: the cell right of the cell that reads the label; below: the cell under it;\\n' +
-  '           replace: text in paragraphs (every place). A value may have line breaks (\\\\n).\\n' +
+  '           replace: text in paragraphs (every place); spaces after a blank are taken out as the value needs.\\n' +
+  '           A cell value of several lines (\\\\n) becomes one paragraph per line.\\n' +
   '         exit 0: all filled; 3: some not found (listed; the copy is written if anything was filled)';
-async function fillMain(a) {
+async function fillMain(args) {
   const fs = require('fs'); const path = require('path');
-  const [src, dest, what] = a;
+  const force = args.includes('--force');
+  const [src, dest, what] = args.filter((x) => x !== '--force');
   if (!src || !dest || !what) { console.error(USAGE); process.exit(2); }
-  if (path.resolve(src) === path.resolve(dest)) { console.error('fw-doc: the copy must have another name: the form is never changed'); process.exit(2); }
   if (path.extname(src).toLowerCase() !== path.extname(dest).toLowerCase()) { console.error('fw-doc: the copy must be of the same type as the form (' + (path.extname(src) || 'no extension') + ')'); process.exit(2); }
+  // the form is never written: the same file by another spelling (case on phone storage or
+  // Windows, a link) is found by device and inode; a copy that already exists needs --force
+  let sst;
+  try { sst = fs.statSync(src); } catch (e) { console.error('fw-doc: ' + src + ': ' + e.message); process.exit(1); }
+  let dst = null;
+  try { dst = fs.statSync(dest); } catch (e) { if (e.code !== 'ENOENT') { console.error('fw-doc: ' + dest + ': ' + e.message); process.exit(1); } }
+  const sameName = (() => { try { return fs.realpathSync(src).toLowerCase() === path.join(fs.realpathSync(path.dirname(dest)), path.basename(dest)).toLowerCase(); } catch { return path.resolve(src) === path.resolve(dest); } })();
+  if (sameName || (dst && dst.dev === sst.dev && dst.ino === sst.ino)) { console.error('fw-doc: the copy must be another file: the form is never changed'); process.exit(2); }
+  if (dst && !force) { console.error('fw-doc: ' + dest + ' already exists: give another name (or add --force to replace that copy; never the form)'); process.exit(2); }
   let spec;
   try { spec = JSON.parse(what === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(what, 'utf8')); } catch (e) { console.error('fw-doc: ' + what + ': ' + e.message); process.exit(1); }
   let buf;
-  try { if (fs.statSync(src).size > 50 * 1024 * 1024) throw new Error('over 50 MB'); buf = fs.readFileSync(src); } catch (e) { console.error('fw-doc: ' + src + ': ' + e.message); process.exit(1); }
+  try { if (sst.size > 50 * 1024 * 1024) throw new Error('over 50 MB'); buf = fs.readFileSync(src); } catch (e) { console.error('fw-doc: ' + src + ': ' + e.message); process.exit(1); }
   let r;
   try { r = await fillHwpx(buf, spec); } catch (e) { console.error('fw-doc: ' + String(e.message || e)); process.exit(1); }
   for (const [k, list] of Object.entries(r.report.cells)) for (const x of list) console.log(x.error ? '  ! ' + k + ': ' + x.error : '  ' + k + ': ' + (x.was ? '"' + x.was + '" -> ' : '') + '"' + x.now.replace(/\\n/g, ' / ') + '"');
-  for (const [k, n] of Object.entries(r.report.replaced)) console.log('  replace "' + k + '": ' + n + ' place(s)');
-  if (r.buf) { const tmp = dest + '.tmp-' + process.pid; fs.writeFileSync(tmp, r.buf); fs.renameSync(tmp, dest); console.log('written: ' + dest); }
+  for (const [k, n] of Object.entries(r.report.replaced)) console.log('  replace "' + k + '": ' + n + ' place(s)' + (r.report.spaces && r.report.spaces[k] ? ' (' + r.report.spaces[k] + ' space(s) after it taken out, so the rest of the line stays put)' : ''));
+  if (r.buf) {
+    const tmp = path.join(path.dirname(dest), '.' + path.basename(dest) + '.tmp-' + process.pid);
+    try { fs.writeFileSync(tmp, r.buf, { flag: 'wx' }); fs.renameSync(tmp, dest); }
+    catch (e) { try { fs.unlinkSync(tmp); } catch { /* not made */ } console.error('fw-doc: ' + dest + ': ' + e.message); process.exit(1); }
+    console.log('written: ' + dest);
+  }
   else console.log('nothing filled: no copy written');
   if (r.report.missing.length) {
     console.log('not found: ' + r.report.missing.join(', '));

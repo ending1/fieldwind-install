@@ -338,6 +338,17 @@ async function textOf(buf) {
 //                                  styles (a placeholder typed in two goes); every place it appears
 const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const labelKey = (s) => String(s).replace(/[\s:：]+/g, '');
+// Screen width of text: Korean, Chinese and full-width characters take two columns.
+const textWidth = (t) => { let w = 0; for (const ch of String(t)) w += ch.codePointAt(0) >= 0x1100 ? 2 : 1; return w; };
+// A blank typed as spaces ("성  명 :          (서명)"): when the new text is wider than the old,
+// as many of the spaces right after it are taken out, so the rest of the line stays put
+// (at least one space is kept).
+function spacesToTake(joined, end, from, to) {
+  const grow = textWidth(to) - textWidth(from); if (grow <= 0) return 0;
+  let n = 0; while (joined[end + n] === ' ') n++;
+  return n >= 2 ? Math.min(grow, n - 1) : 0;
+}
+const valueLines = (v) => String(v).replace(/\r\n?/g, '\n').split('\n');
 let CRC_T = null;
 function crc32(buf) {
   if (!CRC_T) { CRC_T = new Int32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; CRC_T[n] = c; } }
@@ -393,17 +404,22 @@ function setCellText(tc, value) {
   const body = tc.slice(open.index + open[0].length, close);
   const paras = [...body.matchAll(/<hp:p\b[^>]*?(?:\/>|>[\s\S]*?<\/hp:p>)/g)];
   if (!paras.length) return null;
-  let p = paras[0][0].replace(/<hp:linesegarray\b[\s\S]*?<\/hp:linesegarray>|<hp:linesegarray\b[^>]*\/>/g, '');
-  if (p.endsWith('/>')) p = p.slice(0, -2) + '></hp:p>';
-  let first = true;
-  p = p.replace(/<hp:run\b([^>]*?)(?:\/>|>([\s\S]*?)<\/hp:run>)/g, (m, attrs, inner) => {
-    const rest = (inner || '').replace(/<hp:t\b[^>]*?(?:\/>|>[\s\S]*?<\/hp:t>)/g, '');
-    const r = '<hp:run' + attrs + '>' + rest + (first ? tXml(value) : '') + '</hp:run>';
-    first = false; return r;
-  });
-  if (first) p = p.replace(/^(<hp:p\b[^>]*>)/, '$1<hp:run charPrIDRef="0">' + tXml(value) + '</hp:run>');
+  let tpl = paras[0][0].replace(/<hp:linesegarray\b[\s\S]*?<\/hp:linesegarray>|<hp:linesegarray\b[^>]*\/>/g, '');
+  if (tpl.endsWith('/>')) tpl = tpl.slice(0, -2) + '></hp:p>';
+  // each line of the value is a paragraph of its own, in the style of the cell's first one
+  // (a numbered list stays a list); the cell's other paragraphs go
+  const para = (line) => {
+    let first = true;
+    let p = tpl.replace(/<hp:run\b([^>]*?)(?:\/>|>([\s\S]*?)<\/hp:run>)/g, (m, attrs, inner) => {
+      const rest = (inner || '').replace(/<hp:t\b[^>]*?(?:\/>|>[\s\S]*?<\/hp:t>)/g, '');
+      const r = '<hp:run' + attrs + '>' + rest + (first ? tXml(line) : '') + '</hp:run>';
+      first = false; return r;
+    });
+    if (first) p = p.replace(/^(<hp:p\b[^>]*>)/, '$1<hp:run charPrIDRef="0">' + tXml(line) + '</hp:run>');
+    return p;
+  };
   const before = tc.slice(0, open.index + open[0].length) + body.slice(0, paras[0].index);
-  return before + p + tc.slice(close);
+  return before + valueLines(value).map(para).join('') + tc.slice(close);
 }
 function fillCells(xml, spec, rep) {
   const edits = []; const tables = []; const tcs = [];
@@ -471,14 +487,16 @@ function replaceText(xml, pairs, rep) {
           for (let guard = 0; guard < 1000; guard++) {
             const joined = texts.map((x) => (x == null ? '\u0000' : x)).join('');
             const i = joined.indexOf(from, at); if (i < 0) break;
+            const take = spacesToTake(joined, i + from.length, from, to); const mlen = from.length + take;
+            if (take) rep.spaces[from] = (rep.spaces[from] || 0) + take;
             // which runs the match covers
             let pos = 0; let done = false; let first = true;
             for (let s = 0; s < texts.length && !done; s++) {
               const len = texts[s] == null ? 1 : texts[s].length; const a = pos; const b = pos + len; pos = b;
-              if (texts[s] == null || b <= i || a >= i + from.length) continue;
-              const lo = Math.max(i, a) - a; const hi = Math.min(i + from.length, b) - a;
+              if (texts[s] == null || b <= i || a >= i + mlen) continue;
+              const lo = Math.max(i, a) - a; const hi = Math.min(i + mlen, b) - a;
               texts[s] = texts[s].slice(0, lo) + (first ? to : '') + texts[s].slice(hi);
-              first = false; if (b >= i + from.length) done = true;
+              first = false; if (b >= i + mlen) done = true;
             }
             rep.replaced[from] = (rep.replaced[from] || 0) + 1; changed = true; at = i + to.length;
           }
@@ -654,6 +672,17 @@ function paraEdits(recs, p, flagFrom) {
   for (let j = p.i + 1; j < p.end; j++) if (recs[j].level === lv + 1 && recs[j].tag === PT.LINESEG) out.push(one(j, null));
   return out;
 }
+// A new paragraph after another: its header (paragraph shape, style) with the text in one
+// character shape, no line layout (the word processor lays it out).
+function newPara(headRec, line, shape, flagFrom) {
+  const units = [...valueUnits(line), 13];
+  const h = Buffer.from(headRec.body);
+  h.writeUInt32LE(((flagFrom & 0x80000000) | units.length) >>> 0, 0); h.writeUInt32LE(0, 4); // no controls in it
+  if (h.length >= 18) { h.writeUInt16LE(1, 12); h.writeUInt16LE(0, 14); h.writeUInt16LE(0, 16); }
+  const text = Buffer.alloc(units.length * 2); units.forEach((u, k) => text.writeUInt16LE(u, k * 2));
+  const sh = Buffer.alloc(8); sh.writeUInt32LE(0, 0); sh.writeUInt32LE(shape ? shape[1] : 0, 4);
+  return [{ tag: PT.HEADER, level: headRec.level, body: h }, { tag: PT.TEXT, level: headRec.level + 1, body: text }, { tag: PT.SHAPE, level: headRec.level + 1, body: sh }];
+}
 // last place first; at one place the replacement before the insertion, so an inserted record lands in front
 const applyRecEdits = (recs, edits) => { edits.sort((a, b) => b.start - a.start || b.end - a.end); for (const e of edits) recs.splice(e.start, e.end - e.start, ...e.recs); return recs; };
 
@@ -696,14 +725,17 @@ function hwpFillCells(recs, spec, rep) {
           if (target.nested) { r.push({ error: tr('칸 안에 표나 그림이 있어 채우지 않았습니다') }); continue; }
           if (edits.some((e) => e.li === target.li)) continue;
           // the first paragraph gets the value in its first character shape; the others go
+          // each line of the value is a paragraph in the style of the cell's first one; the others go
+          const lines = valueLines(value);
           const p = paraAt(recs, target.paras[0]);
-          const last = paraAt(recs, target.paras[target.paras.length - 1]);
-          p.units = [...valueUnits(value), 13]; p.shapes = p.shapes.slice(0, 1); if (!p.shapes.length) p.shapes = [[0, 0]];
+          const lastFlag = recs[target.paras[target.paras.length - 1]].body.readUInt32LE(0);
+          p.units = [...valueUnits(lines[0]), 13]; p.shapes = p.shapes.slice(0, 1); if (!p.shapes.length) p.shapes = [[0, 0]];
           p.ranges = []; p.changed = true;
-          const lh = Buffer.from(recs[target.li].body); lh.writeInt16LE(1, 0);
+          const lh = Buffer.from(recs[target.li].body); lh.writeInt16LE(lines.length, 0);
           edits.push({ li: target.li, start: target.li, end: target.li + 1, recs: [{ tag: PT.LIST, level: recs[target.li].level, body: lh }] });
-          edits.push(...paraEdits(recs, p, recs[last.i].body.readUInt32LE(0)));
-          if (target.paras.length > 1) edits.push({ start: p.end, end: target.end, recs: [] });
+          edits.push(...paraEdits(recs, p, lines.length > 1 ? 0 : lastFlag));
+          const more = lines.slice(1).map((line, n) => newPara(recs[p.i], line, p.shapes[0], n === lines.length - 2 ? lastFlag : 0)).flat();
+          edits.push({ start: p.end, end: target.end, recs: more });
           r.push({ was: target.text, now: String(value) });
         }
       }
@@ -723,7 +755,9 @@ function hwpReplace(recs, pairs, rep) {
       for (let guard = 0; guard < 1000; guard++) {
         const { s, at: pos } = paraPlain(p.units);
         const k = s.indexOf(from, at); if (k < 0) break;
-        paraSplice(p, pos[k], pos[k + from.length - 1] + 1, valueUnits(to));
+        const take = spacesToTake(s, k + from.length, from, to);
+        if (take) rep.spaces[from] = (rep.spaces[from] || 0) + take;
+        paraSplice(p, pos[k], pos[k + from.length + take - 1] + 1, valueUnits(to));
         rep.replaced[from] = (rep.replaced[from] || 0) + 1; at = k + to.length;
       }
     }
@@ -743,7 +777,7 @@ async function fillHwp(buf, spec) {
   const sections = cfb.list().filter((p) => /^\/bodytext\/section\d+$/.test(p));
   if (!sections.length) throw new DocError(tr('한글 문서에서 본문을 찾지 못했습니다'));
   const pairs = Object.entries(spec.replace || {}).map(([a, b]) => [String(a), String(b)]);
-  const rep = { cells: {}, replaced: {}, missing: [] };
+  const rep = { cells: {}, replaced: {}, spaces: {}, missing: [] };
   const swap = new Map();
   for (const s of sections) {
     let data = cfb.get(s);
@@ -758,7 +792,20 @@ async function fillHwp(buf, spec) {
   }
   for (const [mode, map] of [['right', spec.cells], ['below', spec.below]]) for (const k of Object.keys(map || {})) if (!rep.cells[mode + ':' + k] || !rep.cells[mode + ':' + k].some((r) => !r.error)) rep.missing.push((mode === 'below' ? tr('아래 칸 ') : tr('칸 ')) + k);
   for (const [a] of pairs) if (!rep.replaced[a]) rep.missing.push(tr('글자 ') + a);
-  return { buf: swap.size ? cfbWrite(cfb, swap) : null, report: rep };
+  if (!swap.size) return { buf: null, report: rep };
+  // the copy is opened again before it is handed out: every stream as it was except the
+  // changed sections, and those read back as records
+  const out = cfbWrite(cfb, swap);
+  try {
+    const back = cfbOpen(out);
+    for (const p of cfb.list()) {
+      const k = paths.get(p); if (cfb.raw.entries[k].type !== 2) continue;
+      const want = swap.has(k) ? swap.get(k) : cfb.get(p); const got = back.get(p);
+      if (!got || !got.equals(want)) throw new Error(p);
+      if (swap.has(k)) parseRecs(flags & 0x1 ? zlib.inflateRawSync(got, { maxOutputLength: MAX_STREAM }) : got);
+    }
+  } catch (e) { throw new DocError(tr('채운 사본을 다시 열어 보니 맞지 않아 쓰지 않았습니다') + ' (' + e.message + ')'); }
+  return { buf: out, report: rep };
 }
 
 async function fillHwpx(buf, spec = {}) {
@@ -768,7 +815,8 @@ async function fillHwpx(buf, spec = {}) {
   const sections = entries.filter((e) => /^Contents\/section\d+\.xml$/i.test(e.name));
   if (!sections.length) throw new DocError(tr('한글(HWPX) 문서에서 본문을 찾지 못했습니다'));
   const pairs = Object.entries(spec.replace || {}).map(([a, b]) => [String(a), String(b)]);
-  const rep = { cells: {}, replaced: {}, missing: [] };
+  const rep = { cells: {}, replaced: {}, spaces: {}, missing: [] };
+  const touched = new Set();
   for (const e of sections) {
     if (e.method !== 0 && e.method !== 8) throw new DocError(tr('지원하지 않는 ZIP 압축 방식입니다'));
     const raw = e.method === 8 ? zlib.inflateRawSync(e.data, { maxOutputLength: MAX_STREAM }) : e.data;
@@ -776,12 +824,27 @@ async function fillHwpx(buf, spec = {}) {
     const out = replaceText(fillCells(xml, spec, rep), pairs, rep);
     if (out === xml) continue;
     const ub = Buffer.from(out, 'utf8');
-    Object.assign(e, { data: zlib.deflateRawSync(ub), method: 8, crc: crc32(ub), usize: ub.length });
+    Object.assign(e, { data: zlib.deflateRawSync(ub), method: 8, crc: crc32(ub), usize: ub.length }); touched.add(e);
   }
   for (const [mode, map] of [['right', spec.cells], ['below', spec.below]]) for (const k of Object.keys(map || {})) if (!rep.cells[mode + ':' + k] || !rep.cells[mode + ':' + k].some((r) => !r.error)) rep.missing.push((mode === 'below' ? tr('아래 칸 ') : tr('칸 ')) + k);
   for (const [a] of pairs) if (!rep.replaced[a]) rep.missing.push(tr('글자 ') + a);
   const changed = Object.values(rep.cells).some((l) => l.some((r) => !r.error)) || Object.keys(rep.replaced).length > 0;
-  return { buf: changed ? zipWrite(entries) : null, report: rep };
+  if (!changed) return { buf: null, report: rep };
+  // the copy is opened again before it is handed out: same entries in the same order, the
+  // unchanged ones byte for byte, the changed ones inflate to what was written (CRC right)
+  const out = zipWrite(entries);
+  try {
+    const back = zipEntries(out); const orig = zipEntries(buf);
+    if (back.length !== orig.length) throw new Error('entries');
+    back.forEach((b, n) => {
+      if (b.name !== orig[n].name) throw new Error(b.name);
+      if (touched.has(entries[n])) {
+        const raw = b.method === 8 ? zlib.inflateRawSync(b.data, { maxOutputLength: MAX_STREAM }) : b.data;
+        if (crc32(raw) !== b.crc || raw.length !== b.usize) throw new Error(b.name);
+      } else if (!b.data.equals(orig[n].data)) throw new Error(b.name);
+    });
+  } catch (e) { throw new DocError(tr('채운 사본을 다시 열어 보니 맞지 않아 쓰지 않았습니다') + ' (' + e.message + ')'); }
+  return { buf: out, report: rep };
 }
 
 module.exports = { textOf, tidy, fillHwpx, DocError, _internal: { cfbOpen, cfbWrite, parseRecs, writeRecs, zipOpen, sectionLines, hwpxLines, paraText, zipEntries, crc32 } };

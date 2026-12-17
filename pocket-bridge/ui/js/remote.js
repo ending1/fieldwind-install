@@ -271,7 +271,9 @@ async function rmUploadSheet(localOrList, opts = {}) {
   try { r = await api('GET', '/api/remote/hosts'); rmHostsCache = r.hosts; } catch (e) { toast(e.message); return; }
   if (!r.hosts.length) { toast(tr('서버가 없습니다. ★ → 서버 (SFTP)에서 먼저 추가하세요')); return; }
   const sel = h('select', { class: 'sheet-input' }, ...r.hosts.map((x) => h('option', { value: x.name }, x.name)));
-  if (opts.host) sel.value = opts.host;
+  // the server chosen last time first (a deploy is usually to the same server again)
+  const lastUp = load('pocketRmUpHost');
+  if (opts.host) sel.value = opts.host; else if (lastUp && r.hosts.some((x) => x.name === lastUp)) sel.value = lastUp;
   const dir = h('input', { class: 'sheet-input mono', placeholder: tr('서버 폴더 (예: /app/tomcat/webapps)'), autocapitalize: 'off', spellcheck: 'false' });
   const fill = () => { dir.value = opts.rdir || load('pocketRmUpDir:' + sel.value) || load('pocketRmDir:' + sel.value) || ''; };
   sel.onchange = () => { opts.rdir = null; fill(); };
@@ -280,6 +282,7 @@ async function rmUploadSheet(localOrList, opts = {}) {
     const rdir = dir.value.trim();
     if (!rdir.startsWith('/')) { toast(tr('서버 폴더는 /로 시작하는 전체 경로로 넣으세요')); return; }
     store('pocketRmUpDir:' + sel.value, rdir);
+    store('pocketRmUpHost', sel.value);
     closeSheet(); toast(tr('올리는 중…'));
     try {
       const u = await api('POST', '/api/remote/upload', { host: sel.value, ...(opts.folder ? { folder: opts.folder, changedOnly: changed.checked } : { locals }), rdir, allowBeside: Boolean(allowBeside), gapOk: Boolean(gapOk) });
@@ -319,8 +322,14 @@ async function rmUploadSheet(localOrList, opts = {}) {
       if (e.body && e.body.uploadFailed && e.body.restored === false) { alert(tr('올리지 못했고, 아래 파일은 원래대로 되돌리지 못했습니다. 서버의 백업에서 직접 되돌리세요.') + '\n\n' + (e.body.files || []).join('\n') + (e.body.backup ? '\n\n' + tr('백업') + ': ' + e.body.backup : '') + '\n\n' + e.message); return; }
       if (e.body && e.body.uploadFailed && e.body.network) {
         // the line dropped: in the app's own large sheet, like the other deploy questions
-        const again = await askSheet({ title: tr('연결이 끊겼습니다'), ok: tr('다시 올리기'),
-          lines: [{ text: tr('바꿔 넣는 도중 연결이 끊겼습니다. 다시 연결해서 서버의 파일을 모두 원래대로 되돌려 두었습니다.'), warn: true }, tr('회선이 돌아왔으면 다시 올리세요. 처음부터 다시 올립니다.')] });
+        const b = e.body;
+        const again = await askSheet({ title: tr('연결이 끊겨 올리지 못했습니다'), ok: tr('다시 올리기'),
+          lines: [{ text: b.phase === 'swap' ? tr('바꿔 넣는 도중 연결이 끊겼습니다. 다시 연결해서 서버의 파일을 모두 원래대로 되돌려 두었습니다.')
+            : b.phase === 'verify' ? tr('파일은 다 올렸지만, 바꿔 넣기 전에 연결이 끊겼습니다. 서버의 파일은 바뀌지 않았습니다.')
+              : tr('올리는 도중 연결이 끊겼습니다. 서버의 파일은 바뀌지 않았습니다.'), warn: true },
+          b.tempLeft ? tr('서버에 임시 파일이 남았습니다(다음에 올릴 때 덮어씁니다): {f}', { f: (b.temps || []).slice(0, 3).join(', ') }) : null,
+          tr('회사 VPN으로 접속했다면 VPN이 다시 연결됐는지 먼저 확인하세요.'),
+          tr('회선이 돌아왔으면 다시 올리세요. 처음부터 다시 올립니다.')] });
         if (again) go(allowBeside, gapOk);
         return;
       }

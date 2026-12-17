@@ -72,7 +72,7 @@ async function openPcTab(host, sess) {
   const add = (it) => {
     // calls still waiting for their result (several can run at once)
     // (a message typed while it works does not end the calls; an interrupt does)
-    if (it.t === 'tool_use') openTools.set(it.id, Date.now()); else if (it.t === 'tool_result') openTools.delete(it.toolUseId); else if (it.t === 'user' && /^\[Request interrupted/.test(it.text || '')) openTools.clear();
+    if (it.t === 'tool_use') openTools.set(it.id, it.ts && it.ts <= Date.now() ? it.ts : Date.now()); /* its own time: an old call read back from the log is old */ else if (it.t === 'tool_result') openTools.delete(it.toolUseId); else if (it.t === 'user' && /^\[Request interrupted/.test(it.text || '')) openTools.clear();
     if (it.t === 'user') logBox.append(h('div', { class: 'msg user pc-msg' }, it.text));
     else if (it.t === 'text') logBox.append(h('div', { class: 'msg assistant pc-msg' }, renderMarkdown(it.text)));
     else if (it.t === 'tool_use') {
@@ -95,10 +95,11 @@ async function openPcTab(host, sess) {
     if (r.items.length) { const go = stick(); for (const it of r.items) add(it); since = r.seq; go(); }
     if (r.more) { setTimeout(pollOnce, 0); return; } // a long session: the rest at once, not 400 at a time
     // a tool call with no result yet: the CLI may be asking for an approval (that is not in the log)
-    // every 3 s, but every 30 s once a call has been open for 10 minutes (a CLI that died never
-    // sends its result: no endless ssh reads on the phone's battery and data)
-    const oldest = openTools.size ? Math.min(...openTools.values()) : 0;
-    const every = oldest && Date.now() - oldest > 600000 ? 30000 : 3000;
+    // every 3 s while a call is fresh; every 30 s once even the newest open call is 10 minutes old
+    // (a CLI that died never sends its result: no endless ssh reads on the phone's battery and
+    // data, and one stuck call does not slow the check for a new one)
+    const newest = openTools.size ? Math.max(...openTools.values()) : 0;
+    const every = newest && Date.now() - newest > 600000 ? 30000 : 3000;
     if (pane && openTools.size && Date.now() - lastWaitCheck > every) { lastWaitCheck = Date.now(); checkWaiting(); }
     else if (!openTools.size && !waitBanner.classList.contains('hidden')) checkWaiting();
     if (r.stopped && r.stopped !== 'stopped') { status.textContent = r.stopped === 'auth' ? tr('PC 로그인이 필요합니다') : tr('PC 연결이 끊겼습니다') + (r.error ? ': ' + r.error : ''); watchId = null; if (alive) setTimeout(start, 5000); return; }
