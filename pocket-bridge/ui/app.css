@@ -325,7 +325,7 @@ body.files-open #pane-right { transform: none; }
 #ed-bar .btn, .viewer-sub .btn, .ed-note .btn, .db-info .btn { flex: none; white-space: nowrap; }
 .ed-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12.5px; border-bottom: 1px solid var(--line); }
 .ed-note > span { flex: 1 1 160px; }
-.ed-note.warn { background: #4a3a1c; } .ed-note.info { background: #22343a; }
+.ed-note.warn { background: #4a3a1c; } .ed-note.info { background: #22343a; } .ed-note.error { background: #5a1f22; font-weight: 600; }
 #viewer-body { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .tab-pane { position: absolute; inset: 0; overflow: auto; }
 .tab-pane.hidden { display: none; }

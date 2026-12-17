@@ -2,6 +2,17 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ "경유 서버 비밀번호 ({j})": "Jump host password ({j})",
+ "경유 서버: 비밀번호 따로": "Jump host: its own password",
+ "경유 서버: 키로 접속": "Jump host: key",
+ "비밀번호가 만료된 것 같습니다. 터미널에서 ssh로 한 번 접속해 새 비밀번호로 바꾼 뒤 여기에 새 비밀번호를 넣으세요.": "The password seems to have expired. Log in once with ssh in the terminal, change it, then enter the new one here.",
+ "서버 디스크가 꽉 차서 올리지 못했습니다.": "The server disk is full: not uploaded.",
+ "서버 백업: 원본 옆 (웹 폴더면 홈으로)": "Server backup: next to the file (home for web folders)",
+ "서버 백업: 접속 계정 홈의 .fw-backup (권장)": "Server backup: .fw-backup in the login's home (recommended)",
+ "서버 파일은 원래 내용으로 되돌려 두었습니다. 휴대폰 사본에는 저장되어 있습니다.": "The server file was put back as it was. The phone copy is saved.",
+ "서버 파일이 지금 반쪽(잘린) 상태일 수 있습니다. 되돌리지도 못했습니다. 연결되면 바로 \"다시 올리기\"를 누르거나, 서버에서 백업으로 되돌리세요.": "The server file may now be cut short, and it could not be put back. As soon as you are connected, tap \"Upload again\", or restore it from the backup on the server.",
+ "서버의 로그인 스크립트(.profile, .bashrc)가 글자를 출력해 sftp가 깨졌습니다. 그 출력(echo, stty 등)을 [ -t 0 ] 조건 안에 넣어 달라고 서버 담당자에게 요청하세요": "The server's login script (.profile, .bashrc) prints text and that breaks sftp. Ask the server admin to put that output (echo, stty ...) inside an [ -t 0 ] check",
+ "올리는 중에 실패했습니다.": "The upload failed.",
  "OpenSSH 6.5보다 옛 서버(옛 AIX·Solaris)는 ed25519 키를 모릅니다. 그런 서버에는 RSA 키도 만들어 등록하세요.": "Servers older than OpenSSH 6.5 (old AIX, Solaris) do not know ed25519 keys. For those, also make and register an RSA key.",
  "경유": "via",
  "경유 서버 (예: admin@10.0.0.1:22, 없으면 비움)": "Jump host (e.g. admin@10.0.0.1:22, empty if none)",

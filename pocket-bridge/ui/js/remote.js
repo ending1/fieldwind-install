@@ -37,10 +37,14 @@ function rmAddHost(x) {
   const enc = h('select', { class: 'sheet-input' }, h('option', { value: '' }, tr('파일 이름: 자동')), h('option', { value: 'utf-8' }, tr('파일 이름: UTF-8')), h('option', { value: 'euc-kr' }, tr('파일 이름: EUC-KR (옛 한글 서버)')));
   enc.value = edit && x.encoding ? x.encoding : '';
   const legacy = h('input', { type: 'checkbox' }); legacy.checked = Boolean(edit && x.legacy);
+  const jumpAuth = h('select', { class: 'sheet-input' }, h('option', { value: 'key' }, tr('경유 서버: 키로 접속')), h('option', { value: 'password' }, tr('경유 서버: 비밀번호 따로')));
+  jumpAuth.value = edit && x.jumpAuth === 'password' ? 'password' : 'key';
+  const backup = h('select', { class: 'sheet-input' }, h('option', { value: 'home' }, tr('서버 백업: 접속 계정 홈의 .fw-backup (권장)')), h('option', { value: 'beside' }, tr('서버 백업: 원본 옆 (웹 폴더면 홈으로)')));
+  backup.value = edit && x.backup === 'beside' ? 'beside' : 'home';
   const config = edit && x.from === 'config';
   if (config) for (const i of [name, host, user, port]) i.disabled = true;
   const go = async () => {
-    const b = { name: name.value.trim() || host.value.trim(), auth: auth.value, legacy: legacy.checked, jump: jump.value.trim(), encoding: enc.value };
+    const b = { name: name.value.trim() || host.value.trim(), auth: auth.value, legacy: legacy.checked, jump: jump.value.trim(), encoding: enc.value, backup: backup.value, jumpAuth: jumpAuth.value };
     try {
       if (config) await api('POST', '/api/remote/prefs', b);
       else {
@@ -51,7 +55,7 @@ function rmAddHost(x) {
     } catch (e) { toast(tr('저장하지 못했습니다') + ': ' + e.message); }
   };
   const remove = async () => { if (!confirm(tr("'{n}' 서버를 목록에서 뺄까요?", { n: x.name }))) return; await api('POST', '/api/remote/remove-host', { name: x.name }); closeSheet(); openRemote(); };
-  fx.view = () => [h('div', { class: 'sheet-title' }, edit ? x.name : tr('서버 추가'), config ? h('span', { class: 'muted' }, '~/.ssh/config') : null), name, host, user, port, auth, jump, enc,
+  fx.view = () => [h('div', { class: 'sheet-title' }, edit ? x.name : tr('서버 추가'), config ? h('span', { class: 'muted' }, '~/.ssh/config') : null), name, host, user, port, auth, jump, jumpAuth, enc, backup,
     h('label', { class: 'opt-row' }, legacy, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('옛 서버 호환')), h('div', { class: 'sub' }, tr('옛 AIX·Solaris·SunSSH: ssh-rsa, SHA1 키 교환, CBC 암호를 켭니다. 접속이 "no matching ..."로 실패할 때만')))),
     h('div', { class: 'sheet-note' }, tr('비밀번호는 저장하지 않습니다. 키로 접속하면 "키 등록"으로 한 번 등록하고, 비밀번호로 접속하면 브리지가 켜져 있는 동안만 기억합니다.')),
     h('div', { class: 'sheet-btns' }, edit && !config ? h('button', { class: 'btn', onclick: remove }, tr('목록에서 빼기')) : null, h('button', { class: 'btn', onclick: () => openRemote() }, tr('취소')), h('button', { class: 'btn primary', onclick: go }, edit ? tr('저장') : tr('추가')))];
@@ -59,21 +63,29 @@ function rmAddHost(x) {
   if (!edit) setTimeout(() => name.focus(), 50);
 }
 
-// Password for this session (memory in the bridge only), then the same action again.
-function rmPasswordSheet(host, retry) {
-  const pass = h('input', { class: 'sheet-input', type: 'password', placeholder: tr('서버 비밀번호'), autocomplete: 'current-password' });
+// Passwords for this session (memory in the bridge only): the server's, and the jump host's
+// when it has its own; then the same action again.
+function rmPasswordSheet(host, retry, expired) {
+  const x = (rmHostsCache || []).find((y) => y.name === host) || {};
+  const needJump = x.jump && x.jumpAuth === 'password';
+  const needMain = x.auth === 'password' || !needJump;
+  const pass = needMain ? h('input', { class: 'sheet-input', type: 'password', placeholder: tr('서버 비밀번호'), autocomplete: 'current-password' }) : null;
+  const jpass = needJump ? h('input', { class: 'sheet-input', type: 'password', placeholder: tr('경유 서버 비밀번호 ({j})', { j: x.jump }), autocomplete: 'off' }) : null;
   const go = async () => {
-    if (!pass.value) return;
-    const v = pass.value; pass.value = '';
-    try { await api('POST', '/api/remote/login', { host, pass: v }); closeSheet(); toast(tr('접속했습니다 (비밀번호는 브리지가 켜져 있는 동안만 기억)')); if (retry) retry(); }
-    catch (e) { toast(e.body && e.body.auth ? tr('비밀번호가 맞지 않습니다') : e.message); }
+    if ((pass && !pass.value) || (jpass && !jpass.value)) return;
+    const b = { host, pass: pass ? pass.value : '', jumpPass: jpass ? jpass.value : '' };
+    if (pass) pass.value = ''; if (jpass) jpass.value = '';
+    try { await api('POST', '/api/remote/login', b); closeSheet(); toast(tr('접속했습니다 (비밀번호는 브리지가 켜져 있는 동안만 기억)')); if (retry) retry(); }
+    catch (e) { if (e.body && e.body.expired) { rmPasswordSheet(host, retry, true); return; } toast(e.body && e.body.auth ? tr('비밀번호가 맞지 않습니다') : e.message); }
   };
-  pass.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
-  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버 비밀번호'), h('span', { class: 'muted' }, host)), pass,
+  for (const i of [pass, jpass]) if (i) i.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버 비밀번호'), h('span', { class: 'muted' }, host)),
+    expired ? h('div', { class: 'sheet-note warn-text' }, tr('비밀번호가 만료된 것 같습니다. 터미널에서 ssh로 한 번 접속해 새 비밀번호로 바꾼 뒤 여기에 새 비밀번호를 넣으세요.')) : null,
+    pass, jpass,
     h('div', { class: 'sheet-note' }, tr('휴대폰에 저장하지 않습니다. 브리지를 다시 켜면 다시 묻습니다. OTP를 따로 묻는 서버는 터미널에서 접속하세요.')),
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => { closeSheet(); rmKeySheet(host); } }, tr('대신 키 등록')), h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: go }, tr('접속')))];
   openSheet('fx');
-  setTimeout(() => pass.focus(), 50);
+  setTimeout(() => (pass || jpass).focus(), 50);
 }
 
 // The phone's public key, and ssh-copy-id typed into a terminal (the user types the password there).
@@ -104,9 +116,11 @@ async function rmKeySheet(hostName) {
 }
 
 function rmError(e, host, retry) {
+  if (e.body && e.body.profileNoise) { toast(tr('서버의 로그인 스크립트(.profile, .bashrc)가 글자를 출력해 sftp가 깨졌습니다. 그 출력(echo, stty 등)을 [ -t 0 ] 조건 안에 넣어 달라고 서버 담당자에게 요청하세요') + ': ' + e.message); return; }
   if (e.body && e.body.auth) {
     const x = (rmHostsCache || []).find((y) => y.name === host);
-    if (e.body.password || (x && x.auth === 'password')) { rmPasswordSheet(host, retry); return; }
+    if (e.body.expired) { rmPasswordSheet(host, retry, true); return; }
+    if (e.body.password || (x && (x.auth === 'password' || x.jumpAuth === 'password'))) { rmPasswordSheet(host, retry); return; }
     toast(tr('서버가 키를 받지 않습니다. 키를 등록하거나 서버 설정(⚙)에서 비밀번호 접속을 고르세요')); rmKeySheet(host); return;
   }
   if (e.body && e.body.legacy) { toast(tr('서버가 옛 방식만 압니다. 서버 설정(⚙)에서 "옛 서버 호환"을 켜세요') + ': ' + e.message); return; }
@@ -166,13 +180,14 @@ async function rmOpen(host, rpath, e) {
 // After a save of a server copy (the bridge put it back, or could not).
 function rmAfterSave(t, rem) {
   if (!rem) return false;
-  if (rem.ok) { toast(tr('저장됨 · 서버({h})에도 올렸습니다', { h: rem.host }) + (rem.backup ? ' · ' + tr('서버 백업: {b}', { b: rem.backup.split('/').pop() }) : '')); setNote(t, null); return true; }
+  const bakName = (b) => (b ? (/^\//.test(b) ? b.split('/').pop() : '~/' + b) : '');
+  if (rem.ok) { toast(tr('저장됨 · 서버({h})에도 올렸습니다', { h: rem.host }) + (rem.backup ? ' · ' + tr('서버 백업: {b}', { b: bakName(rem.backup) }) : '')); setNote(t, null); return true; }
   const host = (t.remote || {}).host;
   const retry = async (opts) => {
     try { const r = await api('POST', '/api/remote/push', { local: t.path, ...(opts || {}) }); rmAfterSave(t, r); }
     catch (e) { if (e.body && (e.body.remoteChanged || e.body.backupFailed || e.body.pending || e.body.perm || e.body.verifyFailed)) rmAfterSave(t, { ok: false, ...e.body, error: e.message }); else rmError(e, host, () => retry(opts)); }
   };
-  const bak = rem.backup ? ' ' + tr('서버 백업: {b}', { b: rem.backup.split('/').pop() }) : '';
+  const bak = rem.backup ? ' ' + tr('서버 백업: {b}', { b: bakName(rem.backup) }) : '';
   if (rem.remoteChanged) {
     const actions = [];
     if (rem.theirs != null) actions.push([tr('차이 보기'), () => showDiff(t, rem.theirs.replace(/\r\n/g, '\n'), t.ed.getText(), tr('서버(지금) → 내 편집'))]);
@@ -187,6 +202,10 @@ function rmAfterSave(t, rem) {
     setNote(t, { kind: 'warn', text: tr('서버에 백업(.bak)을 만들 수 없어 올리지 않았습니다 (폴더에 쓰기 권한 없음).'), actions: [[tr('백업 없이 올리기'), () => { if (confirm(tr('되돌릴 백업 없이 서버 파일을 덮을까요?'))) retry({ noBackup: true }); }, true]] });
   } else if (rem.perm) {
     setNote(t, { kind: 'warn', text: tr('접속 계정으로는 이 파일을 쓸 수 없습니다 (소유자 {o}, 권한 {p}). root·tomcat 소유 파일은 터미널에서 sudo로 고치세요. 휴대폰 사본에는 저장되어 있습니다.', { o: (t.remote && t.remote.owner) || rem.owner || '?', p: rem.perms || (t.remote && t.remote.perms) || '?' }) });
+  } else if (rem.uploadFailed && rem.restored) {
+    setNote(t, { kind: 'warn', text: (rem.diskFull ? tr('서버 디스크가 꽉 차서 올리지 못했습니다.') : tr('올리는 중에 실패했습니다.')) + ' ' + tr('서버 파일은 원래 내용으로 되돌려 두었습니다. 휴대폰 사본에는 저장되어 있습니다.') + bak, actions: [[tr('다시 올리기'), () => retry(), true]] });
+  } else if (rem.uploadFailed) {
+    setNote(t, { kind: 'error', text: '⚠ ' + tr('서버 파일이 지금 반쪽(잘린) 상태일 수 있습니다. 되돌리지도 못했습니다. 연결되면 바로 "다시 올리기"를 누르거나, 서버에서 백업으로 되돌리세요.') + bak, actions: [[tr('다시 올리기'), () => retry(), true]] });
   } else if (rem.pending) {
     setNote(t, { kind: 'warn', text: tr('올리는 중에 연결이 끊겼습니다. 서버 파일이 잘린 채일 수 있습니다. 연결되면 바로 다시 올리세요.') + bak, actions: [[tr('다시 올리기'), () => retry(), true]] });
   } else if (rem.verifyFailed) {
