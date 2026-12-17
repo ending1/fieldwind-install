@@ -333,51 +333,65 @@ function autoDenied(card, text, ts) {
   const raw = String(i.command || i.file_path || i.url || toolSummary(card.dataset.name, i) || '').slice(0, 300);
   const sum = easyOn() ? easyPermSummary({ toolName: card.dataset.name, input: i }) : card.dataset.name + ': ' + raw;
   const reason = AUTO_WHY[why] ? tr(AUTO_WHY[why]) : easyOn() ? tr('위험할 수 있는 작업') : why;
-  const live = !state.histReplay && (!ts || (Date.now() - ts < AUTO_FRESH_MS && ts >= (state.streamFrom || 0) - 1000)) && state.status !== 'exited';
+  // not from the saved history, not a replayed event, not older than 10 minutes (bridge clock)
+  const now = state.bridgeTs || Date.now();
+  const live = !state.histReplay && !state.inReplay && (!ts || now - ts < AUTO_FRESH_MS) && state.status !== 'exited';
   const btn = live ? h('button', { class: 'btn small' }, tr('직접 확인하고 허용하기')) : null;
   if (btn) btn.onclick = () => allowDeniedOnce(btn, raw, sum);
   log().append(h('div', { class: 'sys auto-denied' }, '🛡 ' + tr('자동 안전장치가 이 작업을 막았습니다') + (reason ? ' (' + reason + ')' : '') + ': ' + sum + ' ', btn));
   scrollDown();
 }
+// what a retry is waiting for, per session (kept across a page reload)
+const retryKey = (sid) => 'pocketRetry:' + sid;
+function retryLoad(sid) { try { return JSON.parse(sessionStorage.getItem(retryKey(sid)) || 'null'); } catch { return null; } }
+function retrySave(sid, r) { try { if (r) sessionStorage.setItem(retryKey(sid), JSON.stringify(r)); else sessionStorage.removeItem(retryKey(sid)); } catch { /* private mode */ } }
 async function allowDeniedOnce(btn, raw, sum) {
   if (state.status === 'busy') { toast(tr('Claude가 지금 일하는 중입니다. 끝난 뒤 다시 눌러 주세요')); return; }
   if (!state.sessionId || state.status === 'exited') { toast(tr('세션이 끝났습니다')); return; }
   // easy mode: the plain words; the command itself is on the card that comes
   const what = easyOn() ? sum : raw;
-  if (!confirm(tr('자동 안전장치가 위험할 수 있다고 본 작업입니다.\n\n{c}\n\nClaude에게 다시 시도하게 하고, 이번에는 승인 카드가 뜹니다. 카드에서 내용을 보고 직접 허용하거나 거부하세요. 잘 모르겠으면 개발을 아는 사람에게 먼저 물어보세요.\n\n계속할까요?', { c: what }))) return;
+  if (!confirm(tr('자동 안전장치가 위험할 수 있다고 본 작업입니다.\n\n{c}\n\nClaude에게 다시 시도하게 하고, 이번에는 승인 카드가 뜹니다. 카드에서 내용을 보고 직접 허용하거나 거부하세요. 모르겠으면 거부해도 괜찮습니다. 거부하면 Claude가 다른 방법을 찾습니다.\n\n(전에 "계속 허용"으로 정해 둔 작업이면 카드 없이 바로 실행될 수 있습니다. 그러면 바로 알려 드립니다.)\n\n계속할까요?', { c: what }))) return;
   btn.disabled = true;
   const sid = state.sessionId;
   const was = state.cur && state.cur.permissionMode;
+  const prevDefault = prefs.mode;
   if (was === 'auto') {
-    if (await applySetting({ permissionMode: 'manual' }) === false) { btn.disabled = false; return; }
-    prefs.mode = 'auto'; savePrefs(); // this session only: new sessions still start in "자동"
+    if (await applySetting({ permissionMode: 'manual' }) === false || sid !== state.sessionId) { btn.disabled = false; return; }
+    prefs.mode = prevDefault; savePrefs(); // this session only: the default for new sessions stays
     sys(tr('이번 한 번은 "수동" 모드로 바꿔 모든 작업을 묻습니다. 끝나면 "자동"으로 돌려 놓습니다.'));
   }
+  if (sid !== state.sessionId) { btn.disabled = false; return; } // switched meanwhile: not sent to another session
   // only the request goes: the draft and any attachments stay for the user's own message
   const inp = $('#input'); const draft = inp.value; const kept = attach.items;
   attach.items = [];
   const msg = tr('방금 자동 안전장치에 막힌 작업을 다시 시도해 줘: {c}\n이번에는 내가 승인 카드에서 직접 결정할게. 다른 작업은 하지 마.', { c: raw });
   inp.value = msg;
-  const sentAt = Date.now();
+  const after = state.bridgeTs || Date.now();
+  retrySave(sid, { after, raw, restore: was === 'auto' }); // before sending: the turn can end before send() returns
   await send();
   const sent = inp.value !== msg;
   attach.items = kept.concat(attach.items); renderAttach();
   inp.value = draft; autosize();
   if (!sent) { // not sent: everything as it was
+    retrySave(sid, null);
     btn.disabled = false;
-    if (was === 'auto') await applySetting({ permissionMode: 'auto' });
+    if (was === 'auto' && sid === state.sessionId) await applySetting({ permissionMode: 'auto' });
     return;
   }
   btn.textContent = tr('다시 시도를 요청함');
-  if (was === 'auto') state.autoRestore = { sid, after: sentAt };
 }
-// The turn that retried (in that session, ended after the request) is over: back to "자동",
-// unless the user picked another mode meanwhile.
+// The turn that retried (that session, a result after the request) is over: say if the step ran
+// without a card (an "always allow" rule matched), and go back to "자동" unless the user picked
+// another mode meanwhile.
 async function autoRestore(ts) {
-  const r = state.autoRestore;
-  if (!r || r.sid !== state.sessionId || (ts && ts < r.after)) return;
-  state.autoRestore = null;
-  if ((state.cur && state.cur.permissionMode) !== 'manual') return;
+  const sid = state.sessionId;
+  const r = sid && retryLoad(sid);
+  if (!r || (ts && ts <= r.after)) return; // a replayed result after the request counts too (page reloaded meanwhile)
+  retrySave(sid, null);
+  const ran = [...state.toolCards.values()].find((c) => Number(c.dataset.start || 0) > r.after && (c.toolInput || {}) && [c.toolInput.command, c.toolInput.file_path].includes(r.raw));
+  const asked = ran && [...state.permCards.values()].some((p) => p.toolUseId === ran.dataset.id);
+  if (ran && !asked) sys(tr('다시 시도한 작업이 승인 카드 없이 실행됐습니다. 전에 "계속 허용"으로 정해 둔 규칙에 맞았기 때문입니다.'), 'err');
+  if (!r.restore || (state.cur && state.cur.permissionMode) !== 'manual') return;
   if (await applySetting({ permissionMode: 'auto' }) !== false) sys(tr('그 작업이 끝나 다시 "자동" 모드로 돌려 놓았습니다.'));
 }
 

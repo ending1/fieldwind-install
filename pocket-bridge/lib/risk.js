@@ -6,6 +6,8 @@
 
 const { tr } = require('./i18n');
 
+// Temporary folders: Linux's, and Termux's own ($PREFIX/tmp, $TMPDIR) on the phone.
+const TMPD = '(?:/tmp|/var/tmp|/dev/shm|/data/data/com\\.termux/files/usr/tmp|\\$\\{?TMPDIR\\}?|\\$\\{?PREFIX\\}?/tmp)';
 const BASH_RULES = [
   [/\.pocket-bridge\/(token|sql\/secrets\.json)\b/, '브리지 토큰·DB 비밀번호 파일 접근'],
   [/\bgit\s+push\b[^;&|]*(\s--force\b|\s-f\b|\s--force-with-lease\b|\s\+\S)/, '강제 push (원격 기록을 덮어씀)'],
@@ -19,7 +21,10 @@ const BASH_RULES = [
   [/\b(find)\b[^;&|]*\s(-delete|-exec\s+rm)\b/, '찾은 파일 일괄 삭제'],
   [/\b(curl|wget)\b[^;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/, '내려받은 스크립트를 바로 실행'],
   // a program in a temporary folder is usually one just downloaded (get-pip.py and the like)
-  [/\b(python[\d.]*|node|bash|sh|zsh|perl|ruby|php)\s+(-\S+\s+)*['"]?\/(tmp|var\/tmp|dev\/shm)\//, '임시 폴더의 프로그램 실행 (방금 받은 파일일 수 있음)'],
+  [new RegExp('\\b(python[\\d.]*|node|bash|sh|zsh|perl|ruby|php|source)\\s+(-\\S+\\s+)*[\'"]?' + TMPD + '/'
+    + '|(^|[;&|(]\\s*)\\.\\s+[\'"]?' + TMPD + '/' // . /tmp/x
+    + '|(^|[;&|(]\\s*)[\'"]?' + TMPD + '/[^\\s;&|]+' // /tmp/x run directly
+    + '|\\bcd\\s+[\'"]?' + TMPD + '\\b[^;&|]*[;&|]+\\s*(python[\\d.]*|node|bash|sh|\\./)'), '임시 폴더의 프로그램 실행 (방금 받은 파일일 수 있음)'],
   [/\b(mkfs(\.\w+)?|fdisk|parted)\b|\bdd\s+[^;&|]*\bof=/, '디스크에 직접 쓰기'],
   [/\b(chmod|chown)\s+(-\w*R\w*|--recursive)\b/, '권한·소유자 일괄 변경'],
   [/\b(kill|pkill|killall)\b/, '프로세스 종료'],

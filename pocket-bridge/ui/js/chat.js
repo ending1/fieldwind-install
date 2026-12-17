@@ -630,6 +630,7 @@ async function connect(id) {
   try {
     const s = await api('GET', '/api/sessions/' + id);
     if (id !== state.sessionId) return;
+    state.replayUntil = Number(s.lastSeq) || 0; // events up to here happened before this view: a replay
     state.sessionCwd = s.cwd; state.title = s.title;
     state.cur = { model: s.model, resolvedModel: s.resolvedModel, effort: s.effort, permissionMode: s.permissionMode };
     state.curRunAs = s.runAs || null;
@@ -725,8 +726,6 @@ async function openStream(id) {
     return;
   }
   if (id !== state.sessionId) return;
-  // events from before this moment are a replay (page reloaded, session reopened), not news
-  if (!state.lastSeq) state.streamFrom = Date.now();
   const es = new EventSource(`/api/sessions/${id}/events?${q({ since: state.lastSeq, ticket })}`);
   es.onopen = () => {
     const back = state.reconnectNoted || state.restoreNoted || state.streamDropped; // after a break: maybe a new bridge
@@ -739,6 +738,8 @@ async function openStream(id) {
       const e = JSON.parse(ev.data);
       if (e.seq <= state.lastSeq) return;
       state.lastSeq = e.seq;
+      state.inReplay = e.seq <= (state.replayUntil || 0);
+      if (e.ts) state.bridgeTs = e.ts; // the bridge's clock (a PC browser's may differ)
       onEvent(e);
     } catch (err) { console.error(err); }
   };
