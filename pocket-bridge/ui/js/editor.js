@@ -676,12 +676,12 @@ function edMoreSheet() {
       h('button', { class: 'btn small', onclick: () => { setEdFont(edFont() + 1); renderSheet(); } }, 'A+')),
     row(tr('편집 키 줄'), tr('편집할 때 키보드 위에 Tab, 괄호, 방향키, 주석 버튼'), () => { store('pocketEdKeys', edKeysWanted() ? '0' : '1'); renderSheet(); renderBar(); }, null, edKeysWanted()),
     row(tr('자동 줄바꿈'), null, () => { t.wrap = !t.wrap; t.ed.setWrap(t.wrap); store('pocketEditorWrap', t.wrap ? '1' : '0'); renderSheet(); }, null, t.wrap),
-    t.ed.setComplete ? row(tr('자동 완성'), tr('입력하면 목록 (언어 서버가 없으면 파일 안의 단어)'), () => {
+    t.ed.setComplete && !easyOn() ? row(tr('자동 완성'), tr('입력하면 목록 (언어 서버가 없으면 파일 안의 단어)'), () => {
       const on = !completePref(); store('pocketEditorComplete', on ? '1' : '0');
       for (const x of state.tabs) if (x.ed && x.ed.setComplete) x.ed.setComplete(on);
       renderSheet();
     }, null, completePref()) : null,
-    t.ed.relint ? row(tr('언어 서버'), lspStatusText(), () => {
+    t.ed.relint && !easyOn() ? row(tr('언어 서버'), lspStatusText(), () => {
       const on = !lspPref(); store('pocketEditorLsp', on ? '1' : '0');
       for (const x of state.tabs) { if (on && x.editing) lspStart(x); if (!on) lspStop(x); if (x.ed && x.ed.relint) x.ed.relint(); }
       renderSheet(); renderBar();

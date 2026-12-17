@@ -570,11 +570,17 @@ async function listDirs(h, dirs) {
 //    never inside a served folder); without hard links, two renames, still one connection.
 // Any failure puts every file back as it was (old versions in place, new files gone) and
 // checks that by listing again; what could not be put back is named.
-async function upload({ host, local, locals, base, rdir, allowBeside } = {}) {
+// Hidden backups kept next to deployed files (home on another disk), by server: listed and
+// removed with the ~/.fw-backup ones; a deploy removes the previous one of the same file.
+const besideFile = () => path.join(stateDir(), 'beside-backups.json');
+const besideList = (host) => (readJson(besideFile(), {})[host] || []);
+function besideSet(host, list) { const all = readJson(besideFile(), {}); all[host] = [...new Set(list)].slice(-2000); writeJson(besideFile(), all); }
+
+async function upload({ host, local, locals, base, rdir, allowBeside, changedOnly } = {}) {
   const h = findHost(host);
   if (!rdir || !String(rdir).startsWith('/')) throw new HttpError(400, 'absolute server folder needed');
   const files = (locals && locals.length ? locals : [local]).filter(Boolean);
-  if (!files.length || files.length > 500) throw new HttpError(400, '1 to 500 files');
+  if (!files.length || files.length > 3000) throw new HttpError(400, files.length + ' files: up to 3000 at a time. Deploy the sub-folders one by one, or the war');
   const top = String(rdir).replace(/\/+$/, '') || '/';
   const items = [];
   let total = 0;
@@ -587,7 +593,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside } = {}) {
     const rpath = path.posix.join(top, rel);
     if (items.some((x) => x.rpath === rpath)) throw new HttpError(400, 'two files for ' + rpath);
     const d = path.posix.dirname(rpath); const name = path.posix.basename(rpath);
-    items.push({ local: f, name, d, size: st.size, rpath, temp: d + '/.' + name + '.fw-part' });
+    items.push({ local: f, name, d, size: st.size, lmtime: st.mtimeMs, rpath, temp: d + '/.' + name + '.fw-part' });
     total += st.size;
   }
   const dirs = [...new Set(items.map((it) => it.d))];
@@ -607,10 +613,24 @@ async function upload({ host, local, locals, base, rdir, allowBeside } = {}) {
     if (e && e.dir) throw new HttpError(409, 'a folder of that name is there: ' + it.rpath);
     it.had = e || null; it.mode = (e && permOctal(e.perms)) || usualOf(it.d) || topUsual;
   }
+  // a folder: files on the server that are not in it (old classes left behind), shown
+  const serverOnly = [];
+  if (base) for (const d of dirs) for (const e of ls.get(d) || []) if (!e.dir && !e.link && !e.name.startsWith('.') && !items.some((it) => it.d === d && it.name === e.name)) serverOnly.push(d + '/' + e.name);
+  // only the changed ones: same size and the server copy is not older than this one
+  let skipped = 0;
+  if (changedOnly) {
+    const keep = items.filter((it) => !(it.had && it.had.size === it.size && it.had.mtime * 1000 + 60000 >= it.lmtime));
+    skipped = items.length - keep.length;
+    items.splice(0, items.length, ...keep);
+    if (!items.length) return { ok: true, host: h.name, files: [], skipped, serverOnly: serverOnly.slice(0, 200), serverOnlyCount: serverOnly.length, made: [] };
+    for (let i = mk.length - 1; i >= 0; i--) if (!items.some((it) => it.d === mk[i] || it.d.startsWith(mk[i] + '/'))) mk.splice(i, 1);
+  }
+  const dirsNow = [...new Set(items.map((it) => it.d))];
   const dropTemps = async () => { try { await sftp(h, [...items.map((it) => ['-rm', R(it.temp)]), ...[...mk].reverse().map((x) => ['-rmdir', R(x)])]); } catch { /* gone */ } };
-  const listAll = () => listDirs(h, dirs);
+  const listAll = () => listDirs(h, dirsNow);
   // 1. temps up in one connection (a temp left by an asked-about try is reused when the same)
-  const reuse = new Set(allowBeside ? items.filter((it) => { const e = at(ls, it.d, '.' + it.name + '.fw-part'); return e && e.size === it.size; }) : []);
+  // (reused only when the same size and put up after this file was made; small ones are compared anyway)
+  const reuse = new Set(allowBeside ? items.filter((it) => { const e = at(ls, it.d, '.' + it.name + '.fw-part'); return e && e.size === it.size && e.mtime * 1000 + 60000 >= it.lmtime; }) : []);
   const puts = items.filter((it) => !reuse.has(it));
   try { await sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], Math.max(RUN_MS * 2, total / 30000)); }
   catch (e) { await dropTemps(); throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish: ' + e.message, { uploadFailed: true, restored: true, perm: e.status === 403 }); }
@@ -654,7 +674,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside } = {}) {
   const flat = (rp) => { let f = rp.replace(/^\/+/, '').replace(/\//g, '__'); if (Buffer.byteLength(f) > 180) f = crypto.createHash('sha1').update(rp).digest('hex').slice(0, 12) + '__' + path.posix.basename(rp); return f; };
   const t = stamp();
   for (const it of items) if (it.had) it.homeBak = '.fw-backup/' + flat(it.rpath) + '.' + t + '.bak';
-  let where = 'home';
+  let where = 'home'; let oldRemoved = 0;
   const remembered = Boolean(h.deployBeside);
   try {
     if (remembered && !allowBeside) throw new HttpError(507, 'beside chosen for this server');
@@ -687,27 +707,44 @@ async function upload({ host, local, locals, base, rdir, allowBeside } = {}) {
     if (!done) { await dropTemps(); throw new HttpError(502, 'the new file(s) could not be put in place: ' + last.message, { uploadFailed: true, restored: true }); }
     where = 'beside';
     if (allowBeside && !remembered) setPrefs({ name: h.name, deployBeside: true });
+    // the previous hidden backups of these files go (one each is kept: the one just made)
+    const now = await listAll().catch(() => new Map());
+    const old = [];
+    for (const it of items) if (it.had) { const pre = '.' + it.name + '.fw-'; for (const e of now.get(it.d) || []) { const full = it.d + '/' + e.name; if (!e.dir && e.name.startsWith(pre) && /\.fw-\d{8}-\d{6}\.bak$/.test(e.name) && full !== it.besideBak) old.push(full); } }
+    if (old.length) await sftp(h, old.map((x) => ['-rm', R(x)])).catch(() => {});
+    besideSet(h.name, [...besideList(h.name).filter((x) => !old.includes(x)), ...items.filter((it) => it.had).map((it) => it.besideBak)]);
+    oldRemoved = old.length;
   }
   const after = await listAll().catch(() => new Map());
   const res = items.map((it) => { const now = at(after, it.d, it.name); return { path: it.rpath, size: it.size, replaced: Boolean(it.had), backup: it.had ? (where === 'home' ? it.homeBak : it.besideBak) : null, mode: it.mode, modeOk: Boolean(now && permOctal(now.perms) === it.mode), ownerChanged: Boolean(it.had && now && it.had.owner !== now.owner), owner: now && now.owner, oldOwner: it.had && it.had.owner, checked: it.size <= BIG_CHECK ? 'content' : 'size' }; });
   const one = res[0];
-  return { ok: true, host: h.name, files: res, made: mk, backupWhere: res.some((r) => r.backup) ? where : null, modeFailed: res.filter((r) => !r.modeOk).map((r) => r.path), ...(res.length === 1 ? one : {}) };
+  return { ok: true, host: h.name, files: res, made: mk, skipped, serverOnly: serverOnly.slice(0, 200), serverOnlyCount: serverOnly.length, oldBackupsRemoved: oldRemoved, backupWhere: res.some((r) => r.backup) ? where : null, modeFailed: res.filter((r) => !r.modeOk).map((r) => r.path), ...(res.length === 1 ? one : {}) };
 }
 
 // The backups in ~/.fw-backup of a server (newest first), and removing chosen ones.
 async function backups({ host } = {}) {
   const h = findHost(host);
   let out = '';
-  try { out = await sftp(h, [['ls', '-ln', R('.fw-backup')]]); } catch (e) { if (e.status === 404) return { host: h.name, items: [] }; throw e; }
+  try { out = await sftp(h, [['ls', '-ln', R('.fw-backup')]]); } catch (e) { if (e.status !== 404) throw e; }
   const items = parseLs(out).filter((e) => !e.dir).map((e) => ({ name: unvisName(h, e.name.replace(/^.*\//, '')), size: e.size, mtime: e.mtime }));
+  // the hidden ones next to deployed files (still there)
+  const kept = besideList(h.name);
+  if (kept.length) {
+    const ls = await listDirs(h, [...new Set(kept.map((x) => path.posix.dirname(x)))]).catch(() => new Map());
+    const live = [];
+    for (const x of kept) { const e = (ls.get(path.posix.dirname(x)) || []).find((y) => y.name === path.posix.basename(x)); if (e) { live.push(x); items.push({ name: x, size: e.size, mtime: e.mtime, beside: true }); } }
+    if (live.length !== kept.length) besideSet(h.name, live);
+  }
   return { host: h.name, items: items.sort((a, b) => b.mtime - a.mtime) };
 }
 
 async function removeBackups({ host, names } = {}) {
   const h = findHost(host);
   if (!Array.isArray(names) || !names.length) throw new HttpError(400, 'names needed');
-  for (const n of names) if (typeof n !== 'string' || !/\.bak$/.test(n) || n.includes('/')) throw new HttpError(400, 'bad backup name: ' + n);
-  await sftp(h, names.map((n) => ['rm', R('.fw-backup/' + n)]));
+  const kept = besideList(h.name);
+  for (const n of names) if (typeof n !== 'string' || !/\.bak$/.test(n) || (n.includes('/') && !kept.includes(n))) throw new HttpError(400, 'bad backup name: ' + n);
+  await sftp(h, names.map((n) => ['rm', R(n.startsWith('/') ? n : '.fw-backup/' + n)]));
+  besideSet(h.name, kept.filter((x) => !names.includes(x)));
   return { ok: true, removed: names.length };
 }
 

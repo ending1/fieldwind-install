@@ -20,12 +20,12 @@ let uploaded = new Set();
 const userEdits = new Map(); // path -> time the user saved it in the app (not Claude's)
 function load() {
   if (made) return;
-  try { const j = JSON.parse(fs.readFileSync(FILE(), 'utf8')); made = new Map((j.made || []).map(([p, v]) => [real(p), typeof v === 'number' ? { t: v, how: 'write' } : v])); uploaded = new Set((j.uploaded || []).map(real)); /* older records: written paths */ } catch { made = new Map(); }
+  try { const j = JSON.parse(fs.readFileSync(FILE(), 'utf8')); const fix = j.v === 2 ? (p) => p : real; /* records before v2 kept the written paths: once */ made = new Map((j.made || []).map(([p, v]) => [fix(p), typeof v === 'number' ? { t: v, how: 'write' } : v])); uploaded = new Set((j.uploaded || []).map(fix)); } catch { made = new Map(); }
 }
 function save() {
   const list = [...made].sort((a, b) => b[1].t - a[1].t).slice(0, MAX);
   made = new Map(list);
-  try { fs.mkdirSync(path.dirname(FILE()), { recursive: true }); fs.writeFileSync(FILE(), JSON.stringify({ made: list, uploaded: [...uploaded].slice(-MAX) })); } catch { /* not kept */ }
+  try { fs.mkdirSync(path.dirname(FILE()), { recursive: true }); fs.writeFileSync(FILE(), JSON.stringify({ v: 2, made: list, uploaded: [...uploaded].slice(-MAX) })); } catch { /* not kept */ }
 }
 
 // the same file however it is written (/sdcard and /storage/emulated/0, links)

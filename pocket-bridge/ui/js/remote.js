@@ -227,6 +227,12 @@ function rmAfterSave(t, rem) {
   return true;
 }
 
+// After a folder deploy: files on the server that the folder does not have (left-over classes).
+function rmServerOnly(u) {
+  if (!u || !u.serverOnlyCount) return;
+  alert(tr('서버에만 있는 파일이 {n}개 있습니다. 휴대폰에서 지운 class나 JSP라면 서버에 그대로 남아 실행될 수 있으니 확인하세요 (자동으로 지우지 않습니다).', { n: u.serverOnlyCount }) + '\n\n' + u.serverOnly.slice(0, 30).join('\n') + (u.serverOnlyCount > 30 ? '\n…' : ''));
+}
+
 // ~/.fw-backup on a server: newest first, choose and remove, or everything older than 30 days.
 async function rmBackupsSheet(host) {
   let r;
@@ -237,9 +243,9 @@ async function rmBackupsSheet(host) {
     if (!names.length || !confirm(tr('서버 백업 {n}개를 지울까요? 되돌릴 수 없습니다.', { n: names.length }))) return;
     try { await api('POST', '/api/remote/remove-backups', { host, names }); toast(tr('{n}개를 지웠습니다', { n: names.length })); rmBackupsSheet(host); } catch (e) { rmError(e, host); }
   };
-  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버 백업'), h('span', { class: 'muted' }, host + ' · ~/.fw-backup')),
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버 백업'), h('span', { class: 'muted' }, host + ' · ~/.fw-backup · ' + tr('배포 폴더의 숨긴 백업'))),
     ...(r.items.length ? r.items.slice(0, 300).map((b) => { const ck = h('input', { type: 'checkbox', onchange: (e) => { if (e.target.checked) sel.add(b.name); else sel.delete(b.name); } });
-      return h('label', { class: 'opt-row' }, ck, h('div', { class: 'grow' }, h('div', { class: 'main mono' }, b.name.replace(/__/g, '/')), h('div', { class: 'sub' }, fmtSize(b.size) + ' · ' + new Date(b.mtime * 1000).toLocaleString()))); })
+      return h('label', { class: 'opt-row' }, ck, h('div', { class: 'grow' }, h('div', { class: 'main mono' }, b.beside ? b.name : b.name.replace(/__/g, '/')), h('div', { class: 'sub' }, fmtSize(b.size) + ' · ' + new Date(b.mtime * 1000).toLocaleString() + (b.beside ? ' · ' + tr('배포 폴더의 숨긴 백업') : '')))); })
       : [h('div', { class: 'sheet-note' }, tr('백업이 없습니다.'))]),
     h('div', { class: 'sheet-btns' },
       old.length ? h('button', { class: 'btn', onclick: () => del(old) }, tr('30일 지난 것 ({n}개)', { n: old.length })) : null,
@@ -254,6 +260,7 @@ async function rmBackupsSheet(host) {
 async function rmUploadSheet(localOrList, opts = {}) {
   const locals = opts.folder ? [] : Array.isArray(localOrList) ? localOrList : [localOrList];
   const local = opts.folder || locals[0];
+  const changed = h('input', { type: 'checkbox' }); changed.checked = load('pocketRmChangedOnly') === '1';
   let r;
   try { r = await api('GET', '/api/remote/hosts'); rmHostsCache = r.hosts; } catch (e) { toast(e.message); return; }
   if (!r.hosts.length) { toast(tr('서버가 없습니다. ★ → 서버 (SFTP)에서 먼저 추가하세요')); return; }
@@ -269,12 +276,15 @@ async function rmUploadSheet(localOrList, opts = {}) {
     store('pocketRmUpDir:' + sel.value, rdir);
     closeSheet(); toast(tr('올리는 중…'));
     try {
-      const u = await api('POST', '/api/remote/upload', { host: sel.value, ...(opts.folder ? { folder: opts.folder } : { locals }), rdir, allowBeside: Boolean(allowBeside) });
+      const u = await api('POST', '/api/remote/upload', { host: sel.value, ...(opts.folder ? { folder: opts.folder, changedOnly: changed.checked } : { locals }), rdir, allowBeside: Boolean(allowBeside) });
+      if (opts.folder) store('pocketRmChangedOnly', changed.checked ? '1' : '0');
+      if (!(u.files || []).length) { toast(tr('바뀐 파일이 없어 올리지 않았습니다 ({n}개 같음)', { n: u.skipped || 0 })); rmServerOnly(u); return; }
       const files = u.files || [u];
       const bk = (b) => (b && !b.startsWith('/') ? '~/' + b : b);
       const owners = files.filter((f) => f.ownerChanged);
       const modeBad = u.modeFailed || [];
-      toast((files.length > 1 ? tr('{n}개 파일을 올렸습니다 (바꾼 것 {r}개는 서버에 백업)', { n: files.length, r: files.filter((f) => f.replaced).length }) + ((u.made || []).length ? ' · ' + tr('새 폴더 {n}개', { n: u.made.length }) : '')
+      setTimeout(() => rmServerOnly(u), 600);
+      toast((files.length > 1 ? tr('{n}개 파일을 올렸습니다 (바꾼 것 {r}개는 서버에 백업)', { n: files.length, r: files.filter((f) => f.replaced).length }) + ((u.made || []).length ? ' · ' + tr('새 폴더 {n}개', { n: u.made.length }) : '') + (u.skipped ? ' · ' + tr('같은 파일 {n}개는 건너뜀', { n: u.skipped }) : '') + (u.oldBackupsRemoved ? ' · ' + tr('이전 원본 옆 백업 {n}개 지움', { n: u.oldBackupsRemoved }) : '')
         : files[0].replaced ? tr('올렸습니다: {p} · 원래 파일은 백업: {b}', { p: files[0].path, b: bk(files[0].backup) }) : tr('올렸습니다: {p}', { p: files[0].path }))
         + (modeBad.length ? ' · ⚠ ' + tr('권한을 맞추지 못한 파일 {n}개: {p}', { n: modeBad.length, p: modeBad.slice(0, 3).join(', ') }) : '')
         + (owners.length ? ' · ⚠ ' + tr('파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요', { a: owners[0].oldOwner, b: owners[0].owner }) : ''));
@@ -291,6 +301,8 @@ async function rmUploadSheet(localOrList, opts = {}) {
   };
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버에 올리기'), h('span', { class: 'muted mono' }, opts.folder ? tr('{f} 폴더째', { f: opts.folder.split('/').pop() }) : locals.length > 1 ? tr('{n}개 파일', { n: locals.length }) : local.split('/').pop())),
     sel, dir,
+    opts.folder ? h('label', { class: 'opt-row' }, changed, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('바뀐 파일만 올리기')), h('div', { class: 'sub' }, tr('서버에 같은 크기의 파일이 이 파일보다 나중에 올라가 있으면 건너뜁니다. 확실하지 않으면 끄세요.')))) : null,
+    opts.folder ? h('div', { class: 'sheet-note' }, tr('class가 많으면 바꿔 넣는 동안 WAS가 옛 class와 새 class를 섞어 읽을 수 있습니다. 운영 서버는 WAS를 멈추고 올리거나 war로 배포하세요.')) : null,
     h('div', { class: 'sheet-note' }, tr('먼저 숨긴 임시 이름으로 모두 올리고 내용을 맞춰 본 뒤, 한 번의 접속 안에서 같은 이름의 파일을 서버의 ~/.fw-backup으로 옮기고 새 파일로 바꿔 넣습니다. 올리는 동안 서버의 파일은 그대로입니다. 권한은 원래 파일(새 파일은 폴더의 다른 파일)을 따릅니다. WAS 재기동은 터미널에서 ssh -t로 하세요.')),
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: () => go(false) }, tr('올리기')))];
   openSheet('fx');

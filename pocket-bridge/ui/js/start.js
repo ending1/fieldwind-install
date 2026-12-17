@@ -179,11 +179,14 @@ const SLASH_HIDE = new Set(['color', 'config', 'focus', 'heapdump', 'fast', 'eff
 const SLASH_APP = {
   memory: 'CLAUDE.md 편집 (프로젝트·개인)', permissions: '권한 규칙 (settings.json) 편집', hooks: '훅 (settings.json) 편집', agents: '서브에이전트 정의 폴더 열기',
 };
+const EASY_SLASH = ['compact', 'clear', 'context', 'usage', 'recap'];
 const slash = { list: [], sel: 0, shown: [] };
 async function loadCommands() { try { const r = await api('GET', '/api/commands'); if (!slash.list.length) slash.list = r.commands || []; } catch { /* none yet */ } }
 function slashMatches(word) {
   const w = word.toLowerCase();
-  const usable = [...slash.list.filter((c) => !SLASH_HIDE.has(c) && !c.startsWith('_') && !/^workflow-/.test(c)), ...Object.keys(SLASH_APP)];
+  // easy mode: only the few that help a beginner (no hooks, permissions, agents)
+  const usable = easyOn() ? EASY_SLASH.filter((c) => slash.list.includes(c) || c === 'clear' || c === 'compact')
+    : [...slash.list.filter((c) => !SLASH_HIDE.has(c) && !c.startsWith('_') && !/^workflow-/.test(c)), ...Object.keys(SLASH_APP)];
   const rank = (c) => { const i = SLASH_FIRST.indexOf(c); return i >= 0 ? i : 100 + (c.includes(':') ? 50 : 0); };
   const hits = usable.filter((c) => c.toLowerCase().startsWith(w) || (w.length > 1 && c.toLowerCase().includes(w)));
   return hits.sort((a, b) => (Number(!a.toLowerCase().startsWith(w)) - Number(!b.toLowerCase().startsWith(w))) || rank(a) - rank(b) || a.localeCompare(b)).slice(0, 8);
