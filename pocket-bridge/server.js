@@ -54,7 +54,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.56.10';
+const VERSION = '0.56.11';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1274,7 +1274,7 @@ async function handle(req, res) {
           await walk(base, 0);
           if (!locals.length) throw new HttpError(400, 'no files in the folder');
         } else for (const f of Array.isArray(b.locals) ? b.locals.slice(0, 3000) : [b.local]) locals.push(await safePath(f));
-        return sendJson(res, 200, await Remote.upload({ host: b.host, locals, base, rdir: b.rdir, allowBeside: b.allowBeside === true, changedOnly: b.changedOnly === true }));
+        return sendJson(res, 200, await Remote.upload({ host: b.host, locals, base, rdir: b.rdir, allowBeside: b.allowBeside === true, gapOk: b.gapOk === true, changedOnly: b.changedOnly === true }));
       }
       case 'GET backups': return sendJson(res, 200, await Remote.backups({ host: sp.get('host') }));
       case 'POST remove-backups': return sendJson(res, 200, await Remote.removeBackups(await readJson(req)));
