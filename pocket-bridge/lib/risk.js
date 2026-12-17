@@ -47,7 +47,15 @@ function permRisk(toolName, input) {
     // Reads only by a known read verb (get, list, search ...) or a read-only name (...Info,
     // ...Status); anything else may change something, so it is asked (unknown verbs included:
     // run_, start_, stop_, submit ...).
-    const readOnly = /^(get|list|search|fetch|read|query|lookup|find|describe|show|view|check|count|preview|download|whoami|executeRead)/i.test(op)
+    // a whole word: checkout_branch is not "check", queryAndDelete is not "query"
+    const VERB = /^(get|list|search|fetch|read|lookup|find|describe|show|view|check|count|preview|download|whoami|executeRead)(?=$|[A-Z_\-])/;
+    // SQL tools: judged by the statement, as in the shell (DELETE without WHERE, DROP ...)
+    if (/^(query|execute_?sql|run_?sql|sql)(?=$|[A-Z_\-])/i.test(op)) {
+      const sqlText = JSON.stringify(i);
+      if (/\b(insert|update|delete|merge|drop|truncate|alter|create|grant|revoke|replace|call|exec)\b/i.test(sqlText)) return tr('외부 서비스 변경 (MCP: {op})', { op: name });
+      return null;
+    }
+    const readOnly = VERB.test(op)
       || /^[a-z]+(UserInfo|Info|Status|Details?|Context|Resources|Metadata|Usage|Profiles|Schema)$/i.test(op) || /^(db_whoami|db_usage|db_profiles)$/.test(op);
     if (readOnly && !/delete|remove|destructive/i.test(op)) return null;
     return tr('외부 서비스 변경 (MCP: {op})', { op: name });

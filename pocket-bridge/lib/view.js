@@ -14,6 +14,8 @@ const { CONFIG, HttpError, inRoots, safePath, log } = require('./core');
 const PORT = () => Number(process.env.POCKET_VIEW_PORT) || CONFIG.port + 1;
 const TTL = 2 * 60 * 60 * 1000;
 const tickets = new Map(); // ticket -> { root, until }
+const HIDDEN = /(^|[\\/])\.[^\\/]/; // .env, .git, .svn, .ssh ...
+const SECRET = /(^|[\\/])(WEB-INF|META-INF)([\\/]|$)|\.(properties|pem|key|p12|pfx|jks|keystore|kdbx|env|ini|conf|cfg|yml|yaml|toml|sqlite|db)$|(^|[\\/])(id_(rsa|ed25519|ecdsa)|credentials[^\\/]*|secrets?[^\\/]*)$/i;
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -37,24 +39,30 @@ async function viewUrl(file) {
 
 async function handle(req, res) {
   const send = (code, text) => { res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(text); };
-  if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'read only');
+  if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, '읽기만 됩니다');
   const m = /^\/v\/([0-9a-f]{32})\/(.*)$/.exec(req.url.split('?')[0]);
-  if (!m) return send(404, 'not found');
+  if (!m) return send(404, '없는 주소입니다');
   const t = tickets.get(m[1]);
-  if (!t || t.until < Date.now()) { tickets.delete(m[1]); return send(410, '이 보기 링크는 끝났습니다. 앱에서 다시 "보기"를 누르세요. (expired)'); }
+  if (!t || t.until < Date.now()) { tickets.delete(m[1]); return send(410, '이 보기 링크는 끝났습니다. 앱에서 다시 "보기"를 누르세요.'); }
   t.until = Date.now() + TTL;
   let rel;
   try { rel = decodeURIComponent(m[2] || 'index.html'); } catch { return send(400, 'bad path'); }
   if (rel.includes('\0')) return send(400, 'bad path');
+  // Hidden and secret-looking files are never served (a page's script could read and send them).
+  if (HIDDEN.test('/' + rel) || SECRET.test(rel)) return send(403, '이 파일은 보기로 열 수 없습니다 (숨김·설정 파일)');
   let real;
-  try { real = await fsp.realpath(path.join(t.root, rel)); } catch { return send(404, 'not found: ' + rel); }
-  if (!(real === t.root || real.startsWith(t.root + path.sep)) || !inRoots(real)) return send(403, 'outside the folder');
+  try { real = await fsp.realpath(path.join(t.root, rel)); } catch { return send(404, '파일이 없습니다: ' + rel); }
+  if (HIDDEN.test(real.slice(t.root.length)) || SECRET.test(path.basename(real))) return send(403, '이 파일은 보기로 열 수 없습니다 (숨김·설정 파일)');
+  if (!(real === t.root || real.startsWith(t.root + path.sep)) || !inRoots(real)) return send(403, '이 폴더 밖의 파일은 열 수 없습니다');
   let st;
-  try { st = await fsp.stat(real); } catch { return send(404, 'not found'); }
-  if (st.isDirectory()) { real = path.join(real, 'index.html'); try { st = await fsp.stat(real); } catch { return send(404, 'no index.html'); } }
+  try { st = await fsp.stat(real); } catch { return send(404, '파일이 없습니다'); }
+  if (st.isDirectory()) { real = path.join(real, 'index.html'); try { st = await fsp.stat(real); } catch { return send(404, '이 폴더에 index.html이 없습니다'); } }
   res.writeHead(200, {
     'Content-Type': TYPES[path.extname(real).toLowerCase()] || 'application/octet-stream',
     'Content-Length': st.size, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    // Scripts may come from CDNs, but a page cannot send data out (fetch, forms) or load other
+    // pages in frames; pictures only from the folder or data:.
+    'Content-Security-Policy': "default-src 'self' https: 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src 'self'; img-src 'self' data: blob:; frame-src 'none'; form-action 'none'; base-uri 'self'",
   });
   if (req.method === 'HEAD') return res.end();
   fs.createReadStream(real).pipe(res);

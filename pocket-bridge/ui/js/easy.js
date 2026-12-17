@@ -8,22 +8,29 @@ const easyAsked = () => load('pocketEasy') != null;
 function setEasy(on) {
   store('pocketEasy', on ? '1' : '0');
   // A safe default that does not ask about every file: "자동" (asks only what looks risky).
-  if (on && (!prefs.mode || prefs.mode === 'manual')) applySetting({ permissionMode: 'auto' });
+  // Turned off again: back to the mode from before, if it is still "자동".
+  if (on && (!prefs.mode || prefs.mode === 'manual')) { store('pocketEasyPrevMode', prefs.mode || 'manual'); applySetting({ permissionMode: 'auto' }); }
+  else if (!on && load('pocketEasyPrevMode') && prefs.mode === 'auto') { applySetting({ permissionMode: load('pocketEasyPrevMode') }); store('pocketEasyPrevMode', null); }
   renderEasyStart(); renderEasyRow();
 }
 
 function renderEasyRow() {
   const m = $('#easy-mini'); if (m) m.textContent = easyOn() ? tr('켜짐') : tr('꺼짐');
+  // developer rows in the menu are hidden in easy mode
+  for (const id of ['#btn-db', '#btn-inspect']) { const b = $(id); if (b) b.classList.toggle('easy-hide', easyOn()); }
 }
 
 // ------------------------------------------------------------------ start cards
 
 const EASY_STARTS = [
-  { icon: '🗳', name: '회식 투표 집계', folder: '회식투표', prompt: '회식 투표를 집계하는 웹 페이지를 만들어 줘. 휴대폰에서 바로 열리는 HTML 파일 하나(index.html)로, 서버 없이 동작하게. 후보 장소와 날짜를 적어 두고, 사람 이름과 고른 후보를 넣으면 후보별 표 수와 1등을 보여 줘. 결과를 카카오톡에 붙여 넣을 수 있게 글로 복사하는 버튼도 넣어 줘. 다 만들면 어떻게 여는지 쉬운 말로 알려 줘.' },
-  { icon: '📊', name: '근태 엑셀 정리', folder: '근태정리', prompt: '월별 근태 파일을 정리하는 파이썬 프로그램을 만들어 줘. 엑셀에서 "CSV로 저장"한 파일을 이 폴더에 넣으면, 사람별 지각·조퇴·결근 횟수를 세어 새 CSV 파일로 저장해 줘. 연습용 예시 CSV 파일도 하나 만들어 주고, 실행 방법을 쉬운 말로 알려 줘. 파이썬이 없으면 설치 방법도 알려 줘.' },
-  { icon: '🗂', name: '스캔 파일 이름 바꾸기', folder: '파일이름', prompt: '이 폴더에 넣은 스캔 파일(PDF, JPG)의 이름을 "날짜_원래이름" 형식으로 바꾸는 파이썬 프로그램을 만들어 줘. 바로 바꾸지 말고 먼저 바뀔 이름 목록만 보여 주고, 내가 확인하면 바꾸게 해 줘. 연습용 빈 파일 몇 개로 시험해 보고, 사용법을 쉬운 말로 알려 줘.' },
+  { icon: '🗳', name: '회식 투표 집계표 (주최자용)', folder: '회식투표', prompt: '회식 투표 집계표를 만들어 줘. 동료들이 카카오톡으로 보낸 답을 주최자인 내가 받아 적는 용도야. 휴대폰에서 바로 열리는 HTML 파일 하나(index.html)로, 서버 없이 동작하게. 후보 장소와 날짜를 적어 두고, 사람 이름과 고른 후보를 넣으면 후보별 표 수와 1등을 보여 주고, 이 브라우저에 저장해 줘. 결과를 카카오톡에 붙여 넣을 수 있게 글로 복사하는 버튼도 넣어 줘. 다 만들면 어떻게 여는지 쉬운 말로 알려 줘.' },
+  { icon: '📊', name: '근태 엑셀 정리', folder: '근태정리', prompt: '월별 근태 파일을 정리하는 파이썬 프로그램을 만들어 줘. 엑셀 파일(.xlsx)이나 CSV 파일을 이 폴더에 넣으면, 사람별 지각·조퇴·결근 횟수를 세어 새 엑셀 파일(.xlsx)로 저장해 줘. 엑셀을 읽는 데 필요한 것(openpyxl)은 네가 설치해 줘. 연습용 예시 파일도 하나 만들어 주고, 실행 방법을 쉬운 말로 알려 줘.' },
+  { icon: '🗂', name: '스캔 파일 이름 바꾸기', folder: '파일이름', prompt: '이 폴더에 넣은 스캔 파일(PDF, JPG)의 이름을 "날짜_원래이름" 형식으로 바꾸는 파이썬 프로그램을 만들어 줘. 그냥 실행하면 바뀔 이름 목록만 보여 주고, --yes를 붙여 실행하면 실제로 바꾸게 해 줘. 연습용 빈 파일 몇 개로 시험해 보고, 사용법을 쉬운 말로 알려 줘.' },
   { icon: '✅', name: '나만의 할 일 앱', folder: '할일', prompt: '나만 쓰는 할 일 목록 웹 페이지를 HTML 파일 하나(index.html)로 만들어 줘. 할 일 추가, 완료 표시, 삭제가 되고, 내용은 이 브라우저에 저장되게. 휴대폰에서 누르기 쉽게 큼직하게. 다 만들면 어떻게 여는지 쉬운 말로 알려 줘.' },
 ];
+
+// Added to every start request: what works on the phone.
+const EASY_RULES = '(지켜 줘: 나는 개발을 모르니 쉬운 말로 설명해 줘. 프로그램은 실행 중에 키보드 입력(input)을 받지 않게 해 줘. 휴대폰 앱의 실행 버튼은 입력을 받을 수 없어. 만든 파일은 이 폴더에 두고, 휴대폰에서 첨부한 파일이 다른 폴더에 있으면 이 폴더로 복사해서 써 줘.)';
 
 function renderEasyStart() {
   let box = $('#easy-start');
@@ -49,9 +56,9 @@ async function easyStart(c) {
   catch (e) { toast(tr('폴더를 만들지 못했습니다') + ': ' + e.message); return; }
   startNew(dir);
   const i = $('#input');
-  i.value = c ? tr(c.prompt) : '';
+  i.value = c ? tr(c.prompt) + '\n\n' + tr(EASY_RULES) : '';
   autosize(); i.focus();
-  toast(tr('새 폴더에서 시작합니다: {d}', { d: fxShort(dir) }));
+  toast(tr('새 폴더에서 시작합니다: {d}. 휴대폰의 파일은 폴더 화면의 "업로드"로 넣을 수 있습니다', { d: fxShort(dir) }));
 }
 
 // ------------------------------------------------------------------ 보기 / 실행
@@ -65,14 +72,64 @@ async function viewFile(p) {
   if (NATIVE && NATIVE.openBrowser) NATIVE.openBrowser(r.url, 'mobile'); else window.open(r.url, '_blank'); // phone view: made for a phone
 }
 
-function runFile(p) {
+// Run a script: checks Python/Node first, asks for optional words to add (e.g. --yes), shows the
+// result in a "실행 결과" tab; when it fails, one plain line and "ask Claude to fix it".
+async function runFile(p) {
   const dir = p.replace(/\/[^/]*$/, '') || '/';
   const name = p.split('/').pop();
-  const quoted = "'" + name.replace(/'/g, "'\\''") + "'";
-  const cmd = /\.py$/i.test(name) ? 'python3 ' + quoted : /\.sh$/i.test(name) ? 'bash ' + quoted : 'node ' + quoted;
-  if (!confirm(tr('{n} 프로그램을 실행할까요? 이 폴더({d}) 안의 파일을 읽거나 바꿀 수 있습니다.', { n: name, d: fxShort(dir) }))) return;
-  openFiles(true);
-  runBuild(dir, cmd);
+  const py = /\.py$/i.test(name);
+  if (py || /\.(js|mjs)$/i.test(name)) {
+    let st = null; try { st = await api('GET', '/api/debug'); } catch { /* unknown: try anyway */ }
+    const has = st && !st.error ? (py ? st.python && st.python.python : true) : true;
+    if (!has) { runMissingSheet(py ? 'Python' : 'Node.js'); return; }
+  }
+  const args = h('input', { class: 'sheet-input', placeholder: tr('덧붙일 말 (없으면 비움, 예: --yes)'), autocapitalize: 'off', spellcheck: 'false' });
+  const go = () => {
+    const extra = args.value.trim();
+    if (/[;&|`$<>\\]/.test(extra)) { toast(tr('덧붙일 말에는 기호 ; & | ` $ < > 를 쓸 수 없습니다')); return; }
+    closeSheet();
+    const quoted = "'" + name.replace(/'/g, "'\\''") + "'";
+    const cmd = (py ? 'python3 ' : /\.sh$/i.test(name) ? 'bash ' : 'node ') + quoted + (extra ? ' ' + extra : '');
+    openFiles(true);
+    runBuild(dir, cmd + ' < /dev/null', undefined, { label: tr('실행 결과') + ' · ' + name, remember: false, onDone: (code, lines, t) => runDone(code, lines, t, name, dir) });
+  };
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('실행'), h('span', { class: 'muted mono' }, name)),
+    h('div', { class: 'sheet-note' }, tr('이 프로그램은 이 폴더({d}) 안의 파일을 읽거나 바꿀 수 있습니다. 실행 중에 글자를 입력받을 수는 없습니다.', { d: fxShort(dir) })),
+    args,
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: go }, tr('실행')))];
+  openSheet('fx');
+}
+
+function runMissingSheet(what) {
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('{w}이(가) 아직 없습니다', { w: what })),
+    h('div', { class: 'sheet-note' }, tr('이 프로그램을 실행하려면 {w}을(를) 한 번 설치해야 합니다. 몇 분 걸립니다.', { w: what })),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('닫기')),
+      h('button', { class: 'btn primary', onclick: async () => {
+        closeSheet();
+        if (NATIVE && NATIVE.openTools) { NATIVE.openTools(); return; } // 개발 도구 관리
+        closeViewer(); await openTermView(); const t = termActive();
+        setTimeout(() => { if (t) termSend(t, what === 'Python' ? 'pkg install -y python\n' : 'pkg install -y nodejs\n'); }, 600);
+      } }, tr('설치하기')))];
+  openSheet('fx');
+}
+
+function runDone(code, lines, t, name, dir) {
+  const text = lines.join('\n');
+  let plain = null;
+  if (code === 0) { if (easyOn()) toast(tr('끝났습니다. 결과 파일은 이 폴더에 있습니다')); return; }
+  if (/EOFError|input\(\)/.test(text)) plain = tr('이 프로그램은 실행 중에 글자를 입력받으려고 합니다. 앱의 실행 버튼은 입력을 받을 수 없어요. Claude에게 "입력 없이 --yes 옵션으로 바꿔 줘"라고 하세요.');
+  else if (/ModuleNotFoundError|No module named/.test(text)) plain = tr('필요한 부품(모듈)이 없습니다. Claude에게 "필요한 것을 설치해 줘"라고 하세요.');
+  else if (/command not found|not found: (python3|node)/.test(text)) plain = tr('실행할 프로그램(Python 등)이 설치되어 있지 않습니다.');
+  else if (/FileNotFoundError|No such file/.test(text)) plain = tr('읽을 파일을 찾지 못했습니다. 폴더에 파일을 넣었는지 확인하세요 (폴더 화면의 "업로드").');
+  else plain = tr('실행 중에 오류가 났습니다.');
+  const ask = h('button', { class: 'btn small primary', onclick: () => {
+    closeViewer();
+    const i = $('#input');
+    i.value = tr('{n}을(를) 실행했더니 오류가 났어. 원인을 쉽게 설명하고 고쳐 줘. 실행 버튼은 입력을 받을 수 없으니 입력 없이 동작하게 해 줘.', { n: name }) + '\n\n' + lines.slice(-25).join('\n');
+    autosize(); i.focus();
+  } }, tr('Claude에게 고쳐 달라고 하기'));
+  const note = h('div', { class: 'run-fail' }, h('div', null, '⚠ ' + plain), ask);
+  const view = $('.log-view', t.el); if (view) view.prepend(note);
 }
 
 function viewRunButtons(p, stop) {

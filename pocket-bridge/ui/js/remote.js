@@ -200,6 +200,8 @@ function rmAfterSave(t, rem) {
       catch (e) { rmError(e, host); }
     }]);
     setNote(t, { kind: 'warn', text: tr('휴대폰에는 저장했지만 서버에는 올리지 않았습니다: 연 뒤에 서버 파일이 바뀌었습니다 (다른 사람 또는 배포).'), actions });
+  } else if (rem.backupFailed && rem.diskFull && rem.maybe) {
+    setNote(t, { kind: 'error', text: '⚠ ' + tr('서버가 백업 쓰기를 거부해서 올리지 않았습니다 (디스크가 꽉 찼거나 권한 문제일 수 있음). 서버 파일은 그대로입니다. 서버 설정(⚙)에서 백업 위치를 바꾸거나 원인을 확인한 뒤 다시 올리세요.'), actions: [[tr('다시 올리기'), () => retry(), true]] });
   } else if (rem.backupFailed && rem.diskFull) {
     setNote(t, { kind: 'error', text: '⚠ ' + tr('서버 디스크가 꽉 차서 백업도 만들 수 없어 올리지 않았습니다. 서버 파일은 그대로입니다. 디스크를 비운 뒤 다시 올리세요 (백업 없이 올리면 파일이 잘릴 수 있어 막아 두었습니다).'), actions: [[tr('다시 올리기'), () => retry(), true]] });
   } else if (rem.backupFailed) {

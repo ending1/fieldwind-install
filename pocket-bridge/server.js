@@ -53,7 +53,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.49.1';
+const VERSION = '0.50.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -451,7 +451,7 @@ class Session {
     this.pending.delete(requestId);
     if (setMode && behavior === 'allow') { this.permissionMode = normMode('acceptEdits'); this.pushSettings(); } // the chip, before the CLI says so
     this.lastActivity = Date.now();
-    this.push(response.updatedPermissions ? { kind: 'permission_resolved', requestId, behavior, always: always.scope } : { kind: 'permission_resolved', requestId, behavior });
+    this.push(response.updatedPermissions ? { kind: 'permission_resolved', requestId, behavior, ...(always ? { always: always.scope } : { mode: 'acceptEdits' }) } : { kind: 'permission_resolved', requestId, behavior });
   }
 
   // Stop = stop everything: interrupt the turn, then end commands it left running

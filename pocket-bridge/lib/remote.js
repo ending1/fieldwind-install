@@ -299,7 +299,9 @@ async function sftp(h, lines, ms = RUN_MS) {
       throw new HttpError(legacy ? 502 : 401, msg, legacy ? { legacy: true } : { auth: true, password: PASSWORDS.has(h.name) });
     }
     if (/Permission denied/i.test(msg)) throw new HttpError(403, msg, { perm: true });
-    if (/No space left|Disk quota|quota exceeded|Couldn't write to remote file|write remote .*: Failure|: Failure$/im.test(all)) throw new HttpError(507, msg, { diskFull: true });
+    if (/No space left|Disk quota|quota exceeded/i.test(all)) throw new HttpError(507, msg, { diskFull: true });
+    // SSH_FX_FAILURE: often a full disk, but also other refusals: "may be" only
+    if (/Couldn't write to remote file|write remote .*: Failure|: Failure$/im.test(all)) throw new HttpError(507, msg, { diskFull: true, maybe: true });
     if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(msg)) throw new HttpError(502, msg, { hostKey: true });
     if (/No such file|not found/i.test(msg)) throw new HttpError(404, msg);
     if (/Could not resolve|Connection (refused|timed out|closed by)|Network is unreachable|timed out|Broken pipe|Connection reset/i.test(msg)) throw new HttpError(502, msg, { network: true });
@@ -459,12 +461,20 @@ async function push({ local, force, noBackup } = {}) {
     if (Buffer.byteLength(flat) > 180) flat = crypto.createHash('sha1').update(m.path).digest('hex').slice(0, 12) + '__' + path.posix.basename(m.path); // names over 255 bytes fail
     bak = beside ? m.path + '.fw-' + stamp() + '.bak' : '.fw-backup/' + flat + '.' + stamp() + '.bak';
     await fsp.writeFile(back, source, { mode: 0o600 });
+    let firstErr = null;
     try { await sftp(h, [...(beside ? [] : [['-mkdir', R('.fw-backup')]]), ['put', L(back), R(bak)]]); }
-    catch (e) {
+    catch (e) { firstErr = e; }
+    // The home is full or not writable (a small /home): next to the file instead, unless that is
+    // a web root (a .bak there can be downloaded).
+    if (firstErr && !beside && !WEB_ROOT.test(m.path)) {
+      const bak2 = m.path + '.fw-' + stamp() + '.bak';
+      try { await sftp(h, [['put', L(back), R(bak2)]]); bak = bak2; backupWhere = 'beside'; firstErr = null; } catch { /* the first error stands */ }
+    }
+    if (firstErr) { const e = firstErr;
       await fsp.rm(back, { force: true });
       // A full disk: the upload would fail the same way and leave the file cut short, with no
       // backup to go back to: never without a backup then.
-      if (e.extra && e.extra.diskFull) throw new HttpError(507, 'the server disk is full: no backup, so not uploaded: ' + e.message, { backupFailed: true, diskFull: true });
+      if (e.extra && e.extra.diskFull) throw new HttpError(507, 'the server disk is full: no backup, so not uploaded: ' + e.message, { backupFailed: true, diskFull: true, maybe: Boolean(e.extra.maybe) });
       if (!noBackup) throw new HttpError(409, 'no backup could be made on the server: ' + e.message, { backupFailed: true, perm: e.status === 403 });
       bak = null;
     }

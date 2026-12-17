@@ -61,11 +61,13 @@ function buildLinks(line, cwd) {
 
 const buildOpen = (x) => openFile(x.path, undefined, x.line, x.col ? x.col - 1 : 0);
 
-async function runBuild(cwd, cmd, jdk) {
+// opts: { label (tab name), remember: false (not a build command), onDone(code, lines, t) }
+async function runBuild(cwd, cmd, jdk, opts = {}) {
   let job;
   try { job = await api('POST', '/api/build/start', { cwd, cmd, jdk }); } catch (e) { toast(tr('실행하지 못했습니다') + ': ' + e.message); return; }
-  buildRemember(cwd, cmd);
-  const t = newTab(cwd, 'build', tr('빌드') + ' · ' + cmd.split(/\s+/)[0]);
+  if (opts.remember !== false) buildRemember(cwd, cmd);
+  const t = newTab(cwd, 'build', opts.label || tr('빌드') + ' · ' + cmd.split(/\s+/)[0]);
+  const tail = []; // the last lines, for onDone
   t.title = cmd + '  (' + fxShort(cwd) + ')';
   showViewer(); activateTab(t);
   const b = t.build = { id: job.id, next: 0, errors: [], warns: 0, onlyErr: false, timer: null, done: false };
@@ -112,7 +114,7 @@ async function runBuild(cwd, cmd, jdk) {
     try {
       const r = await api('GET', `/api/build/${b.id}?` + q({ since: b.next }));
       b.next = r.next;
-      if (r.lines.length) { add(r.lines); showErrs(); }
+      if (r.lines.length) { add(r.lines); showErrs(); tail.push(...r.lines); if (tail.length > 60) tail.splice(0, tail.length - 60); }
       const secs = Math.round(r.ms / 1000);
       if (r.done) {
         b.done = true; stopBtn.disabled = true;
@@ -120,6 +122,7 @@ async function runBuild(cwd, cmd, jdk) {
         status.className = 'build-status ' + (r.code === 0 ? 'ok' : 'bad');
         if (r.code !== 0 && b.errors.length) toast(tr('빌드 실패: 오류 {n}곳. 위 목록을 누르면 그 줄로 갑니다', { n: b.errors.length }));
         else if (r.code !== 0 && /\s-o\b|--offline/.test(cmd) && b.offline) toast(tr('오프라인(-o)이라 아직 받지 않은 라이브러리를 못 찾았습니다. -o 없이 한 번 실행하세요'));
+        if (opts.onDone) opts.onDone(r.code, tail, t);
         return;
       }
       status.textContent = tr('실행 중…') + ' ' + tr('{n}초', { n: secs });

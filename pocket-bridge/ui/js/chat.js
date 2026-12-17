@@ -350,7 +350,8 @@ function addPermCard(p) {
     if (field && typeof (p.input || {})[field] === 'string') actions.append(h('button', { class: 'btn', onclick: () => editThenAllow(p, field, answer) }, tr('고쳐서 허용…')));
   }
   // "Allow from now on": the choices open under the buttons.
-  const choices = p.toolName === 'AskUserQuestion' || p.toolName === 'ExitPlanMode' ? [] : alwaysChoices(p);
+  // Easy mode: no rules kept for the folder (what they allow is too technical to show).
+  const choices = p.toolName === 'AskUserQuestion' || p.toolName === 'ExitPlanMode' ? [] : alwaysChoices(p).filter((c) => !(easyOn() && c.scope === 'folder'));
   const list = h('div', { class: 'always-list hidden' }, ...choices.map((c) => h('button', { class: 'opt-row', onclick: () => answer('allow', { always: { scope: c.scope, index: c.index } }) },
     h('span', { class: 'check' }, '✓'), h('div', { class: 'grow' }, h('div', { class: 'main' }, easyOn() ? (c.scope === 'folder' ? tr('이 폴더에서는 다시 묻지 않기') : tr('이번 대화에서는 다시 묻지 않기')) : c.label), c.sub && !easyOn() ? h('div', { class: 'sub' }, c.sub) : null))));
   if (choices.length) actions.append(h('button', { class: 'btn', onclick: () => list.classList.toggle('hidden') }, tr('계속 허용…')));
@@ -358,7 +359,7 @@ function addPermCard(p) {
   const easy = easyOn() && p.toolName !== 'ExitPlanMode' && p.toolName !== 'AskUserQuestion';
   const card = h('div', { class: 'perm' + (p.risk ? ' risky' : '') }, h('h4', null, tr('승인 요청') + ' · ' + (easyOn() ? toolLabel(p.toolName) : p.toolName)), p.risk ? h('div', { class: 'risk' }, '⚠ ' + p.risk) : null,
     easy ? h('div', { class: 'easy-sum' }, easyPermSummary(p)) : null,
-    easy ? h('details', { class: 'detail easy-detail' }, h('summary', null, tr('자세히 보기')), permDetail(p)) : h('div', { class: 'detail' }, permDetail(p)), actions, choices.length ? list : null);
+    easy ? h('details', { class: 'detail easy-detail', ...(p.risk ? { open: '' } : {}) }, h('summary', null, tr('자세히 보기')), permDetail(p)) : h('div', { class: 'detail' }, permDetail(p)), actions, choices.length ? list : null);
   // Keyboard (wide screens): Y allows, N denies the oldest open request.
   // AskUserQuestion needs a choice first, so Y does not answer it.
   card.answer = answer; card.simple = p.toolName !== 'AskUserQuestion'; card.toolUseId = p.toolUseId;

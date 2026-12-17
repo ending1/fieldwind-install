@@ -155,15 +155,15 @@ function fxItemMenu(e) {
     !isDir && canRun(full) ? { label: tr('실행'), sub: tr('이 프로그램을 실행하고 결과를 보여 줍니다'), fn: () => { fxClearSel(); runFile(full); } } : null,
     !isDir ? { label: NATIVE ? tr('다른 앱으로 열기') : tr('내려받기'), fn: () => openExternal(full) } : null,
     { label: tr('공유'), sub: isDir ? tr('zip으로 묶어 카카오톡, 메일 같은 앱으로 보냅니다') : tr('카카오톡, 메일 같은 앱으로 보냅니다'), keep: isDir, fn: () => fxShare([full]) },
-    !isDir ? { label: tr('로그로 보기'), sub: tr('끝부분부터 보고, 새 줄을 따라가고, 전체에서 찾습니다'), fn: () => { fxClearSel(); openLog(full); } } : null,
+    !isDir && !easyOn() ? { label: tr('로그로 보기'), sub: tr('끝부분부터 보고, 새 줄을 따라가고, 전체에서 찾습니다'), fn: () => { fxClearSel(); openLog(full); } } : null,
     isDir ? { label: tr('여기서 새 세션'), sub: tr('이 폴더에서 Claude와 대화를 시작합니다'), fn: () => { fxClearSel(); fxNewSessionIn(full); } } : null,
-    isDir ? { label: tr('여기서 터미널'), fn: () => { fxClearSel(); fxTerminalIn(full); } } : null,
+    isDir && !easyOn() ? { label: tr('여기서 터미널'), fn: () => { fxClearSel(); fxTerminalIn(full); } } : null,
     isDir ? fxPinItem(full) : null,
     '-',
     { label: tr('잘라내기'), key: 'Ctrl+X', fn: () => fxCut([full], true) },
     { label: tr('복사'), key: 'Ctrl+C', fn: () => fxCut([full], false) },
     isDir && fx.clip ? { label: tr('이 폴더에 붙여넣기'), key: '', fn: () => fxPaste(full) } : null,
-    !isDir ? (fx.cmpA && fx.cmpA !== full
+    !isDir && !easyOn() ? (fx.cmpA && fx.cmpA !== full
       ? { label: tr("'{a}'와 비교", { a: baseName(fx.cmpA) }), sub: fxShort(fx.cmpA), fn: () => { const a = fx.cmpA; fx.cmpA = null; fxClearSel(); compareFiles(a, full); } }
       : { label: tr('비교할 파일로 고르기'), sub: tr('다른 파일을 길게 눌러 비교합니다 (운영본과 내 소스 등)'), fn: () => { fx.cmpA = full; fxClearSel(); toast(tr('비교할 다른 파일을 길게 눌러 "와 비교"를 고르세요')); } }) : null,
     { label: tr('복제'), sub: tr('같은 폴더에 사본을 만듭니다'), fn: () => fxDuplicate([full]) },
@@ -214,11 +214,11 @@ function fxFolderMenu() {
     { label: tr('숨긴 항목 보기'), sub: tr('이름이 점(.)으로 시작하는 파일과 폴더'), check: hidden, fn: () => fxSavePrefs({ hidden: !hidden }) },
     { label: tr('새로 고침'), fn: refreshDir },
     '-',
-    { label: tr('빌드·실행…'), sub: tr('mvn, ant, gradle, npm … 출력의 파일:줄을 누르면 그 줄로'), keep: true, fn: () => openBuildMenu(fx.path) },
-    fx.vcs ? { label: tr('버전 관리 ({kind})', { kind: fx.vcs.kind === 'svn' ? 'SVN' : 'git' }), sub: tr('바뀐 파일, 저장소 버전과 비교, 커밋, 되돌리기, 업데이트'), fn: () => openVcs(fx.path) } : null,
+    easyOn() ? null : { label: tr('빌드·실행…'), sub: tr('mvn, ant, gradle, npm … 출력의 파일:줄을 누르면 그 줄로'), keep: true, fn: () => openBuildMenu(fx.path) },
+    fx.vcs && !easyOn() ? { label: tr('버전 관리 ({kind})', { kind: fx.vcs.kind === 'svn' ? 'SVN' : 'git' }), sub: tr('바뀐 파일, 저장소 버전과 비교, 커밋, 되돌리기, 업데이트'), fn: () => openVcs(fx.path) } : null,
     fxPinItem(fx.path),
     { label: tr('여기서 새 세션'), fn: () => fxNewSessionIn(fx.path) },
-    { label: tr('여기서 터미널'), fn: () => fxTerminalIn(fx.path) },
+    easyOn() ? null : { label: tr('여기서 터미널'), fn: () => fxTerminalIn(fx.path) },
     { label: tr('이 폴더 공유'), sub: tr('작업한 폴더를 zip으로 묶어 다른 사람에게 보냅니다'), keep: true, fn: () => fxShare([fx.path]) },
     { label: tr('경로 복사'), fn: () => copyText(fx.path) },
     { label: tr('휴지통'), sub: tr('지운 항목은 {n}일 동안 여기서 되살릴 수 있습니다', { n: 30 }), keep: true, fn: fxTrash },
@@ -526,7 +526,11 @@ function fxShare(paths) {
   if (!fxCanShare()) { closeSheet(); toast(tr('공유는 앱 0.14.0부터 됩니다. 설정과 도구에서 앱을 업데이트하세요')); return; }
   const kinds = paths.map((p) => { const e = fx.entries.find((x) => fxJoin(fx.path, x.name) === p); return e ? fxIsDir(e) : p === fx.path; });
   if (!kinds.some(Boolean) && paths.length <= 20) {
-    closeSheet(); toast(tr('공유할 파일을 준비하는 중…'));
+    closeSheet();
+    // Easy mode: what the receiver does with a page or a program.
+    if (easyOn() && paths.some((p) => /\.html?$/i.test(p))) toast(tr('받은 사람에게 "파일을 눌러 크롬 같은 브라우저로 여세요"라고 함께 알려 주세요'));
+    else if (easyOn() && paths.some((p) => /\.py$/i.test(p))) toast(tr('파이썬 프로그램은 받은 사람의 PC에 Python이 있어야 실행됩니다'));
+    else toast(tr('공유할 파일을 준비하는 중…'));
     NATIVE.share(JSON.stringify(paths));
     return;
   }

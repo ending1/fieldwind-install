@@ -505,6 +505,9 @@ body.wide .sym-row:hover { background: var(--panel2); }
 .easy-sum { font-size: 15px; font-weight: 600; margin: 6px 0 8px; }
 .easy-detail summary, .easy-raw summary { cursor: pointer; font-size: 12px; opacity: .8; }
 .easy-raw pre { white-space: pre-wrap; font-size: 11px; max-height: 200px; overflow: auto; }
+.easy-hide { display: none !important; }
+.run-fail { display: flex; flex-direction: column; gap: 8px; margin: 6px 8px; padding: 10px; border-radius: 8px; background: #4a3a1c; font-size: 14px; }
+.run-fail .btn { align-self: flex-start; }
 .build-jdk { margin: 4px 10px; width: calc(100% - 20px); }
 .vcs-log { cursor: pointer; }
 .log-rx { display: flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: 12px; }
