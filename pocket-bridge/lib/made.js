@@ -56,7 +56,7 @@ async function inboxPrints() {
 // command now is 'command').
 async function scan(dir, since, wrote = new Map()) {
   load();
-  let seen = 0; let added = 0;
+  let seen = 0; let added = 0; const files = [];
   const prints = await inboxPrints();
   const walk = async (d, depth) => {
     let list;
@@ -76,13 +76,13 @@ async function scan(dir, since, wrote = new Map()) {
           const h = crypto.createHash('sha1').update(await fsp.readFile(p)).digest('hex');
           if (prints.get(st.size).includes(h)) { made.delete(p); continue; } // a copy of something received
         }
-        made.set(p, { t: Date.now(), how: 'command' }); added++;
+        made.set(p, { t: Date.now(), how: 'command' }); added++; if (files.length < 50) files.push(p);
       } catch { /* gone */ }
     }
   };
   await walk(dir, 0);
   if (added) save();
-  return added;
+  return { added, files }; // the files a turn's commands made or changed (the app shows the documents among them)
 }
 
 module.exports = { note, noteUpload, noteUserEdit, isMade, scan, real, mtime };

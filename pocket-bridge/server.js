@@ -55,7 +55,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.57.1';
+const VERSION = '0.58.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -160,7 +160,7 @@ class Session {
     // Not root: "skip all permission checks" can be chosen later in the session too.
     if (asUser || !BRIDGE_IS_ROOT) args.push('--allow-dangerously-skip-permissions');
     // How to look at the app screen (fw-inspect), and for a user account what it cannot do.
-    args.push('--append-system-prompt', (asUser ? I18n.tr(USER_NOTE) + '\n\n' : '') + I18n.tr(Inspect.INSPECT_NOTE));
+    args.push('--append-system-prompt', (asUser ? I18n.tr(USER_NOTE) + '\n\n' : '') + I18n.tr(Inspect.INSPECT_NOTE) + '\n\n' + I18n.tr(Inspect.DOC_NOTE));
 
     // File checkpoints: lets the app list Claude's changes and put files back (rewind_files).
     // POCKET_SESSION: commands inherit it, so Stop can find the ones that left the process tree
@@ -409,7 +409,7 @@ class Session {
     }
     if (m.type === 'result') {
       this.status = 'idle';
-      if (this.turnStart && this.cwd) { const since = this.turnStart - 2000; const wrote = this.turnWrites || new Map(); this.turnStart = 0; this.turnWrites = null; Made.scan(this.cwd, since, wrote).catch(() => {}); }
+      if (this.turnStart && this.cwd) { const since = this.turnStart - 2000; const wrote = this.turnWrites || new Map(); this.turnStart = 0; this.turnWrites = null; Made.scan(this.cwd, since, wrote).then((r) => { if (r && r.files.length) this.push({ kind: 'made_files', files: r.files }); }).catch(() => {}); }
       if (this.writes) this.writes.clear(); // Write/Edit whose result never came (stopped)
       this.turns++;
       this.lastResult = { n: this.turns, ok: m.subtype === 'success' && !m.is_error, subtype: m.subtype || null,
@@ -1423,6 +1423,7 @@ Native.init();
 delete process.env.POCKET_SESSION;
 require('./lib/guard').init(); // Claude may not read the bridge token or saved DB passwords
 Inspect.installCli(); // fw-inspect: Claude looks at the app screen while 앱 검사 허용 is on
+Inspect.installDocCli(); // fw-doc: Claude reads HWP/HWPX documents itself
 initRoots().then(() => {
   if (!ROOTS.length) { log('no usable roots in', CONFIG.roots.join(':')); process.exit(1); }
   try { fs.mkdirSync(CONFIG.inbox, { recursive: true }); } catch (e) { log('inbox:', e.message); }

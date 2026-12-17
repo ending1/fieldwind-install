@@ -72,6 +72,36 @@ function installCli() {
   } catch (e) { log('fw-inspect not installed:', e.message); }
 }
 
+// fw-doc: Claude reads HWP/HWPX itself (`fw-doc 공문.hwp` prints the text). lib/hwptext.js with
+// a small main appended; same rules as fw-inspect (a file of the name not written here is left).
+const DOC_MARK = 'fieldwind fw-doc';
+const DOC_MAIN = `
+// ---- main (fw-doc <file.hwp|file.hwpx>)
+(async () => {
+  const f = process.argv[2];
+  if (!f || f === '-h' || f === '--help') { console.error('usage: fw-doc <file.hwp|file.hwpx>   (prints the document text: paragraphs, tables as rows with " | ")'); process.exit(2); }
+  let buf;
+  try { const st = require('fs').statSync(f); if (st.size > 50 * 1024 * 1024) throw new Error('over 50 MB'); buf = require('fs').readFileSync(f); } catch (e) { console.error('fw-doc: ' + f + ': ' + e.message); process.exit(1); }
+  try { const r = await textOf(buf); process.stdout.write(tidy(r.lines).join('\\n') + '\\n'); if (r.truncated) console.error('fw-doc: (text cut at the size limit)'); }
+  catch (e) { console.error('fw-doc: ' + String(e.message || e)); process.exit(1); }
+})();
+`;
+function installDocCli() {
+  const dest = path.join(binDir(), 'fw-doc');
+  try {
+    const src = fs.readFileSync(path.join(__dirname, 'hwptext.js'), 'utf8').replace(/\r\n/g, '\n');
+    const sh = NATIVE ? path.join(TERMUX_PREFIX, 'bin', 'sh') : '/bin/sh';
+    const want = `#!${sh}\n':' //; exec "$(command -v node || echo ${process.execPath})" "$0" "$@"\n// ${DOC_MARK} (written by the bridge; changes are overwritten)\n` + src + DOC_MAIN;
+    let have = null;
+    try { have = fs.readFileSync(dest, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (have === want) return;
+    if (have != null && !have.includes(DOC_MARK)) { log('fw-doc: ' + dest + ' is not ours; left alone'); return; }
+    const tmp = `${dest}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, want, { mode: 0o755 }); fs.chmodSync(tmp, 0o755); fs.renameSync(tmp, dest);
+    log('fw-doc installed in', dest);
+  } catch (e) { log('fw-doc not installed:', e.message); }
+}
+
 async function handle(method, readJson) {
   if (method === 'GET') return state();
   if (method === 'POST') return set(await readJson());
@@ -82,4 +112,6 @@ async function handle(method, readJson) {
 // For Claude's system prompt.
 const INSPECT_NOTE = 'FieldWind 앱 화면(사용자가 이 대화를 보고 있는 휴대폰 앱)을 직접 봐야 하면 fw-inspect 명령을 쓰세요: fw-inspect shot(스크린샷), text, eval, click, type, key, scroll, wait. 웹 페이지(이 폰의 개발 서버 등)는 fw-inspect open <url> (PC 화면은 --pc)로 앱 안 브라우저에 열어 같은 명령으로 확인합니다. 사용법은 fw-inspect help. 사용자가 앱의 설정과 도구 > 앱 검사 허용을 켜야 동작하니, 꺼져 있다고 나오면 켜 달라고 부탁하세요. 앱의 승인 요청 카드(허용·거부 버튼)는 절대 누르지 마세요.';
 
-module.exports = { STATE_FILE, INSPECT_NOTE, handle, installCli, state, set, clear };
+const DOC_NOTE = '한글 문서(.hwp, .hwpx)는 직접 읽을 수 없으니 fw-doc <파일> 명령으로 글자를 꺼내 읽으세요(문단, 표는 칸을 " | "로 이은 줄). 문서보안(DRM)이 걸린 파일은 읽을 수 없다고 알려 주세요.';
+
+module.exports = { STATE_FILE, INSPECT_NOTE, DOC_NOTE, handle, installCli, installDocCli, DOC_MAIN, state, set, clear };

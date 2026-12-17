@@ -805,3 +805,9 @@ body.wide #slash-pop { left: max(14px, calc((100% - 840px) / 2)); right: max(14p
 .pc-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .pc-wait { margin: 6px 12px; padding: 8px 10px; border-radius: 8px; background: var(--warn); color: #1a1200; font-weight: 700; font-size: 15px; }
 .pc-pane-pick { margin: 4px 6px 0 0; }
+.made-card { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line, #333); border-radius: 10px; }
+.made-title { font-weight: 600; margin-bottom: 4px; }
+.made-row { display: flex; gap: 6px; align-items: center; padding: 4px 0; }
+.made-row .main { font-weight: 500; }
+.made-row .sub { font-size: 12px; opacity: .7; }
+.easy-quick { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }

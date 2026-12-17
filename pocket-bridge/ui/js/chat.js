@@ -495,6 +495,11 @@ function onEvent(e) {
     case 'file_reverted':
       sys(`↶ ${baseName(e.path)} ${e.removed ? tr('휴지통으로 옮김 (이 대화에서 새로 만든 파일)') : tr('대화 시작 전 내용으로 되돌림')}`);
       refreshOpenTabs([e.path]); break;
+    case 'made_files': { // documents a turn's commands made (a Write already has its own card)
+      const docs = (e.files || []).filter(isDocFile);
+      if (docs.length && !state.inReplay) { log().append(madeFilesCard(docs)); scrollDown(); }
+      break;
+    }
     case 'restored': {
       setStatus('starting');
       const more = (e.interrupted ? ' ' + tr('하던 작업은 중간에 끊겼으니, 이어서 하려면 메시지를 보내세요.') : '')
