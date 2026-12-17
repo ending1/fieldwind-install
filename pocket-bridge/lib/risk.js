@@ -39,6 +39,15 @@ function permRisk(toolName, input) {
     if (SENSITIVE.test(cmd) && WRITES_IN_SHELL.test(cmd)) return tr('민감한 설정·키 파일 변경');
     return null;
   }
+  // MCP tools that change something outside (Jira, Confluence, mail, repositories ...): by the
+  // operation's name; reads (get, list, search ...) are not.
+  if (/^mcp__/.test(toolName)) {
+    const op = String(toolName).split('__').pop();
+    const name = op === 'executeDestructive' || op === 'executeWrite' ? op + (i.name ? ':' + i.name : '') : op;
+    if (/^(get|list|search|fetch|read|query|lookup|find|describe|show|view|check|executeRead)/i.test(op)) return null;
+    if (/destructive|delete|remove|drop|purge|transition|create|update|edit|write|send|post|publish|add|comment|move|archive|merge|deploy|upload|assign|close|reopen|cancel|approve|invite|share|set|rename|unshare|execute/i.test(op)) return tr('외부 서비스 변경 (MCP: {op})', { op: name });
+    return null;
+  }
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(toolName)) {
     const f = String(i.file_path || i.notebook_path || '');
     if (SENSITIVE.test(f)) return tr('민감한 설정·키 파일 변경');

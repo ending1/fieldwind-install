@@ -129,6 +129,7 @@ module.exports = /*BEGIN*/{
  "개발 도구": "Developer tools",
  "공개 저장소입니다. 대화 기록과 소스가 올라가므로 비공개(private) 저장소만 쓸 수 있습니다.": "This is a public repository. Conversations and sources are uploaded, so only a private repository can be used.",
  "관리자 권한 실행": "Runs with admin rights",
+ "외부 서비스 변경 (MCP: {op})": "Changes an outside service (MCP: {op})",
  "교착 상태(deadlock)로 DB가 트랜잭션 전체를 롤백했습니다": "The database rolled back the whole transaction because of a deadlock",
  "권한·소유자 일괄 변경": "Changes permissions or owners recursively",
  "그 ID로 올라온 세션이 없습니다": "No uploaded session with that ID",

@@ -34,6 +34,7 @@ const FileOps = require('./lib/fileops');
 const Zip = require('./lib/zip');
 const LogView = require('./lib/logview');
 const Vcs = require('./lib/vcs');
+const Guard = require('./lib/guard');
 const Remote = require('./lib/remote');
 const Build = require('./lib/build');
 const History = require('./lib/history');
@@ -51,7 +52,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.47.2';
+const VERSION = '0.48.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -315,6 +316,7 @@ class Session {
     if (!this.alive()) throw new HttpError(409, 'session is not running');
     if (b.action === 'reconnect') await this.controlP({ subtype: 'mcp_reconnect', serverName: b.name }, Models.MCP_RECONNECT_TIMEOUT_MS);
     else await this.controlP({ subtype: 'mcp_toggle', serverName: b.name, enabled: b.action === 'enable' });
+    setTimeout(() => markKeep(this), 2000); // a reconnected server is a new process
     try { return await Models.mcpStatusOf(this); } catch { return { at: Date.now(), sessionId: this.id, servers: null, stale: false }; }
   }
 
@@ -378,6 +380,7 @@ class Session {
     }
 
     if (m.type === 'system' && m.subtype === 'init') {
+      if (!this.keepPids) setTimeout(() => markKeep(this), 1500); // MCP servers are up by now
       this.info = { claudeSessionId: m.session_id, model: m.model, cwd: m.cwd, permissionMode: m.permissionMode, tools: m.tools };
       if (Array.isArray(m.slash_commands)) saveCommands(m.slash_commands);
     }
@@ -426,10 +429,15 @@ class Session {
     this.push(ev);
   }
 
-  answer(requestId, { behavior, message, updatedInput, always }) {
+  answer(requestId, { behavior, message, updatedInput, always, riskAck }) {
     const p = this.pending.get(requestId);
     if (!p) throw new HttpError(404, 'no pending permission request ' + requestId);
     let response;
+    if (behavior === 'allow' && updatedInput && typeof updatedInput === 'object') {
+      // Edited before allowing: judged again on what will really run.
+      const risk = permRisk(p.toolName, updatedInput);
+      if (risk && risk !== p.risk && riskAck !== true) throw new HttpError(409, 'the edited input is risky: ' + risk, { risk });
+    }
     if (behavior === 'allow') {
       response = { behavior: 'allow', updatedInput: updatedInput || p.input };
       if (always != null) response.updatedPermissions = alwaysRules(p, always);
@@ -509,20 +517,48 @@ function descendants(rootPid) {
     } catch { /* process ended while scanning */ }
   }
   const out = [];
-  const walk = (pid) => { for (const c of children.get(pid) || []) { out.push({ pid: c, cmd: info.get(c) || '' }); walk(c); } };
+  const walk = (pid) => { for (const c of children.get(pid) || []) { out.push({ pid: c, ppid: pid, cmd: info.get(c) || '' }); walk(c); } };
   walk(rootPid);
+  return out;
+}
+
+const WRAPPER = /shell-snapshots/; // the shell Claude's Bash tool runs each command in
+
+// MCP servers (and other helpers the CLI starts with itself) are not commands: what runs when the
+// session starts, or right after an MCP reconnect, is remembered and left alone by Stop, with
+// its children. Without that list (no init seen yet) everything below the CLI counts.
+function markKeep(s) {
+  if (!s.proc || s.status === 'exited') return;
+  const keep = new Set(s.keepPids || []);
+  const underWrapper = new Set();
+  for (const p of descendants(s.proc.pid)) {
+    if (WRAPPER.test(p.cmd) || underWrapper.has(p.ppid)) { underWrapper.add(p.pid); continue; }
+    keep.add(p.pid);
+  }
+  s.keepPids = keep;
+}
+
+// The commands Claude started (not the shell wrappers, not MCP servers).
+function commandProcs(s) {
+  if (!s.proc || s.status === 'exited') return [];
+  const keep = s.keepPids || new Set();
+  const kept = new Set();
+  const out = [];
+  for (const p of descendants(s.proc.pid)) {
+    if (keep.has(p.pid) || kept.has(p.ppid)) { kept.add(p.pid); continue; }
+    out.push(p);
+  }
   return out;
 }
 
 // Commands only: hide the shell wrappers Claude uses to launch them.
 function sessionProcs(s) {
-  if (!s.proc || s.status === 'exited') return [];
-  return descendants(s.proc.pid).filter((p) => p.cmd && !/^(\/bin\/)?(ba)?sh -c source .*shell-snapshots/.test(p.cmd));
+  return commandProcs(s).filter((p) => p.cmd && !WRAPPER.test(p.cmd));
 }
 
 function killProcs(s) {
   if (!s.proc || s.status === 'exited') return 0;
-  const pids = descendants(s.proc.pid).map((p) => p.pid);
+  const pids = commandProcs(s).map((p) => p.pid);
   for (const pid of pids) { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } }
   setTimeout(() => { for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } } }, 2000);
   return pids.length;
@@ -922,6 +958,18 @@ async function handle(req, res) {
   // --- models and plan usage
   if (method === 'GET' && url.pathname === '/api/models') return sendJson(res, 200, { models: Models.MODELS });
   if (method === 'GET' && url.pathname === '/api/commands') return sendJson(res, 200, { commands: COMMANDS });
+  // Claude Code's own files for /memory, /permissions, /hooks, /agents (opened in the editor).
+  if (method === 'GET' && url.pathname === '/api/claude-files') {
+    const cwd = await safePath(url.searchParams.get('cwd') || CONFIG.defaultCwd);
+    const user = path.dirname(Guard.settingsTargets()[0].file); // ~/.claude (or CLAUDE_CONFIG_DIR)
+    const ex = (f) => { try { fs.accessSync(f); return true; } catch { return false; } };
+    const item = (key, file) => ({ key, path: file, exists: ex(file) });
+    return sendJson(res, 200, {
+      memory: [item('project', path.join(cwd, 'CLAUDE.md')), item('local', path.join(cwd, 'CLAUDE.local.md')), item('user', path.join(user, 'CLAUDE.md'))],
+      settings: [item('project', path.join(cwd, '.claude', 'settings.json')), item('local', path.join(cwd, '.claude', 'settings.local.json')), item('user', path.join(user, 'settings.json'))],
+      agents: [item('project', path.join(cwd, '.claude', 'agents')), item('user', path.join(user, 'agents'))],
+    });
+  }
   if (method === 'GET' && url.pathname === '/api/usage') return sendJson(res, 200, await Models.readUsage(url.searchParams.get('session')));
   if (method === 'GET' && url.pathname === '/api/mcp') return sendJson(res, 200, await Models.readMcp(url.searchParams.get('session')));
 

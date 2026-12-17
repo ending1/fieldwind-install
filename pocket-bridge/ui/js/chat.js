@@ -223,6 +223,7 @@ function permDetail(p) {
     case 'Edit': return h('div', null, h('div', { class: 'sys' }, i.file_path), diffView(i.old_string, i.new_string));
     case 'MultiEdit': return h('div', null, h('div', { class: 'sys' }, i.file_path), ...(i.edits || []).map((e) => diffView(e.old_string, e.new_string)));
     case 'Write': return h('div', null, h('div', { class: 'sys' }, i.file_path), h('pre', null, String(i.content || '').split('\n').slice(0, 60).join('\n')));
+    case 'ExitPlanMode': return h('div', { class: 'plan-md' }, renderMarkdown(String(i.plan || '')));
     default: return h('pre', null, JSON.stringify(i, null, 2));
   }
 }
@@ -279,6 +280,26 @@ function editThenAllow(p, field, answer) {
   setTimeout(() => ta.focus(), 60);
 }
 
+// Plan mode: "keep planning" with what to change, sent back to Claude as the reason.
+function planFeedback(answer) {
+  const ta = h('textarea', { class: 'allow-edit', rows: '5', placeholder: tr('예: 3단계는 빼고, 테스트를 먼저 쓰세요') });
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('계속 계획')), h('div', { class: 'sheet-note' }, tr('계획에서 고칠 점을 쓰면 Claude가 계획을 다시 세웁니다.')), ta,
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')),
+      h('button', { class: 'btn primary', onclick: () => { const v = ta.value.trim(); closeSheet(); answer('deny', { message: v ? tr('계획을 고쳐 주세요: ') + v : tr('아직 진행하지 말고 계획을 더 다듬어 주세요.') }); } }, tr('보내기')))];
+  openSheet('fx');
+  setTimeout(() => ta.focus(), 60);
+}
+
+// Edited input that turned risky: always asked (fingerprint when set up, else a plain question).
+async function confirmEdited(risk, what) {
+  if (nativeConfirm && confirmMode() !== 'off') {
+    const r = await confirmUser(tr('위험한 승인') + ' · ' + risk, what);
+    if (r.result === 'ok') return true;
+    if (r.result !== 'none') return false;
+  }
+  return confirm(tr('고친 내용이 위험한 작업입니다: {r}\n\n{w}\n\n이대로 허용할까요?', { r: risk, w: what }));
+}
+
 function addPermCard(p) {
   if (state.permCards.has(p.requestId)) return;
   const answer = async (behavior, extra) => {
@@ -289,8 +310,19 @@ function addPermCard(p) {
       if (!await confirmAllow(why, what)) return;
     }
     for (const b of card.querySelectorAll('button')) b.disabled = true;
-    try { await api('POST', `/api/sessions/${state.sessionId}/permissions/${encodeURIComponent(p.requestId)}`, { behavior, ...extra }); }
-    catch (e) { toast(tr('응답 실패') + ': ' + e.message); for (const b of card.querySelectorAll('button')) b.disabled = false; }
+    const send = (body) => api('POST', `/api/sessions/${state.sessionId}/permissions/${encodeURIComponent(p.requestId)}`, body);
+    try { await send({ behavior, ...extra }); }
+    catch (e) {
+      // Edited into something risky: asked again, on what will really run.
+      if (e.status === 409 && e.body && e.body.risk && extra && extra.updatedInput) {
+        const u = extra.updatedInput;
+        const what = `${p.toolName}: ${String(u.command || u.file_path || '').slice(0, 280)}`;
+        if (await confirmEdited(e.body.risk, what)) {
+          try { await send({ behavior, ...extra, riskAck: true }); return; } catch (e2) { toast(tr('응답 실패') + ': ' + e2.message); }
+        } else toast(tr('허용하지 않았습니다'));
+      } else toast(tr('응답 실패') + ': ' + e.message);
+      for (const b of card.querySelectorAll('button')) b.disabled = false;
+    }
   };
   const actions = h('div', { class: 'actions' });
   // AskUserQuestion: answer by allowing with the chosen options filled in (format not verified yet).
@@ -307,13 +339,18 @@ function addPermCard(p) {
       }
     }
     actions.append(h('button', { class: 'btn ok', onclick: () => answer('allow', { updatedInput: { ...p.input, answers } }) }, tr('답변 보내기')));
+  } else if (p.toolName === 'ExitPlanMode') {
+    // As on the PC: go ahead with edits allowed, go ahead asking for each edit, or keep planning.
+    actions.append(h('button', { class: 'btn ok', onclick: async () => { await answer('allow'); applySetting({ permissionMode: 'acceptEdits' }); } }, tr('진행 · 편집 자동 승인')));
+    actions.append(h('button', { class: 'btn', onclick: () => answer('allow') }, tr('진행 · 편집마다 확인')));
+    actions.append(h('button', { class: 'btn', onclick: () => planFeedback(answer) }, tr('계속 계획 (고칠 점 쓰기)…')));
   } else {
     actions.append(h('button', { class: 'btn ok', onclick: () => answer('allow') }, tr('허용')));
     const field = EDITABLE_INPUT[p.toolName];
     if (field && typeof (p.input || {})[field] === 'string') actions.append(h('button', { class: 'btn', onclick: () => editThenAllow(p, field, answer) }, tr('고쳐서 허용…')));
   }
   // "Allow from now on": the choices open under the buttons.
-  const choices = p.toolName === 'AskUserQuestion' ? [] : alwaysChoices(p);
+  const choices = p.toolName === 'AskUserQuestion' || p.toolName === 'ExitPlanMode' ? [] : alwaysChoices(p);
   const list = h('div', { class: 'always-list hidden' }, ...choices.map((c) => h('button', { class: 'opt-row', onclick: () => answer('allow', { always: { scope: c.scope, index: c.index } }) },
     h('span', { class: 'check' }, '✓'), h('div', { class: 'grow' }, h('div', { class: 'main' }, c.label), c.sub ? h('div', { class: 'sub' }, c.sub) : null))));
   if (choices.length) actions.append(h('button', { class: 'btn', onclick: () => list.classList.toggle('hidden') }, tr('계속 허용…')));
@@ -416,6 +453,7 @@ function onClaude(m, ts) {
   if (m.type === 'system' && m.subtype === 'compact_boundary') {
     const md = m.compact_metadata || {};
     const k = (n) => (n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n));
+    if (md.post_tokens) { state.ctxTokens = md.post_tokens; renderCtx(); }
     sys(tr('대화를 압축했습니다') + (md.pre_tokens && md.post_tokens ? ' (' + tr('{a} → {b} 토큰', { a: k(md.pre_tokens), b: k(md.post_tokens) }) + ')' : '') + (md.trigger === 'auto' ? ' · ' + tr('자동') : ''));
     return;
   }
@@ -423,6 +461,8 @@ function onClaude(m, ts) {
   if (m.type === 'assistant') {
     // After /compact the CLI sends the kept recent messages again, with the same uuid.
     if (m.uuid) { if (state.seenUuids.has(m.uuid)) return; state.seenUuids.add(m.uuid); }
+    const u = m.message.usage; // what this call sent + wrote = how full the context is now
+    if (u && (u.input_tokens || u.cache_read_input_tokens)) { state.ctxTokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0); renderCtx(); }
     for (const c of m.message.content || []) {
       if (c.type === 'text' && c.text.trim()) log().append(h('div', { class: 'msg assistant' }, renderMarkdown(c.text)));
       else if (c.type === 'tool_use') addToolCard(c, ts);
@@ -437,10 +477,35 @@ function onClaude(m, ts) {
   if (m.type === 'result') {
     setStatus('idle');
     const secs = m.duration_ms ? tr('{s}초', { s: (m.duration_ms / 1000).toFixed(1) }) : '';
-    if (m.subtype !== 'success' || m.is_error) sys(tr('오류로 끝남 ({kind})', { kind: m.subtype }) + ' ' + secs, 'err');
-    else sys(tr('완료') + ' · ' + secs);
+    const c = ctxInfo();
+    const extra = (c ? ' · ' + tr('컨텍스트 {k} ({p}%)', { k: c.k, p: c.pct }) : '') + (typeof m.total_cost_usd === 'number' && m.total_cost_usd > 0 ? ' · ' + tr('누적 API 환산 ${c}', { c: m.total_cost_usd.toFixed(2) }) : '');
+    if (m.subtype !== 'success' || m.is_error) sys(tr('오류로 끝남 ({kind})', { kind: m.subtype }) + ' ' + secs + extra, 'err');
+    else sys(tr('완료') + ' · ' + secs + extra);
+    if (c && c.pct >= 70 && !state.compactOffered) {
+      state.compactOffered = true;
+      log().append(h('div', { class: 'sys' }, tr('컨텍스트가 {p}% 찼습니다. 압축하면 앞 대화를 요약해 이어 갑니다.', { p: c.pct }) + ' ',
+        h('button', { class: 'btn small', onclick: () => { $('#input').value = '/compact'; send(); } }, tr('지금 압축 (/compact)'))));
+      scrollDown();
+    }
     fetchUsage(); // a turn just spent some of the plan limit
   }
+}
+
+// How full the context is, from the last main-thread call (1M for [1m] models, else 200k).
+function ctxInfo() {
+  if (!state.ctxTokens) return null;
+  const model = String((state.cur && (state.cur.resolvedModel || state.cur.model)) || '');
+  const limit = /\[1m\]|-1m\b/i.test(model) ? 1e6 : 2e5;
+  const n = state.ctxTokens;
+  return { n, pct: Math.min(100, Math.round((n / limit) * 100)), k: n >= 1000 ? Math.round(n / 1000) + 'k' : String(n) };
+}
+function renderCtx() {
+  const c = ctxInfo();
+  let el = $('#ctx-mini');
+  if (!el) { el = h('span', { id: 'ctx-mini', class: 'ctx-mini' }); $('#session-cwd').after(el); }
+  el.textContent = c ? tr('컨텍스트 {k} · {p}%', { k: c.k, p: c.pct }) : '';
+  el.classList.toggle('warn-text', Boolean(c && c.pct >= 70));
+  if (c && c.pct < 60) state.compactOffered = false;
 }
 
 function setHeader(title, cwd) {
@@ -454,7 +519,7 @@ async function connect(id) {
   state.sessionId = id; store('pocketSession', id);
   if (state.mcp && state.mcp.sessionId !== id) resetMcp();
   state.lastSeq = 0; state.reconnectNoted = false; state.title = null; state.suggestStale = false; setSuggestion(null);
-  state.toolCards.clear(); state.permCards.clear(); state.subSteps.clear(); state.todos = null; state.seenUuids.clear();
+  state.toolCards.clear(); state.permCards.clear(); state.subSteps.clear(); state.todos = null; state.seenUuids.clear(); state.ctxTokens = 0; state.compactOffered = false; renderCtx();
   log().replaceChildren(); updateEmpty();
   $('#btn-changes').classList.remove('hidden'); chg.data = null;
   setHeader(tr('불러오는 중…'), '');
@@ -485,7 +550,7 @@ function startNew(cwd) {
   state.sessionId = null; store('pocketSession', null);
   resetMcp();
   state.cur = null; state.title = null; state.sessionCwd = null; state.suggestStale = false; setSuggestion(null);
-  state.toolCards.clear(); state.permCards.clear(); state.subSteps.clear(); state.todos = null; state.seenUuids.clear();
+  state.toolCards.clear(); state.permCards.clear(); state.subSteps.clear(); state.todos = null; state.seenUuids.clear(); state.ctxTokens = 0; state.compactOffered = false; renderCtx();
   state.newCwd = cwd || state.newCwd || state.info.defaultCwd;
   log().replaceChildren();
   $('#btn-changes').classList.add('hidden'); chg.data = null;

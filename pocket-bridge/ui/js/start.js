@@ -175,11 +175,15 @@ const SLASH_HIDE = new Set(['color', 'config', 'focus', 'heapdump', 'fast', 'eff
   'extra-usage', 'usage-credits', 'rename', 'login', 'logout', 'exit', 'quit', 'resume', 'theme', 'vim', 'terminal-setup',
   'ide', 'permissions', 'hooks', 'memory', 'status', 'statusline', 'doctor', 'bug', 'feedback', 'upgrade', 'privacy-settings',
   'release-notes', 'ultrareview', 'list-agents', 'autocompact', 'skill-doctor', 'advisor']);
+// Hidden CLI commands that open an app screen instead (they are interactive in the terminal).
+const SLASH_APP = {
+  memory: 'CLAUDE.md 편집 (프로젝트·개인)', permissions: '권한 규칙 (settings.json) 편집', hooks: '훅 (settings.json) 편집', agents: '서브에이전트 정의 폴더 열기',
+};
 const slash = { list: [], sel: 0, shown: [] };
 async function loadCommands() { try { const r = await api('GET', '/api/commands'); if (!slash.list.length) slash.list = r.commands || []; } catch { /* none yet */ } }
 function slashMatches(word) {
   const w = word.toLowerCase();
-  const usable = slash.list.filter((c) => !SLASH_HIDE.has(c) && !c.startsWith('_') && !/^workflow-/.test(c));
+  const usable = [...slash.list.filter((c) => !SLASH_HIDE.has(c) && !c.startsWith('_') && !/^workflow-/.test(c)), ...Object.keys(SLASH_APP)];
   const rank = (c) => { const i = SLASH_FIRST.indexOf(c); return i >= 0 ? i : 100 + (c.includes(':') ? 50 : 0); };
   const hits = usable.filter((c) => c.toLowerCase().startsWith(w) || (w.length > 1 && c.toLowerCase().includes(w)));
   return hits.sort((a, b) => (Number(!a.toLowerCase().startsWith(w)) - Number(!b.toLowerCase().startsWith(w))) || rank(a) - rank(b) || a.localeCompare(b)).slice(0, 8);
@@ -193,11 +197,12 @@ function slashUpdate() {
   slash.sel = Math.min(slash.sel, slash.shown.length - 1);
   pop.replaceChildren(...slash.shown.map((c, i) => h('button', { class: 'slash-row' + (i === slash.sel ? ' sel' : ''), role: 'option',
     onmousedown: (e) => e.preventDefault(), onclick: () => slashPick(c) },
-  h('span', { class: 'slash-name' }, '/' + c), SLASH_KO[c] ? h('span', { class: 'slash-desc' }, tr(SLASH_KO[c])) : null)));
+  h('span', { class: 'slash-name' }, '/' + c), SLASH_KO[c] || SLASH_APP[c] ? h('span', { class: 'slash-desc' }, tr(SLASH_KO[c] || SLASH_APP[c]) + (SLASH_APP[c] ? ' · ' + tr('앱 화면') : '')) : null)));
   pop.classList.remove('hidden');
 }
 function slashPick(c) {
   const i = $('#input');
+  if (SLASH_APP[c]) { i.value = ''; $('#slash-pop').classList.add('hidden'); slash.shown = []; autosize(); claudeFilesSheet(c); return; }
   i.value = '/' + c + ' ';
   $('#slash-pop').classList.add('hidden'); slash.shown = [];
   autosize(); i.focus();
@@ -388,3 +393,29 @@ renderKeepOn();
 renderInspect();
 renderConfirmRow();
 start();
+
+// /memory, /permissions, /hooks, /agents: Claude Code's own files, opened in the editor (a missing
+// file is made, empty, first). Changes apply to the next session or turn, as on the PC.
+async function claudeFilesSheet(cmd) {
+  let r;
+  try { r = await api('GET', '/api/claude-files?' + q({ cwd: currentCwd() })); } catch (e) { toast(e.message); return; }
+  const LABEL = { project: '이 프로젝트 (저장소에 올라감)', local: '이 프로젝트, 나만 (올라가지 않음)', user: '내 모든 프로젝트' };
+  const list = cmd === 'memory' ? r.memory : cmd === 'agents' ? r.agents : r.settings;
+  const open = async (it) => {
+    closeSheet();
+    if (cmd === 'agents') { openFiles(true); if (!it.exists) { try { await api('POST', '/api/fs/mkdir', { path: it.path.replace(/\/agents$/, '') }).catch(() => {}); await api('POST', '/api/fs/mkdir', { path: it.path }); } catch (e) { toast(e.message); return; } } openDir(it.path); return; }
+    if (!it.exists) {
+      const dir = it.path.replace(/\/[^/]+$/, '');
+      if (/\/\.claude$/.test(dir)) { try { await api('POST', '/api/fs/mkdir', { path: dir }); } catch { /* already there */ } }
+      const content = cmd === 'memory' ? '' : '{\n  "permissions": { "allow": [], "deny": [] }' + (cmd === 'hooks' ? ',\n  "hooks": {}' : '') + '\n}\n';
+      try { await api('PUT', '/api/fs/write', { path: it.path, content, createOnly: true }); } catch (e) { toast(e.message); return; }
+    }
+    openFiles(true); await openFile(it.path);
+  };
+  fx.view = () => [h('div', { class: 'sheet-title' }, '/' + cmd, h('span', { class: 'muted' }, tr(SLASH_APP[cmd]))),
+    ...list.map((it) => h('button', { class: 'opt-row', onclick: () => open(it) }, h('span', { class: 'check' }, it.exists ? '✎' : '+'),
+      h('div', { class: 'grow' }, h('div', { class: 'main' }, tr(LABEL[it.key] || it.key)), h('div', { class: 'sub mono' }, fxShort(it.path) + (it.exists ? '' : ' · ' + tr('없음: 만들어서 엽니다')))))),
+    h('div', { class: 'sheet-note' }, cmd === 'memory' ? tr('바꾼 내용은 다음 세션부터 읽힙니다.') : cmd === 'agents' ? tr('폴더 안의 .md 파일 하나가 서브에이전트 하나입니다.') : tr('바꾼 규칙은 다음 요청부터 적용됩니다. 이 파일은 Claude가 고치려 하면 위험한 승인으로 묻습니다.')),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
+  openSheet('fx');
+}
