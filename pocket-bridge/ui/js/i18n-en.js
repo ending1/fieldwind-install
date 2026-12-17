@@ -1612,6 +1612,11 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "빌드 폴더는 사본 없이 지워집니다: {l}": "Build folders are removed without copies: {l}",
  "git이 이 worktree의 파일 목록을 주지 못해 지우지 않았습니다. 터미널에서 git status를 확인하세요": "git could not list this worktree's files, so nothing was removed. Check git status in the terminal",
  "휴지통에 남길 사본이 {s} MB입니다(파일 {n}개). 그래도 사본을 남기고 지울까요?": "The copies for the trash take {s} MB ({n} files). Keep them and remove anyway?",
- "사본을 남길 파일이 너무 많아({n}개 넘음) 지우지 않았습니다. 먼저 정리하거나 커밋하세요": "Too many files to keep copies of (over {n}), so nothing was removed. Clean up or commit first"
+ "사본을 남길 파일이 너무 많아({n}개 넘음) 지우지 않았습니다. 먼저 정리하거나 커밋하세요": "Too many files to keep copies of (over {n}), so nothing was removed. Clean up or commit first",
+ "Claude가 마지막 요청에서 고친 파일입니다. 하나씩 보고, 마음에 들지 않으면 맨 아래 \"이 요청 전으로 모두 되돌리기\" 버튼을 누르세요.": "Files Claude changed in the last request. Look at them one by one; if you don't like the result, press \"Put everything back to before this request\" at the bottom.",
+ "사본을 남길 파일이 너무 많습니다({n}개 넘음). 많은 곳:": "Too many files to keep copies of (over {n}). Where most of them are:",
+ "사본 없이 지울 수 있습니다. 이 파일들은 되찾을 수 없습니다. 계속할까요? (아니오: 먼저 정리하거나 커밋)": "You can remove it without copies. These files cannot be brought back. Go on? (No: clean up or commit first)",
+ "정말 사본 없이 지울까요? 위 파일들은 휴지통에도 남지 않습니다.": "Really remove without copies? The files above will not be in the trash either.",
+ "바꿔 넣는 도중 연결이 끊겼습니다. 다시 연결해서 서버의 파일을 모두 원래대로 되돌려 두었습니다. 다시 올릴까요?": "The line dropped while the files were being swapped. FieldWind reconnected and put every server file back as it was. Upload again?"
 }/*END*/);
 translateStatic();

@@ -410,15 +410,21 @@ async function wtDirty(dir) {
   return out;
 }
 // Ignored files go with the worktree even without force (.env, local settings: often the only
-// copy). Build output and dependency folders are left out of the copy. Null when git failed.
-const WT_SKIP = new Set(['target', 'build', 'node_modules', 'dist', 'out', 'bin', 'obj', '.gradle', '__pycache__', '.next', '.nuxt', '.cache', '.venv', 'venv', '.pytest_cache', '.idea', '.vscode']);
+// copy). A build output or dependency folder that git ignores as a whole is left out of the copy;
+// only the ignored entry's own name counts (config/build/.env is still kept). bin, out, .idea and
+// .vscode are copied: they often hold hand-written scripts and run settings. Null when git failed.
+const WT_SKIP = new Set(['target', 'build', 'node_modules', 'dist', 'obj', '.gradle', '__pycache__', '.next', '.nuxt', '.cache', '.venv', 'venv', '.pytest_cache']);
 async function wtIgnored(dir) {
   const r = await run('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'], dir, { ms: 90000 });
   if (r.code) return null;
   const keep = []; const skipped = [];
-  for (const rel of r.out.split('\0').filter(Boolean)) {
+  const all = r.out.split('\0').filter(Boolean);
+  // git also lists a folder that holds only ignored files next to those files: leave it out
+  const inner = (d) => all.some((x) => x !== d && x.startsWith(d));
+  for (const rel of all) {
+    if (rel.endsWith('/') && inner(rel)) continue;
     const clean = rel.replace(/\/$/, '');
-    if (clean.split('/').some((p) => WT_SKIP.has(p))) { skipped.push(clean); continue; }
+    if (rel.endsWith('/') && WT_SKIP.has(path.posix.basename(clean))) { skipped.push(clean); continue; }
     keep.push(path.join(dir, clean));
   }
   return { keep, skipped };
@@ -436,8 +442,15 @@ async function wtSize(paths, maxFiles) {
   return { files, bytes };
 }
 const WT_LIMITS = { files: 2000, bytes: 200 * 1024 * 1024 }; // tests lower them
+// The largest of the paths to keep, by file count (shown when there are too many to copy).
+async function wtBiggest(root, paths, n) {
+  const out = [];
+  for (const p of paths) out.push({ path: path.relative(root, p), ...(await wtSize([p], WT_LIMITS.files)) });
+  return out.sort((a, b) => b.files - a.files).slice(0, n);
+}
 // bigOk: the user saw the size and still wants the copies (over WT_LIMITS.bytes).
-async function worktreeRemove({ root, wt, force, deleteBranch, busy, bigOk } = {}, keep) {
+// noCopy: the user was told there are too many files to copy and chose to remove without copies.
+async function worktreeRemove({ root, wt, force, deleteBranch, busy, bigOk, noCopy } = {}, keep) {
   const { list, main } = await worktreeRepo(root);
   const t = list.find((x) => x.path === wt);
   if (!t) throw new HttpError(404, 'no such worktree: ' + wt);
@@ -455,8 +468,9 @@ async function worktreeRemove({ root, wt, force, deleteBranch, busy, bigOk } = {
   }
   const toKeep = [...(force ? dirty : []), ...ign.keep];
   const size = await wtSize(toKeep, WT_LIMITS.files);
-  if (size.files > WT_LIMITS.files) throw new HttpError(409, 'too many files to keep a copy of (over ' + WT_LIMITS.files + ')', { tooMany: size.files });
-  if (size.bytes > WT_LIMITS.bytes && !bigOk) throw new HttpError(409, 'the copies would take ' + Math.round(size.bytes / 1048576) + ' MB', { tooBig: size.bytes, files: size.files });
+  if (size.files > WT_LIMITS.files && !noCopy) throw new HttpError(409, 'too many files to keep a copy of (over ' + WT_LIMITS.files + ')', { tooMany: size.files, biggest: await wtBiggest(t.path, toKeep, 5) });
+  if (size.files > WT_LIMITS.files) toKeep.length = 0; // removed without copies, as asked
+  if (size.bytes > WT_LIMITS.bytes && !bigOk && !noCopy) throw new HttpError(409, 'the copies would take ' + Math.round(size.bytes / 1048576) + ' MB', { tooBig: size.bytes, files: size.files });
   // Copies first: a copy that fails stops the removal, nothing is lost.
   const kept = [];
   for (const f of toKeep) {

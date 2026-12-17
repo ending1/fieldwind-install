@@ -18,8 +18,17 @@ function setEasy(on) {
 async function easyAutoFallback() {
   if (state.easyFellBack) return;
   state.easyFellBack = true;
-  await applySetting({ permissionMode: 'acceptEdits' });
+  const ok = await applySetting({ permissionMode: 'acceptEdits' });
   sys(tr('"자동" 모드를 쓸 수 없어 "편집 자동 승인"으로 바꿨습니다. 파일 저장은 바로 하고, 프로그램 실행 전에는 물어봅니다.'));
+  // A file save asked before the switch (the CLI asked in its fallback mode): answered as
+  // "편집 자동 승인" would have, when it is inside the work folder and nothing looks risky.
+  const cwd = String(state.sessionCwd || '').replace(/\/$/, '');
+  if (ok !== false && cwd) for (const [rid, card] of state.permCards) {
+    const p = card.perm; const i = (p && p.input) || {};
+    const f = String(i.file_path || i.notebook_path || '');
+    if (!p || p.risk || !['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(p.toolName) || !f.startsWith(cwd + '/') || f.split('/').includes('..')) continue;
+    api('POST', `/api/sessions/${state.sessionId}/permissions/${encodeURIComponent(rid)}`, { behavior: 'allow' }).catch(() => {});
+  }
 }
 
 function renderEasyRow() {

@@ -286,10 +286,10 @@ async function worktreesSheet(dir) {
   const remove = async (w) => {
     const delBranch = w.branch && w.branch !== r.mainBranch && confirm(tr("브랜치 '{b}'도 지울까요? (main에 합쳐지지 않은 커밋이 있으면 지우지 않고 남깁니다)", { b: w.branch }));
     if (!confirm(tr('worktree를 지울까요? 폴더가 없어집니다.') + '\n\n' + w.path + (w.dirty ? '\n\n' + tr('커밋 안 한 파일 {n}개', { n: w.dirty }) : ''))) return;
-    let force = false; let bigOk = false;
+    let force = false; let bigOk = false; let noCopy = false;
     for (;;) {
       try {
-        const x = await api('POST', '/api/vcs/worktree-remove', { root: r.root, wt: w.path, force, bigOk, deleteBranch: delBranch });
+        const x = await api('POST', '/api/vcs/worktree-remove', { root: r.root, wt: w.path, force, bigOk, noCopy, deleteBranch: delBranch });
         toast(tr('지웠습니다') + (x.branch && x.branch.removed ? ' · ' + tr('브랜치도 지움') : '') + (x.trashed ? ' · ' + tr('파일 {n}개는 휴지통에 사본', { n: x.trashed }) : ''));
         // the branch has commits not in main: kept; dropping them is a separate, explicit choice
         if (x.branch && x.branch.kept && confirm(tr("브랜치 '{b}'는 남겼습니다: main에 없는 커밋 {n}개가 있습니다. 이 커밋까지 버리고 브랜치를 지울까요? 되돌리기 어렵습니다.", { b: x.branch.name, n: x.branch.unmerged == null ? '?' : x.branch.unmerged }))) {
@@ -309,7 +309,13 @@ async function worktreesSheet(dir) {
         if (e.body && e.body.statusFailed) { toast(tr('git이 이 worktree의 파일 목록을 주지 못해 지우지 않았습니다. 터미널에서 git status를 확인하세요')); return; }
         if (!bigOk && e.body && e.body.tooBig && confirm(tr('휴지통에 남길 사본이 {s} MB입니다(파일 {n}개). 그래도 사본을 남기고 지울까요?', { s: Math.round(e.body.tooBig / 1048576), n: e.body.files }))) { bigOk = true; continue; }
         if (e.body && e.body.tooBig) return;
-        if (e.body && e.body.tooMany) { toast(tr('사본을 남길 파일이 너무 많아({n}개 넘음) 지우지 않았습니다. 먼저 정리하거나 커밋하세요', { n: e.body.tooMany - 1 })); return; }
+        if (!noCopy && e.body && e.body.tooMany) {
+          // too many to copy: say where they are; removing without copies takes two yeses
+          const big = (e.body.biggest || []).map((b) => b.path + ' (' + (b.files > 2000 ? '2000+' : b.files) + ')').join('\n');
+          if (confirm(tr('사본을 남길 파일이 너무 많습니다({n}개 넘음). 많은 곳:', { n: e.body.tooMany - 1 }) + '\n' + big + '\n\n' + tr('사본 없이 지울 수 있습니다. 이 파일들은 되찾을 수 없습니다. 계속할까요? (아니오: 먼저 정리하거나 커밋)'))
+            && confirm(tr('정말 사본 없이 지울까요? 위 파일들은 휴지통에도 남지 않습니다.'))) { noCopy = true; continue; }
+          return;
+        }
         toast(e.message); return;
       }
     }

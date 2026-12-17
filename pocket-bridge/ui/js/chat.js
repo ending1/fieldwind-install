@@ -439,7 +439,7 @@ function addPermCard(p) {
     easy ? h('details', { class: 'detail easy-detail', ...(p.risk || (p.toolName === 'Bash' && easyCompound((p.input || {}).command)) ? { open: '' } : {}) }, h('summary', null, tr('자세히 보기')), permDetail(p)) : h('div', { class: 'detail' }, permDetail(p)), actions, choices.length ? list : null);
   // Keyboard (wide screens): Y allows, N denies the oldest open request.
   // AskUserQuestion needs a choice first, so Y does not answer it.
-  card.answer = answer; card.simple = p.toolName !== 'AskUserQuestion'; card.toolUseId = p.toolUseId;
+  card.answer = answer; card.simple = p.toolName !== 'AskUserQuestion'; card.toolUseId = p.toolUseId; card.perm = p;
   if (card.simple) for (const [b, k] of [[actions.querySelector('.btn.ok'), 'Y'], [actions.querySelector('.btn.danger'), 'N']]) b.append(h('span', { class: 'kbd wide-only' }, k));
   state.permCards.set(p.requestId, card);
   log().append(card);

@@ -663,7 +663,7 @@ function changesSheet() {
   else {
     // easy mode: what to do, before the list (the rest of the note stays below)
     if (easyOn()) out.push(h('div', { class: 'sheet-note' }, d.last
-      ? tr('Claude가 마지막 요청에서 고친 파일입니다. 하나씩 보고, 마음에 들지 않으면 맨 아래 빨간 버튼으로 이 요청 전으로 돌리세요.')
+      ? tr('Claude가 마지막 요청에서 고친 파일입니다. 하나씩 보고, 마음에 들지 않으면 맨 아래 "이 요청 전으로 모두 되돌리기" 버튼을 누르세요.')
       : tr('Claude가 이 대화에서 고친 파일입니다. 하나씩 보고, 파일마다 "되돌리기"로 고치기 전으로 돌릴 수 있습니다.')));
     out.push(h('button', { class: 'btn primary chg-review', onclick: () => { closeSheet(); reviewChanges(d.files, 0, d.last); } }, tr('차례로 검토 ({n}개)', { n: d.files.length })));
     // The CLI counts lines for the rewind (what going back would add/remove): the other way round for "Claude changed".

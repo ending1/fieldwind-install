@@ -295,6 +295,7 @@ async function rmUploadSheet(localOrList, opts = {}) {
       }
       if (e.body && e.body.perm) { toast(tr('이 서버 폴더에는 접속 계정으로 쓸 수 없습니다. root·tomcat 소유 폴더는 터미널에서 sudo로 하세요')); return; }
       if (e.body && e.body.uploadFailed && e.body.restored === false) { alert(tr('올리지 못했고, 아래 파일은 원래대로 되돌리지 못했습니다. 서버의 백업에서 직접 되돌리세요.') + '\n\n' + (e.body.files || []).join('\n') + (e.body.backup ? '\n\n' + tr('백업') + ': ' + e.body.backup : '') + '\n\n' + e.message); return; }
+      if (e.body && e.body.uploadFailed && e.body.network) { if (confirm(tr('바꿔 넣는 도중 연결이 끊겼습니다. 다시 연결해서 서버의 파일을 모두 원래대로 되돌려 두었습니다. 다시 올릴까요?'))) go(allowBeside); return; }
       if (e.body && e.body.uploadFailed) { toast(tr('올리지 못해 서버의 파일을 모두 원래대로 되돌려 두었습니다') + ': ' + e.message); return; }
       rmError(e, sel.value, () => go(allowBeside));
     }

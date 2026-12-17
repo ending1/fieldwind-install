@@ -300,12 +300,13 @@ async function sftp(h, lines, ms = RUN_MS) {
       throw new HttpError(legacy ? 502 : 401, msg, legacy ? { legacy: true } : { auth: true, password: PASSWORDS.has(h.name) });
     }
     if (/Permission denied/i.test(msg)) throw new HttpError(403, msg, { perm: true });
+    // the line dropped (checked before "Failure": a cut batch prints both)
+    if (/Could not resolve|Connection (refused|timed out|closed)|closed by remote host|Network is unreachable|timed out|Broken pipe|Connection reset/i.test(msg)) throw new HttpError(502, msg, { network: true });
     if (/No space left|Disk quota|quota exceeded/i.test(all)) throw new HttpError(507, msg, { diskFull: true });
     // SSH_FX_FAILURE: often a full disk, but also other refusals: "may be" only
     if (/Couldn't write to remote file|write remote .*: Failure|: Failure$/im.test(all)) throw new HttpError(507, msg, { diskFull: true, maybe: true });
     if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(msg)) throw new HttpError(502, msg, { hostKey: true });
     if (/No such file|not found/i.test(msg)) throw new HttpError(404, msg);
-    if (/Could not resolve|Connection (refused|timed out|closed by)|Network is unreachable|timed out|Broken pipe|Connection reset/i.test(msg)) throw new HttpError(502, msg, { network: true });
     throw new HttpError(500, msg);
   }
   return out;
@@ -675,8 +676,11 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
   try { await sftp(h, items.map((it) => ['-chmod', it.mode, R(it.temp)])); } catch { /* shown below */ }
 
   // every file back as it was; returns the ones that are not
+  // A dropped line is tried again for a few seconds before giving up.
+  const listRetry = async () => { for (let i = 0; ; i++) { try { return await listAll(); } catch (e) { if (i >= 3 || !(e.extra && e.extra.network)) throw e; await new Promise((r) => setTimeout(r, 2000)); } } };
   const rollback = async (bakOf) => {
-    const now = await listAll().catch(() => new Map());
+    const now = await listRetry().catch(() => null);
+    if (!now) return items.filter((it) => it.had);
     const lines = [];
     for (const it of items) {
       const cur = at(now, it.d, it.name); const tmp = at(now, it.d, '.' + it.name + '.fw-part'); const bak = bakOf(it);
@@ -684,11 +688,13 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
       // a new file in place goes back to its temporary name (another way may be tried with it)
       if (!it.had) { if (swapped) lines.push(['-rename', R(it.rpath), R(it.temp)]); continue; }
       if (!cur) lines.push(['-rename', R(bak), R(it.rpath)]); // moved away, not swapped
-      else if (swapped) lines.push(['-rename', R(it.rpath), R(it.temp)], ['-rename', R(bak), R(it.rpath)]); // new one in place
-      else if (bak.startsWith('/') && at(now, it.d, path.posix.basename(bak))) lines.push(['-rm', R(bak)]); // only linked: the old one is still in place
+      // new one in place: kept as the temp (a link), the old one renamed straight over it, so
+      // the file is never missing
+      else if (swapped) lines.push(['-ln', R(it.rpath), R(it.temp)], ['-rename', R(bak), R(it.rpath)]);
+      else lines.push(['-rm', R(bak)]); // not swapped: the old one is still in place (a link to it goes)
     }
     if (lines.length) await sftp(h, lines).catch(() => {});
-    const after = await listAll().catch(() => null);
+    const after = await listRetry().catch(() => null);
     if (!after) return items.filter((it) => it.had);
     return items.filter((it) => { const e = at(after, it.d, it.name); return it.had ? !e || e.size !== it.had.size || e.mtime !== it.had.mtime : Boolean(e); });
   };
@@ -700,12 +706,32 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
   for (const it of items) if (it.had) it.homeBak = '.fw-backup/' + flat(it.rpath) + '.' + t + '.bak';
   let where = 'home'; let oldRemoved = 0;
   const remembered = Boolean(h.deployBeside);
+  // Each old file is first hard-linked as its backup, then the temp renamed over it: at no
+  // moment is the file missing (a WAS watching the folder, or a line cut halfway, never sees a
+  // gap). Links first, renames after, so the files change as close together as they can.
+  // Servers without hard links (no hardlink@openssh.com): the old file is moved, then the temp.
+  const swapLines = (bakOf, how) => [
+    ...items.filter((it) => it.had).map((it) => (how === 'link' ? ['ln', R(it.rpath), R(bakOf(it))] : ['rename', R(it.rpath), R(bakOf(it))])),
+    ...(how === 'link' ? items.map((it) => ['rename', R(it.temp), R(it.rpath)]) : []),
+  ];
+  const moveLines = (bakOf) => { const out = []; for (const it of items) { if (it.had) out.push(['rename', R(it.rpath), R(bakOf(it))]); out.push(['rename', R(it.temp), R(it.rpath)]); } return out; };
+  const noLinks = (e) => /does not support|hardlink/i.test(e.message || '');
+  const lineDropped = async (e, bakOf) => {
+    const left = await rollback(bakOf);
+    if (left.length) throw notBack(left, e);
+    await dropTemps();
+    return new HttpError(502, 'the line dropped during the swap; every file is as it was before: ' + e.message, { network: true, uploadFailed: true, restored: true });
+  };
   try {
     if (remembered && !allowBeside) throw new HttpError(507, 'beside chosen for this server');
-    const lines = [['-mkdir', R('.fw-backup')]];
-    for (const it of items) { if (it.had) lines.push(['rename', R(it.rpath), R(it.homeBak)]); lines.push(['rename', R(it.temp), R(it.rpath)]); }
-    await sftp(h, lines);
+    try { await sftp(h, [['-mkdir', R('.fw-backup')], ...(items.some((it) => it.had) ? swapLines((it) => it.homeBak, 'link') : items.map((it) => ['rename', R(it.temp), R(it.rpath)]))]); } catch (e) {
+      if (!noLinks(e)) throw e;
+      const left = await rollback((it) => it.homeBak);
+      if (left.length) throw notBack(left, e);
+      await sftp(h, [['-mkdir', R('.fw-backup')], ...moveLines((it) => it.homeBak)]);
+    }
   } catch (e) {
+    if (e.extra && e.extra.network) throw await lineDropped(e, (it) => it.homeBak);
     if (e.status !== 507 || !remembered) {
       const left = await rollback((it) => it.homeBak);
       if (left.length) throw notBack(left, e);
@@ -720,9 +746,9 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
     if (!allowBeside && !remembered) throw new HttpError(409, 'no backup in the home: ' + e.message, { backupFallback: items.filter((it) => it.had).map((it) => it.besideBak).slice(0, 5).join(', ') + (items.filter((it) => it.had).length > 5 ? ' …' : ''), reason: e.message, tempsKept: true });
     let done = false; let last = e;
     for (const how of ['link', 'move']) {
-      const lines = [];
-      for (const it of items) { if (it.had) lines.push(how === 'link' ? ['ln', R(it.rpath), R(it.besideBak)] : ['rename', R(it.rpath), R(it.besideBak)]); lines.push(['rename', R(it.temp), R(it.rpath)]); }
+      const lines = how === 'link' ? swapLines((it) => it.besideBak, 'link') : moveLines((it) => it.besideBak);
       try { await sftp(h, lines); done = true; break; } catch (e2) {
+        if (e2.extra && e2.extra.network) throw await lineDropped(e2, (it) => it.besideBak);
         last = e2;
         const left = await rollback((it) => it.besideBak);
         if (left.length) throw notBack(left, e2);
