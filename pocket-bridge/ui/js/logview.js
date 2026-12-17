@@ -22,7 +22,11 @@ function logView(t, sizeText) {
     h('button', { class: 'btn small', onclick: () => more() }, tr('↑ 앞쪽 더')),
     h('button', { class: 'btn small', onclick: () => loadAt(-LOG_CHUNK) }, tr('끝')),
     followBtn, status);
-  const findBar = h('div', { class: 'log-find' }, qIn, h('button', { class: 'btn small', onclick: () => find() }, tr('찾기')));
+  const rx = h('input', { type: 'checkbox' });
+  const findBar = h('div', { class: 'log-find' }, qIn,
+    h('label', { class: 'log-rx', title: tr('정규식') }, rx, ' .*'),
+    h('button', { class: 'btn small', onclick: () => find() }, tr('찾기')),
+    h('button', { class: 'btn small', title: tr('ERROR, FATAL, Exception 줄만'), onclick: () => { qIn.value = 'ERROR|FATAL|SEVERE|Exception'; rx.checked = true; find(); } }, tr('오류만')));
   const body = h('div', { class: 'log-body' }, pre);
   t.el.replaceChildren(h('div', { class: 'log-view' }, bar, findBar, hitsBox, body));
 
@@ -102,7 +106,7 @@ function logView(t, sizeText) {
     const s = qIn.value.trim(); if (!s) { hitsBox.classList.add('hidden'); return; }
     hitsBox.classList.remove('hidden'); hitsBox.replaceChildren(h('div', { class: 'muted' }, tr('찾는 중…')));
     try {
-      const r = await api('GET', '/api/fs/grep?' + q({ path: t.path, q: s, max: 500 }));
+      const r = await api('GET', '/api/fs/grep?' + q({ path: t.path, q: s, max: 500, regex: rx.checked ? 1 : 0 }));
       hitsBox.replaceChildren(
         h('div', { class: 'log-hits-head' }, h('span', { class: 'grow' }, tr('{n}줄', { n: r.hits.length }) + (r.partial ? ' ' + tr('(일부만)') : '')),
           h('button', { class: 'btn small', onclick: () => hitsBox.classList.add('hidden') }, '✕')),
@@ -115,7 +119,7 @@ function logView(t, sizeText) {
     setFollow(false);
     loadAt(Math.max(0, hit.offset - 64 * 1024), () => {
       const want = hit.text.slice(0, 80);
-      const el = [...pre.children].find((d) => d.textContent.startsWith(want)) || [...pre.children].find((d) => d.textContent.toLowerCase().includes(s.toLowerCase()));
+      const el = [...pre.children].find((d) => d.textContent.startsWith(want)) || (!rx.checked && [...pre.children].find((d) => d.textContent.toLowerCase().includes(s.toLowerCase())));
       if (el) { el.classList.add('hit'); el.scrollIntoView({ block: 'center' }); }
     });
   }

@@ -2,6 +2,11 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ "ERROR, FATAL, Exception 줄만": "Only ERROR, FATAL and Exception lines",
+ "섞임": "mixed",
+ "오류만": "Errors only",
+ "줄바꿈 다름: {a} → {b} (커밋하면 줄 전체가 바뀐 것으로 올라갑니다)": "line ends differ: {a} → {b} (a commit would change every line)",
+ "줄바꿈(CRLF와 LF)이 섞인 파일입니다. 저장하면 많은 쪽({eol})으로 맞춰집니다": "This file mixes CRLF and LF line ends. Saving makes them all {eol} (the more common one)",
  "버전 관리": "Version control",
  "{n}개 파일을 커밋할까요?\n\n{msg}": "Commit {n} files?\n\n{msg}",
  "(메시지 없음)": "(no message)",

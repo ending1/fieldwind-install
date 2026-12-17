@@ -73,7 +73,8 @@ function parseSvnStatus(out, root) {
   const files = [];
   for (const line of out.split('\n')) {
     if (line.length < 9 || /^(Performing|Summary|---)/.test(line)) continue;
-    const c = line[0]; const rel = line.slice(8).trim();
+    let c = line[0]; const rel = line.slice(8).trim();
+    if (c === ' ' && line[1] === 'M') c = 'M'; // only the properties changed (svn:keywords, svn:eol-style ...)
     if (!rel || c === ' ' || c === 'X') continue;
     const code = { M: 'M', A: 'A', D: 'D', '?': '?', '!': '!', C: 'C', R: 'R', '~': '!' }[c];
     if (!code) continue;

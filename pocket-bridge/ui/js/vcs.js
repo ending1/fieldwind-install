@@ -98,14 +98,16 @@ async function vcsDiff(f) {
   await openFile(f.path);
   const t = tabFor(f.path);
   if (!t || !t.ed) return;
-  showDiff(t, base.text, t.ed.getText(), (base.exists ? (base.kind === 'svn' ? 'BASE' : 'HEAD') : tr('새 파일')) + ' → ' + tr('지금'));
+  showDiff(t, base.text, t.ed.getText(), (base.exists ? (base.kind === 'svn' ? 'BASE' : 'HEAD') : tr('새 파일')) + ' → ' + tr('지금'),
+    { eols: base.exists && base.text.includes('\n') ? [eolOf(base.text), { eol: t.eol, mixed: t.eolMixed }] : null });
 }
 
 // From the editor menu: this file against the repository.
 async function vcsCompareTab(t) {
   try {
     const base = await api('GET', '/api/vcs/base?' + q({ path: t.path }));
-    showDiff(t, base.text, t.ed.getText(), (base.exists ? (base.kind === 'svn' ? 'BASE' : 'HEAD') : tr('새 파일')) + ' → ' + tr('지금'));
+    showDiff(t, base.text, t.ed.getText(), (base.exists ? (base.kind === 'svn' ? 'BASE' : 'HEAD') : tr('새 파일')) + ' → ' + tr('지금'),
+      { eols: base.exists && base.text.includes('\n') ? [eolOf(base.text), { eol: t.eol, mixed: t.eolMixed }] : null });
   } catch (e) { toast(e.body && e.body.noVcs ? tr('SVN이나 git 작업 사본이 아닙니다 (.svn, .git 폴더가 없음)') : e.message); }
 }
 
@@ -119,7 +121,8 @@ async function vcsCommit(t, st, reload) {
   const files = [...t.vcsSel];
   const unsaved = state.tabs.filter((x) => x.dirty && files.includes(x.path));
   if (unsaved.length && !confirm(tr('저장하지 않은 편집이 있는 파일이 {n}개 있습니다. 저장된 내용으로 커밋할까요?', { n: unsaved.length }))) return;
-  if (!confirm(tr('{n}개 파일을 커밋할까요?\n\n{msg}', { n: files.length, msg: message }))) return;
+  const names = files.map((f) => f.slice(st.root.length + 1));
+  if (!confirm(tr('{n}개 파일을 커밋할까요?\n\n{msg}', { n: files.length, msg: message }) + '\n\n' + names.slice(0, 15).join('\n') + (names.length > 15 ? '\n…' : ''))) return;
   try {
     const r = await api('POST', '/api/vcs/commit', { root: st.root, files, message });
     t.vcsMsg.value = ''; t.vcsTouched = false; t.vcsSel.clear();

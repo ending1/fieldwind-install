@@ -333,8 +333,8 @@ async function loadTab(t, size) {
     }
     // CodeMirror keeps lines with \n only: remember CRLF files and write CRLF back (a whole-file
     // line-ending change would show up as every line changed in SVN/git).
-    t.eol = /\r\n/.test(text) ? '\r\n' : '\n';
-    if (t.eol === '\r\n') text = text.replace(/\r\n/g, '\n');
+    const eo = eolOf(text); t.eol = eo.eol; t.eolMixed = eo.mixed;
+    text = text.replace(/\r\n/g, '\n');
     t.kind = 'text'; t.path = f.path; t.content = text; t.hash = f.hash; t.mtime = f.mtime;
     const host = h('div', { class: 'ed-host' });
     show(host);
@@ -390,6 +390,7 @@ function onEdited(t) {
 function toggleEdit() {
   const t = activeTab(); if (!t || !t.ed) return;
   if (t.legacy && t.legacy !== 'EUC-KR' && !t.editing) { toast(tr('{enc} 파일은 여기서 편집할 수 없습니다 (UTF-8만)', { enc: t.legacy })); return; }
+  if (t.eolMixed && !t.editing && !t.eolNoted) { t.eolNoted = true; toast(tr('줄바꿈(CRLF와 LF)이 섞인 파일입니다. 저장하면 많은 쪽({eol})으로 맞춰집니다', { eol: t.eol === '\r\n' ? 'CRLF' : 'LF' })); }
   if (t.legacy === 'EUC-KR' && !t.editing && !t.legacyNoted) { t.legacyNoted = true; toast(tr('EUC-KR 파일입니다. 저장할 때도 EUC-KR로 저장합니다')); }
   if (t.showingDiff) toggleDiff(t);
   t.editing = !t.editing;
@@ -402,7 +403,7 @@ function toggleEdit() {
 // Puts disk content into the editor (not dirty), keeping the place on screen.
 function takeDisk(t, d) {
   const pos = t.ed.scrollPos();
-  t.eol = /\r\n/.test(d.content) ? '\r\n' : '\n';
+  const eo = eolOf(d.content); t.eol = eo.eol; t.eolMixed = eo.mixed;
   const text = d.content.replace(/\r\n/g, '\n');
   t.content = text; t.hash = d.hash; t.mtime = d.mtime;
   t.ed.setText(text); t.dirty = false; t.disk = null;
@@ -490,11 +491,16 @@ async function checkTab(t) {
 }
 
 // Diff inside a text tab (replaces the editor until closed).
-function showDiff(t, original, modified, title) {
+// opts.eols: [line end of the original, of the modified] as on disk: a difference is shown,
+// since the view itself compares lines only (and would say "no difference").
+function showDiff(t, original, modified, title, opts = {}) {
   if (t.diff) { t.diff.destroy(); t.diff = null; }
   original = String(original).replace(/\r\n/g, '\n'); modified = String(modified).replace(/\r\n/g, '\n'); // line ends are kept on save
   const host = h('div', { class: 'ed-host diff-host' });
-  const head = h('div', { class: 'diff-title' }, title + (original === modified ? ' · ' + tr('차이 없음') : ''));
+  const name = (e) => (e.mixed ? tr('섞임') : e.eol === '\r\n' ? 'CRLF' : 'LF');
+  const eolWarn = opts.eols && opts.eols[0] && opts.eols[1] && name(opts.eols[0]) !== name(opts.eols[1])
+    ? ' · ⚠ ' + tr('줄바꿈 다름: {a} → {b} (커밋하면 줄 전체가 바뀐 것으로 올라갑니다)', { a: name(opts.eols[0]), b: name(opts.eols[1]) }) : '';
+  const head = h('div', { class: 'diff-title' + (eolWarn ? ' warn' : '') }, title + (original === modified ? ' · ' + tr('차이 없음') : '') + eolWarn);
   const wrapEl = h('div', { class: 'diff-wrap' }, head, host);
   t.el.firstChild.classList.add('hidden');
   t.el.append(wrapEl);
@@ -1023,6 +1029,8 @@ setEdFont(edFont());
 function edKeysWanted() { const v = load('pocketEdKeys'); return v ? v === '1' : matchMedia('(pointer: coarse)').matches; }
 
 const ED_KEYS = [
+  [() => tr('저장'), () => saveTab(activeTab())], [() => tr('찾기'), (e) => e.toggleSearch()],
+  ['Esc', (e) => e.view && e.view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
   ['Tab', (e) => e.key('tab')], ['⇤', (e) => e.key('untab')], ['//', (e) => e.key('comment')],
   ['←', (e) => e.key('left')], ['→', (e) => e.key('right')], ['↑', (e) => e.key('up')], ['↓', (e) => e.key('down')],
   ['Home', (e) => e.key('home')], ['End', (e) => e.key('end')],
@@ -1032,8 +1040,15 @@ const ED_KEYS = [
   ['↶', (e) => e.undo()], ['↷', (e) => e.redo()],
 ];
 $('#ed-keys').append(...ED_KEYS.map(([label, fn]) => {
-  const b = h('button', { type: 'button', tabindex: '-1' }, label);
+  const b = h('button', { type: 'button', tabindex: '-1' }, typeof label === 'function' ? label() : label);
   b.addEventListener('pointerdown', (ev) => ev.preventDefault()); // keep the editor focused (the keyboard stays up)
   b.addEventListener('click', () => { const t = activeTab(); if (t && t.ed && t.ed.key && t.editing) { fn(t.ed); renderBar(); } });
   return b;
 }));
+
+// Line ends of a text: the more common one, and whether both are there.
+function eolOf(text) {
+  const crlf = (text.match(/\r\n/g) || []).length;
+  const lf = (text.match(/\n/g) || []).length - crlf;
+  return { eol: crlf > lf ? '\r\n' : '\n', mixed: crlf > 0 && lf > 0 };
+}
