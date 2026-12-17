@@ -301,7 +301,7 @@ async function rmUploadSheet(localOrList, opts = {}) {
   };
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버에 올리기'), h('span', { class: 'muted mono' }, opts.folder ? tr('{f} 폴더째', { f: opts.folder.split('/').pop() }) : locals.length > 1 ? tr('{n}개 파일', { n: locals.length }) : local.split('/').pop())),
     sel, dir,
-    opts.folder ? h('label', { class: 'opt-row' }, changed, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('바뀐 파일만 올리기')), h('div', { class: 'sub' }, tr('서버에 같은 크기의 파일이 이 파일보다 나중에 올라가 있으면 건너뜁니다. 확실하지 않으면 끄세요.')))) : null,
+    opts.folder ? h('label', { class: 'opt-row' }, changed, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('바뀐 파일만 올리기')), h('div', { class: 'sub' }, tr('서버의 파일을 받아 내용이 똑같은 것만 건너뜁니다(시각으로는 판단하지 않습니다). 20MB가 넘는 파일은 늘 올립니다.')))) : null,
     opts.folder ? h('div', { class: 'sheet-note' }, tr('class가 많으면 바꿔 넣는 동안 WAS가 옛 class와 새 class를 섞어 읽을 수 있습니다. 운영 서버는 WAS를 멈추고 올리거나 war로 배포하세요.')) : null,
     h('div', { class: 'sheet-note' }, tr('먼저 숨긴 임시 이름으로 모두 올리고 내용을 맞춰 본 뒤, 한 번의 접속 안에서 같은 이름의 파일을 서버의 ~/.fw-backup으로 옮기고 새 파일로 바꿔 넣습니다. 올리는 동안 서버의 파일은 그대로입니다. 권한은 원래 파일(새 파일은 폴더의 다른 파일)을 따릅니다. WAS 재기동은 터미널에서 ssh -t로 하세요.')),
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: () => go(false) }, tr('올리기')))];

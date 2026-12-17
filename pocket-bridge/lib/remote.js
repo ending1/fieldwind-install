@@ -598,7 +598,10 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
   }
   const dirs = [...new Set(items.map((it) => it.d))];
   let ls;
-  try { ls = await listDirs(h, [...new Set([top, ...dirs])]); } catch (e) { throw e; }
+  // the folders between the chosen one and the files too (for folders the phone no longer has)
+  const between = new Set([top, ...dirs]);
+  if (base) for (const d of dirs) for (let x = path.posix.dirname(d); x.startsWith(top + '/'); x = path.posix.dirname(x)) between.add(x);
+  ls = await listDirs(h, [...between]);
   if (!(ls.get(top) || []).length && !(await statRemote(h, top).catch(() => null))) throw new HttpError(404, 'no such server folder: ' + top);
   const at = (m, d, n) => (m.get(d) || []).find((x) => x.name === n);
   // folders to make (below the chosen one), parents first
@@ -615,11 +618,31 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
   }
   // a folder: files on the server that are not in it (old classes left behind), shown
   const serverOnly = [];
-  if (base) for (const d of dirs) for (const e of ls.get(d) || []) if (!e.dir && !e.link && !e.name.startsWith('.') && !items.some((it) => it.d === d && it.name === e.name)) serverOnly.push(d + '/' + e.name);
-  // only the changed ones: same size and the server copy is not older than this one
+  if (base) for (const d of between) for (const e of ls.get(d) || []) {
+    if (e.link || e.name.startsWith('.')) continue;
+    const full = d + '/' + e.name;
+    if (e.dir) { if (!items.some((it) => it.d === full || it.d.startsWith(full + '/'))) serverOnly.push(full + '/'); } // a whole folder the phone does not have
+    else if (!items.some((it) => it.d === d && it.name === e.name)) serverOnly.push(full);
+  }
+  // only the changed ones: a file is skipped only when the server's copy has the same content
+  // (read back and compared; never by time, as server clocks drift, nor by size alone).
+  // Over 20 MB it is always sent.
   let skipped = 0;
   if (changedOnly) {
-    const keep = items.filter((it) => !(it.had && it.had.size === it.size && it.had.mtime * 1000 + 60000 >= it.lmtime));
+    const same = new Set();
+    const cand = items.filter((it) => it.had && it.had.size === it.size && it.size <= BIG_CHECK);
+    if (cand.length) {
+      const cd = path.join(stateDir(), 'deploy-same-' + process.pid + '-' + Math.random().toString(36).slice(2));
+      try {
+        await fsp.mkdir(cd, { recursive: true, mode: 0o700 });
+        await sftp(h, cand.map((it, i) => ['-get', R(it.rpath), L(path.join(cd, String(i)))]), Math.max(RUN_MS * 2, cand.reduce((n, it) => n + it.size, 0) / 30000));
+        for (let i = 0; i < cand.length; i++) {
+          const got = await fsp.readFile(path.join(cd, String(i))).catch(() => null);
+          if (got && Buffer.compare(got, await fsp.readFile(cand[i].local)) === 0) same.add(cand[i]);
+        }
+      } catch { /* none skipped */ } finally { await fsp.rm(cd, { recursive: true, force: true }); }
+    }
+    const keep = items.filter((it) => !same.has(it));
     skipped = items.length - keep.length;
     items.splice(0, items.length, ...keep);
     if (!items.length) return { ok: true, host: h.name, files: [], skipped, serverOnly: serverOnly.slice(0, 200), serverOnlyCount: serverOnly.length, made: [] };
@@ -707,10 +730,15 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
     if (!done) { await dropTemps(); throw new HttpError(502, 'the new file(s) could not be put in place: ' + last.message, { uploadFailed: true, restored: true }); }
     where = 'beside';
     if (allowBeside && !remembered) setPrefs({ name: h.name, deployBeside: true });
-    // the previous hidden backups of these files go (one each is kept: the one just made)
+    // older hidden backups of these files go: two each are kept (the one just made and the one
+    // before it, so two bad deploys in a row still leave the last good version)
     const now = await listAll().catch(() => new Map());
     const old = [];
-    for (const it of items) if (it.had) { const pre = '.' + it.name + '.fw-'; for (const e of now.get(it.d) || []) { const full = it.d + '/' + e.name; if (!e.dir && e.name.startsWith(pre) && /\.fw-\d{8}-\d{6}\.bak$/.test(e.name) && full !== it.besideBak) old.push(full); } }
+    for (const it of items) if (it.had) {
+      const pre = '.' + it.name + '.fw-';
+      const mine = (now.get(it.d) || []).filter((e) => !e.dir && e.name.startsWith(pre) && /\.fw-\d{8}-\d{6}\.bak$/.test(e.name)).map((e) => it.d + '/' + e.name).filter((x) => x !== it.besideBak).sort().reverse();
+      old.push(...mine.slice(1));
+    }
     if (old.length) await sftp(h, old.map((x) => ['-rm', R(x)])).catch(() => {});
     besideSet(h.name, [...besideList(h.name).filter((x) => !old.includes(x)), ...items.filter((it) => it.had).map((it) => it.besideBak)]);
     oldRemoved = old.length;

@@ -20,7 +20,7 @@ let uploaded = new Set();
 const userEdits = new Map(); // path -> time the user saved it in the app (not Claude's)
 function load() {
   if (made) return;
-  try { const j = JSON.parse(fs.readFileSync(FILE(), 'utf8')); const fix = j.v === 2 ? (p) => p : real; /* records before v2 kept the written paths: once */ made = new Map((j.made || []).map(([p, v]) => [fix(p), typeof v === 'number' ? { t: v, how: 'write' } : v])); uploaded = new Set((j.uploaded || []).map(fix)); } catch { made = new Map(); }
+  try { const j = JSON.parse(fs.readFileSync(FILE(), 'utf8')); const fix = j.v === 2 ? (p) => p : real; /* records before v2 kept the written paths: once */ made = new Map((j.made || []).map(([p, v]) => [fix(p), typeof v === 'number' ? { t: v, how: 'write' } : v])); uploaded = new Set((j.uploaded || []).map(fix)); if (j.v !== 2) save(); /* normalised once, kept */ } catch { made = new Map(); }
 }
 function save() {
   const list = [...made].sort((a, b) => b[1].t - a[1].t).slice(0, MAX);

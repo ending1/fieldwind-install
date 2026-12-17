@@ -179,7 +179,7 @@ const SLASH_HIDE = new Set(['color', 'config', 'focus', 'heapdump', 'fast', 'eff
 const SLASH_APP = {
   memory: 'CLAUDE.md 편집 (프로젝트·개인)', permissions: '권한 규칙 (settings.json) 편집', hooks: '훅 (settings.json) 편집', agents: '서브에이전트 정의 폴더 열기',
 };
-const EASY_SLASH = ['compact', 'clear', 'context', 'usage', 'recap'];
+const EASY_SLASH = ['compact', 'clear', 'usage', 'recap'];
 const slash = { list: [], sel: 0, shown: [] };
 async function loadCommands() { try { const r = await api('GET', '/api/commands'); if (!slash.list.length) slash.list = r.commands || []; } catch { /* none yet */ } }
 function slashMatches(word) {

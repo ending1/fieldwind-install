@@ -660,8 +660,8 @@ function edMoreSheet() {
   return [
     h('div', { class: 'sheet-title' }, tr('편집기')),
     easyOn() ? null : nav ? row(tr('정의로 이동'), wordSub, () => { closeSheet(); goToDefinition(t); }, 'F12') : null,
-    nav ? row(tr('사용처 찾기'), wordSub, () => { closeSheet(); findUses(t); }, 'Shift+F12') : null,
-    nav ? row(tr('프로젝트에서 찾아 바꾸기'), word ? tr('‘{word}’로 시작', { word }) : tr('여러 파일을 한꺼번에'), () => { closeSheet(); replaceFromEditor(t); }, 'Ctrl+Shift+H') : null,
+    nav && !easyOn() ? row(tr('사용처 찾기'), wordSub, () => { closeSheet(); findUses(t); }, 'Shift+F12') : null,
+    nav && !easyOn() ? row(tr('프로젝트에서 찾아 바꾸기'), word ? tr('‘{word}’로 시작', { word }) : tr('여러 파일을 한꺼번에'), () => { closeSheet(); replaceFromEditor(t); }, 'Ctrl+Shift+H') : null,
     !easyOn() && t.ed.setExecLine && debuggable(t.path) ? row(tr('디버그 실행'), dbgLive() ? tr('디버깅 중 · 끝내고 새로 시작') : tr('Python · 줄 번호를 누르면 중단점'), () => { closeSheet(); openDebugStart(t); }) : null,
     row(tr('줄 이동'), null, () => { closeSheet(); if (t.showingDiff) toggleDiff(t); t.ed.gotoLine(); }, 'Ctrl+Alt+G'),
     easyOn() ? null : row(tr('빌드·실행…'), tr('mvn, ant, gradle, npm … 출력의 파일:줄을 누르면 그 줄로'), () => { closeSheet(); openBuildMenu(t.path.replace(/\/[^/]*$/, '')); }),
