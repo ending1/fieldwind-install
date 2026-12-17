@@ -50,7 +50,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.46.0';
+const VERSION = '0.46.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1073,7 +1073,7 @@ async function handle(req, res) {
 
   // --- build and run commands by hand (lib/build.js)
   if (parts[1] === 'build') {
-    if (method === 'GET' && parts[2] === 'suggest') return sendJson(res, 200, { suggestions: Build.suggest(await safePath(url.searchParams.get('path') || CONFIG.defaultCwd)) });
+    if (method === 'GET' && parts[2] === 'suggest') return sendJson(res, 200, { suggestions: Build.suggest(await safePath(url.searchParams.get('path') || CONFIG.defaultCwd)), ...Build.jdks() });
     if (method === 'POST' && parts[2] === 'start') return sendJson(res, 201, await Build.start(await readJson(req)));
     if (method === 'GET' && parts[2] && !parts[3]) return sendJson(res, 200, Build.read(parts[2], url.searchParams.get('since')));
     if (method === 'POST' && parts[2] && parts[3] === 'stop') return sendJson(res, 200, Build.stop(parts[2]));

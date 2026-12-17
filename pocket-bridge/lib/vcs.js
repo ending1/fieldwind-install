@@ -188,25 +188,37 @@ async function vcsUpdate({ root } = {}) {
   }
   const r = await run('svn', ['update', '--non-interactive', '--accept', 'postpone'], w.root, { ms: 180000 });
   if (r.code) fail(r, 'svn update');
-  const items = [];
-  for (const ln of r.out.split('\n')) {
-    const m = ln.match(/^([UGADCE ])([UGC ])[ B]?[ C]?\s+(\S.*)$/);
-    if (!m || /^(Updating|Updated|At revision|Summary|Fetching|Restored)/.test(ln)) continue;
-    const code = m[1] !== ' ' ? m[1] : m[2] !== ' ' ? m[2] : null;
-    if (!code) continue;
-    const rel = path.relative(w.root, path.resolve(w.root, m[3].trim())) || '.';
-    items.push({ code: code === 'E' ? 'U' : code, rel, path: path.resolve(w.root, m[3].trim()) });
-  }
+  const items = parseSvnUpdate(r.out, w.root);
   return { kind: 'svn', out: r.out.trim(), items, conflicts: items.filter((x) => x.code === 'C').length };
 }
 
+function parseSvnUpdate(out, root) {
+  const items = [];
+  for (const ln of out.split('\n')) {
+    // columns: 1 text, 2 properties, 3 lock (B), 4 tree conflict (C); then the path
+    const m = ln.match(/^([UGADCE ])([UGC ])([ B])([ C])\s+(\S.*)$/);
+    if (!m || /^(Updating|Updated|At revision|Summary|Fetching|Restored)/.test(ln)) continue;
+    const code = m[4] === 'C' || m[1] === 'C' || m[2] === 'C' ? 'C' : m[1] !== ' ' ? m[1] : m[2] !== ' ' ? m[2] : null;
+    if (!code) continue;
+    const rel = path.relative(root, path.resolve(root, m[5].trim())) || '.';
+    items.push({ code: code === 'E' ? 'U' : code, rel, path: path.resolve(root, m[5].trim()), tree: m[4] === 'C' });
+  }
+  return items;
+}
+
 // Conflicts: how = mine (my version), theirs (the repository's), working (I fixed the file myself).
-async function vcsResolve({ root, files, how } = {}) {
-  if (!['mine', 'theirs', 'working'].includes(how)) throw new HttpError(400, 'how: mine, theirs or working');
+async function vcsResolve({ root, files, how, force } = {}) {
+  if (!['mine', 'theirs', 'working', 'mine-conflict', 'theirs-conflict'].includes(how)) throw new HttpError(400, 'how: mine, theirs, working, mine-conflict or theirs-conflict');
   const w = await need(root);
-  const rels = (await filesIn(w, files)).map((f) => path.relative(w.root, f));
+  const list = await filesIn(w, files);
+  const rels = list.map((f) => path.relative(w.root, f));
+  if (how === 'working' && !force) { // "I fixed it": not with conflict markers still in the file
+    const left = list.filter((f) => { try { return /^(<{7}|>{7})( |$)/m.test(fs.readFileSync(f, 'latin1')); } catch { return false; } });
+    if (left.length) throw new HttpError(409, 'conflict markers are still in the file', { markers: left.map((f) => path.relative(w.root, f)) });
+  }
+  if (w.kind === 'git' && /-conflict$/.test(how)) how = how.replace('-conflict', ''); // git: whole file per side
   if (w.kind === 'svn') {
-    const accept = { mine: 'mine-full', theirs: 'theirs-full', working: 'working' }[how];
+    const accept = { mine: 'mine-full', theirs: 'theirs-full', working: 'working', 'mine-conflict': 'mine-conflict', 'theirs-conflict': 'theirs-conflict' }[how];
     const r = await run('svn', ['resolve', '--accept', accept, '--non-interactive', ...rels], w.root);
     if (r.code) fail(r, 'svn resolve');
     return { kind: 'svn', out: r.out.trim() };
@@ -232,7 +244,14 @@ async function vcsRevision({ root, rev } = {}) {
     const head = lg.out.match(/^r\d+ \| ([^|]*) \| ([^|(]*)/m); if (head) { author = head[1].trim(); date = head[2].trim(); }
     const paths = lg.out.split(/Changed paths:\n/)[1] || '';
     const [plist, ...restMsg] = paths.split(/\n\n/);
-    for (const ln of (plist || '').split('\n')) { const m = ln.match(/^\s+([AMDR]) (.+?)(?: \(from .*\))?$/); if (m) files.push({ code: m[1], rel: m[2] }); }
+    // Changed paths are repository paths (/trunk/src/...): the part under this working copy only.
+    const rurl = (await run('svn', ['info', '--show-item', 'relative-url', '--non-interactive', w.root], w.root)).out.trim().replace(/^\^/, '');
+    const base = decodeURIComponent(rurl || '').replace(/\/$/, '');
+    for (const ln of (plist || '').split('\n')) {
+      const m = ln.match(/^\s+([AMDR]) (.+?)(?: \(from .*\))?$/); if (!m) continue;
+      const inside = !base || m[2] === base || m[2].startsWith(base + '/');
+      files.push({ code: m[1], rel: inside ? m[2].slice(base.length).replace(/^\//, '') : m[2], outside: !inside });
+    }
     msg = restMsg.join('\n\n').replace(/\n-{20,}\s*$/, '').trim();
     const d = await run('svn', ['diff', '-c', n, '--non-interactive', w.root], w.root, { buffer: true });
     if (d.code) fail(d, 'svn diff');
@@ -271,4 +290,4 @@ async function vcsRevert({ root, files } = {}, keep) {
   return { reverted: list.length, kept };
 }
 
-module.exports = { detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, vcsResolve, vcsRevision, parseSvnStatus, parseGitStatus };
+module.exports = { parseSvnUpdate, detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, vcsResolve, vcsRevision, parseSvnStatus, parseGitStatus };

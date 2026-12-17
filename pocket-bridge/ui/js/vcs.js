@@ -179,19 +179,29 @@ async function vcsLog(root) {
 
 // A conflicted file: keep mine, take the repository's, or say I fixed it by hand.
 function vcsConflict(t, st, f, reload) {
-  const go = async (how, what) => {
-    if (!confirm(what)) return;
+  const go = async (how, what, force) => {
+    if (!force && !confirm(what)) return;
     closeSheet();
-    try { await api('POST', '/api/vcs/resolve', { root: st.root, files: [f.path], how }); toast(tr('해결했습니다')); vcsCache.clear(); await reload();
+    try { await api('POST', '/api/vcs/resolve', { root: st.root, files: [f.path], how, force: Boolean(force) }); toast(tr('해결했습니다')); vcsCache.clear(); await reload();
       const x = tabFor(f.path); if (x && !x.dirty) checkTab(x); }
-    catch (e) { toast(tr('해결하지 못했습니다') + ': ' + e.message); }
+    catch (e) {
+      if (e.status === 409 && e.body && e.body.markers) {
+        if (confirm(tr('파일에 충돌 표시(<<<<<<< >>>>>>>)가 아직 남아 있습니다. 그대로 해결 표시하면 표시까지 커밋됩니다. 그래도 할까요?'))) go(how, what, true);
+        else { const x = tabFor(f.path); openFile(f.path); if (x) x.ed && x.ed.toggleSearch && x.ed.toggleSearch(); }
+        return;
+      }
+      toast(tr('해결하지 못했습니다') + ': ' + e.message);
+    }
   };
+  const svn = st.kind === 'svn';
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('충돌'), h('span', { class: 'muted mono' }, f.rel)),
     h('div', { class: 'sheet-note' }, tr('파일 안에 <<<<<<< ======= >>>>>>> 표시로 양쪽 내용이 들어 있습니다.')),
     h('button', { class: 'opt-row', onclick: () => { closeSheet(); openFile(f.path); } }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('파일 열어서 직접 고치기')), h('div', { class: 'sub' }, tr('고친 뒤 여기서 "직접 고쳤음"을 누릅니다')))),
     h('button', { class: 'opt-row', onclick: () => go('working', tr('지금 파일 내용으로 충돌을 해결된 것으로 표시할까요?')) }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('직접 고쳤음 (해결 표시)')), h('div', { class: 'sub' }, tr('지금 파일 그대로')))),
-    h('button', { class: 'opt-row', onclick: () => go('mine', tr('내 수정으로 덮고 저장소 쪽 변경을 버릴까요?')) }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('내 것으로')), h('div', { class: 'sub' }, tr('저장소 쪽 변경을 버립니다')))),
-    h('button', { class: 'opt-row danger', onclick: () => go('theirs', tr('저장소 것으로 덮고 내 수정을 버릴까요?')) }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('저장소 것으로')), h('div', { class: 'sub' }, tr('내 수정을 버립니다')))),
+    svn ? h('button', { class: 'opt-row', onclick: () => go('mine-conflict', tr('충돌 난 부분만 내 것으로 하고, 충돌 없는 저장소 변경은 살릴까요?')) }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('충돌 부분만 내 것으로')), h('div', { class: 'sub' }, tr('저장소 변경 중 충돌 안 난 곳은 살립니다 (mine-conflict)')))) : null,
+    svn ? h('button', { class: 'opt-row', onclick: () => go('theirs-conflict', tr('충돌 난 부분만 저장소 것으로 하고, 충돌 없는 내 수정은 살릴까요?')) }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('충돌 부분만 저장소 것으로')), h('div', { class: 'sub' }, tr('내 수정 중 충돌 안 난 곳은 살립니다 (theirs-conflict)')))) : null,
+    h('button', { class: 'opt-row', onclick: () => go('mine', tr('내 수정으로 덮고 저장소 쪽 변경을 버릴까요?')) }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('파일 전체를 내 것으로')), h('div', { class: 'sub' }, tr('저장소 쪽 변경을 버립니다')))),
+    h('button', { class: 'opt-row danger', onclick: () => go('theirs', tr('저장소 것으로 덮고 내 수정을 버릴까요?')) }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('파일 전체를 저장소 것으로')), h('div', { class: 'sub' }, tr('내 수정을 버립니다')))),
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')))];
   openSheet('fx');
 }
@@ -205,7 +215,8 @@ async function vcsShowRevision(root, rev) {
   const host = h('div', { class: 'ed-host rev-diff' });
   t.el.replaceChildren(h('div', { class: 'log-view' },
     h('div', { class: 'vcs-head' }, h('div', { class: 'grow' }, h('div', { class: 'main' }, r.msg || tr('(메시지 없음)')), h('div', { class: 'sub mono' }, `${r.rev} · ${r.author} · ${r.date}`))),
-    h('div', { class: 'rev-files' }, ...r.files.map((f) => h('span', { class: 'rev-file', onclick: () => { const p = root.replace(/\/$/, '') + '/' + f.rel.replace(/^\//, ''); openFile(p); } }, h('span', { class: 'vcs-mark', 'data-code': f.code }, f.code), ' ' + f.rel))),
+    h('div', { class: 'rev-files' }, ...r.files.map((f) => h('span', { class: 'rev-file' + (f.outside ? ' outside' : ''), title: f.outside ? tr('이 작업 사본 밖의 경로') : '',
+      onclick: () => { if (f.outside || f.code === 'D') return; openFile(root.replace(/\/$/, '') + '/' + f.rel.replace(/^\//, '')); } }, h('span', { class: 'vcs-mark', 'data-code': f.code }, f.code), ' ' + f.rel))),
     r.cut ? h('div', { class: 'sheet-note' }, tr('차이가 커서 앞 2MB만 보입니다')) : null,
     host));
   const CM = await loadCM().catch(() => null);

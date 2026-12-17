@@ -2,6 +2,19 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ "JDK: 기본 ({v})": "JDK: default ({v})",
+ "Maven 빌드 (오프라인)": "Maven build (offline)",
+ "내 수정 중 충돌 안 난 곳은 살립니다 (theirs-conflict)": "keeps my changes that do not conflict (theirs-conflict)",
+ "오프라인(-o)이라 아직 받지 않은 라이브러리를 못 찾았습니다. -o 없이 한 번 실행하세요": "Offline (-o) could not find libraries not downloaded yet. Run once without -o",
+ "이 작업 사본 밖의 경로": "a path outside this working copy",
+ "저장소 변경 중 충돌 안 난 곳은 살립니다 (mine-conflict)": "keeps repository changes that do not conflict (mine-conflict)",
+ "충돌 난 부분만 내 것으로 하고, 충돌 없는 저장소 변경은 살릴까요?": "Take mine only where they conflict, and keep the repository changes that do not conflict?",
+ "충돌 난 부분만 저장소 것으로 하고, 충돌 없는 내 수정은 살릴까요?": "Take the repository's only where they conflict, and keep my changes that do not conflict?",
+ "충돌 부분만 내 것으로": "Mine, conflicts only",
+ "충돌 부분만 저장소 것으로": "Repository's, conflicts only",
+ "파일 전체를 내 것으로": "Whole file: mine",
+ "파일 전체를 저장소 것으로": "Whole file: repository's",
+ "파일에 충돌 표시(<<<<<<< >>>>>>>)가 아직 남아 있습니다. 그대로 해결 표시하면 표시까지 커밋됩니다. 그래도 할까요?": "Conflict markers (<<<<<<< >>>>>>>) are still in the file. Marking it resolved commits the markers too. Do it anyway?",
  "'{a}'와 비교": "Compare with '{a}'",
  "2MB가 넘는 파일은 비교할 수 없습니다": "Files over 2 MB cannot be compared",
  "Ant 빌드": "Ant build",

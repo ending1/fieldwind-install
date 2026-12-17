@@ -485,6 +485,8 @@ body.wide .sym-row:hover { background: var(--panel2); }
 .rev-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 6px; font-family: var(--mono); font-size: 12px; max-height: 25%; overflow: auto; flex: none; }
 .rev-file { display: inline-flex; align-items: center; gap: 2px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .rev-diff { flex: 1; min-height: 0; }
+.rev-file.outside { text-decoration: none; opacity: .55; cursor: default; }
+.build-jdk { margin: 4px 10px; width: calc(100% - 20px); }
 .vcs-log { cursor: pointer; }
 .log-rx { display: flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: 12px; }
 .diff-title.warn { color: #f5c542; }

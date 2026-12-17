@@ -19,18 +19,22 @@ function buildRemember(dir, cmd) { store('pocketBuild:' + dir, JSON.stringify([c
 
 // The menu: suggestions for the project, commands run here before, or your own.
 async function openBuildMenu(dir, anchor) {
-  let sug = [];
-  try { sug = (await api('GET', '/api/build/suggest?' + q({ path: dir }))).suggestions; } catch (e) { toast(e.message); }
+  let sug = []; let jd = { jdks: [], default: null };
+  try { const r = await api('GET', '/api/build/suggest?' + q({ path: dir })); sug = r.suggestions; jd = r; } catch (e) { toast(e.message); }
   const root = sug.length ? sug[0].cwd : dir;
+  // JDK per project (JDK 8 for old projects): kept for the next build here.
+  const jdkSel = jd.jdks && jd.jdks.length > 1 ? h('select', { class: 'sheet-input build-jdk' }, h('option', { value: '' }, tr('JDK: 기본 ({v})', { v: (jd.jdks.find((x) => x.java === jd.default) || {}).version || '?' })),
+    ...jd.jdks.map((x) => { const o = h('option', { value: x.java }, 'JDK ' + x.version); if (load('pocketBuildJdk:' + root) === x.java) o.selected = true; return o; })) : null;
+  const jdk = () => { const v = jdkSel ? jdkSel.value : ''; store('pocketBuildJdk:' + root, v || null); return v || undefined; };
   const input = h('input', { class: 'rename-input', type: 'text', placeholder: tr('명령 (예: mvn -q package)'), autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
-  const go = (cmd, cwd) => { if (!cmd.trim()) return; closeSheet(); runBuild(cwd || root, cmd.trim()); };
+  const go = (cmd, cwd) => { if (!cmd.trim()) return; const j = jdk(); closeSheet(); runBuild(cwd || root, cmd.trim(), j); };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(input.value); } });
   const row = (main, sub, fn) => h('button', { class: 'opt-row', onclick: fn }, h('span', { class: 'check' }, '▶'), h('div', { class: 'grow' }, h('div', { class: 'main' }, main), sub ? h('div', { class: 'sub mono' }, sub) : null));
   const mine = buildCmds(root);
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('빌드·실행'), h('span', { class: 'muted mono' }, fxShort(root))),
     ...mine.map((c) => row(c, tr('최근에 실행'), () => go(c))),
     ...sug.filter((s) => !mine.includes(s.cmd)).map((s) => row(tr(s.label), s.cmd, () => go(s.cmd, s.cwd))),
-    h('div', { class: 'rename-box' }, input),
+    h('div', { class: 'rename-box' }, input), jdkSel,
     h('div', { class: 'sheet-note' }, tr('명령은 이 폴더에서 실행되고, 출력의 "파일:줄"을 누르면 그 줄로 갑니다. 오프라인(-o)으로 시작하는 Maven 명령은 받은 라이브러리만 씁니다.')),
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: () => go(input.value) }, tr('실행')))];
   openSheet('fx', anchor);
@@ -57,9 +61,9 @@ function buildLinks(line, cwd) {
 
 const buildOpen = (x) => openFile(x.path, undefined, x.line, x.col ? x.col - 1 : 0);
 
-async function runBuild(cwd, cmd) {
+async function runBuild(cwd, cmd, jdk) {
   let job;
-  try { job = await api('POST', '/api/build/start', { cwd, cmd }); } catch (e) { toast(tr('실행하지 못했습니다') + ': ' + e.message); return; }
+  try { job = await api('POST', '/api/build/start', { cwd, cmd, jdk }); } catch (e) { toast(tr('실행하지 못했습니다') + ': ' + e.message); return; }
   buildRemember(cwd, cmd);
   const t = newTab(cwd, 'build', tr('빌드') + ' · ' + cmd.split(/\s+/)[0]);
   t.title = cmd + '  (' + fxShort(cwd) + ')';
@@ -72,7 +76,7 @@ async function runBuild(cwd, cmd) {
   const stopBtn = h('button', { class: 'btn small danger', onclick: () => api('POST', `/api/build/${b.id}/stop`).catch((e) => toast(e.message)) }, tr('중지'));
   const errBtn = h('button', { class: 'btn small', onclick: () => { b.onlyErr = !b.onlyErr; errBtn.classList.toggle('primary', b.onlyErr); out.classList.toggle('only-err', b.onlyErr); } }, tr('오류만'));
   t.el.replaceChildren(h('div', { class: 'log-view' },
-    h('div', { class: 'log-bar' }, stopBtn, h('button', { class: 'btn small', onclick: () => { closeTab(t, true); runBuild(cwd, cmd); } }, tr('다시 실행')), errBtn, status),
+    h('div', { class: 'log-bar' }, stopBtn, h('button', { class: 'btn small', onclick: () => { closeTab(t, true); runBuild(cwd, cmd, jdk); } }, tr('다시 실행')), errBtn, status),
     h('div', { class: 'sheet-note mono build-cmd' }, '$ ' + cmd), errBox, body));
   const showErrs = () => {
     if (!b.errors.length) { errBox.classList.add('hidden'); return; }
@@ -86,6 +90,7 @@ async function runBuild(cwd, cmd) {
     const frag = document.createDocumentFragment();
     for (const ln of lines) {
       const err = BUILD_ERR.test(ln); const warn = !err && BUILD_WARN.test(ln);
+      if (/offline mode|has not been downloaded|Cannot access .* in offline/i.test(ln)) b.offline = true;
       if (warn) b.warns++;
       const div = h('div', { class: 'log-line' + (err ? ' err' : warn ? ' warn' : '') });
       for (const part of buildLinks(ln, cwd)) {
@@ -114,6 +119,7 @@ async function runBuild(cwd, cmd) {
         status.textContent = (r.code === 0 ? tr('성공') : tr('실패 (종료 코드 {c})', { c: r.code })) + ' · ' + tr('{n}초', { n: secs });
         status.className = 'build-status ' + (r.code === 0 ? 'ok' : 'bad');
         if (r.code !== 0 && b.errors.length) toast(tr('빌드 실패: 오류 {n}곳. 위 목록을 누르면 그 줄로 갑니다', { n: b.errors.length }));
+        else if (r.code !== 0 && /\s-o\b|--offline/.test(cmd) && b.offline) toast(tr('오프라인(-o)이라 아직 받지 않은 라이브러리를 못 찾았습니다. -o 없이 한 번 실행하세요'));
         return;
       }
       status.textContent = tr('실행 중…') + ' ' + tr('{n}초', { n: secs });
