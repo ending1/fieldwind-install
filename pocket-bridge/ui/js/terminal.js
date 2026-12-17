@@ -7,6 +7,9 @@
 // Called by the Android app after it uploaded shared files to the bridge.
 window.pocketOnShared = function (payload) {
   if (payload.failed && payload.failed.length) toast(tr('공유 실패') + ': ' + payload.failed.join(', '));
+  // office work: a document shared from KakaoTalk or mail starts in its own 문서/ folder with the
+  // office rules (copies, formats, no personal data out), unless a 문서/ session is open already
+  if (typeof officeOn === 'function' && officeOn() && payload.paths && payload.paths.length && !/\/(문서|documents)\//.test(String(state.sessionCwd || ''))) { officeReceive(payload.paths, payload.text); return; }
   const parts = [];
   if (payload.text) parts.push(payload.text);
   for (const p of payload.paths || []) parts.push(p);

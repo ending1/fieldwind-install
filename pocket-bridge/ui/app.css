@@ -811,3 +811,8 @@ body.wide #slash-pop { left: max(14px, calc((100% - 840px) / 2)); right: max(14p
 .made-row .main { font-weight: 500; }
 .made-row .sub { font-size: 12px; opacity: .7; }
 .easy-quick { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.easy-picks { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.easy-pick { text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line, #444); background: var(--bg2, transparent); color: inherit; }
+.easy-pick .main { font-weight: 700; font-size: 16px; }
+.easy-pick .sub { font-size: 13px; opacity: .8; margin-top: 2px; }
+.pc-screen.pc-changed { outline: 3px solid var(--warn); }

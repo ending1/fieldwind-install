@@ -135,12 +135,22 @@ function paneOk(pane) { if (!PANE_OK.test(String(pane || ''))) throw new HttpErr
 
 // The pane's visible screen, and whether the CLI is asking something there (a menu: approvals,
 // questions), with a fingerprint of that menu so a key is only sent to the menu the user saw.
-const MENU_LINE = /^\s*(❯\s*)?\d+\.\s|Esc to cancel|Do you want|\?\s*$/;
+// The fingerprint covers the whole question block, the command or diff shown above the choices
+// included (two commands with the same choices are two different questions), from the box's top
+// border to the last line; spinner and timer lines are left out.
+const BORDER = /^\s*[─━╌═]{8,}/;
+const NOISE = /^\s*[✻✶✳✢✽·*⏺●]\s|esc to interrupt|tokens|\d+s ·/i;
 function readMenu(visible) {
-  const last = visible.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim()).slice(-15);
+  const lines = visible.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
+  const last = lines.slice(-15);
   const waiting = new RegExp(WAITING_RE, 'm').test(last.join('\n'));
-  const menu = waiting ? last.filter((l) => MENU_LINE.test(l)).map((l) => l.trim()).join('\n') : '';
-  return { waiting, menu: waiting ? crypto.createHash('sha1').update(menu).digest('hex').slice(0, 12) : null };
+  if (!waiting) return { waiting, menu: null };
+  let q = -1; // the question: "Do you want …" or the first numbered choice
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - 40); i--) if (/Do you want|^\s*(❯\s*)?1\.\s/.test(lines[i])) { q = i; if (/Do you want/.test(lines[i])) break; }
+  let top = Math.max(0, q - 30);
+  for (let i = q - 1; i >= Math.max(0, q - 30); i--) if (BORDER.test(lines[i])) { top = i; break; }
+  const block = lines.slice(top < 0 ? 0 : top).filter((l) => !NOISE.test(l)).map((l) => l.trim()).join('\n');
+  return { waiting, menu: crypto.createHash('sha1').update(block).digest('hex').slice(0, 12) };
 }
 async function visible(host, pane) {
   const r = await Remote.sshExec(host, `tmux capture-pane -p -t ${shq(pane)}`, 30000);
@@ -158,9 +168,14 @@ async function type({ host, pane, text, enter = true } = {}) {
   const P = shq(pane);
   const script = `tmux capture-pane -p -t ${P} | grep -v '^ *$' | tail -n 15 | grep -qE ${shq(WAITING_RE)} && exit 6
 printf '%s' ${shq(t)} | tmux load-buffer -b fwpc - && tmux paste-buffer -p -d -b fwpc -t ${P} || exit 7
-${enter ? `sleep 0.3; tmux send-keys -t ${P} Enter` : 'true'}`;
+${enter ? `sleep 0.3
+${t.includes('Esc to cancel') ? '' : `tmux capture-pane -p -t ${P} | grep -v '^ *$' | tail -n 15 | grep -q 'Esc to cancel' && exit 8`}
+tmux send-keys -t ${P} Enter` : 'true'}`;
+  // (a question that came up in those 0.3 s: no Enter, it would answer it. Only the menu's own
+  // "Esc to cancel" line counts here: the pasted text is on the screen too and may look like a choice.)
   const r = await Remote.sshExec(host, script, 30000);
   if (r.code === 6) throw new HttpError(409, 'Claude on the PC is waiting for an answer: answer it on the PC screen first', { waiting: true });
+  if (r.code === 8) throw new HttpError(409, 'the text went in, but Claude asked something meanwhile: Enter not sent', { waiting: true, typedNoEnter: true });
   if (r.code) throw new HttpError(409, 'tmux did not take it: ' + (r.err || '').trim(), { tmux: true });
   return { ok: true };
 }
@@ -195,4 +210,4 @@ async function screen({ host, pane, lines = 40 } = {}) {
   return { text, ...readMenu(i >= 0 ? r.out.slice(i + 5) : r.out) };
 }
 
-module.exports = { sessions, watch, poll, unwatch, panes, type, key, screen, KEYS, _watches: WATCHES };
+module.exports = { sessions, watch, poll, unwatch, panes, type, key, screen, KEYS, _watches: WATCHES, _readMenu: readMenu };

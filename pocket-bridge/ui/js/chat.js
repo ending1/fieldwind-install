@@ -497,7 +497,10 @@ function onEvent(e) {
       refreshOpenTabs([e.path]); break;
     case 'made_files': { // documents a turn's commands made (a Write already has its own card)
       const docs = (e.files || []).filter(isDocFile);
-      if (docs.length && !state.inReplay) { log().append(madeFilesCard(docs)); scrollDown(); }
+      if (docs.length && !state.inReplay) {
+        log().append(madeFilesCard(docs)); scrollDown();
+        if (typeof fxRecentTouch === 'function') for (const p of docs) fxRecentTouch(p, 'claude'); // "🤖 Claude가 만든 파일" lists them too
+      }
       break;
     }
     case 'restored': {

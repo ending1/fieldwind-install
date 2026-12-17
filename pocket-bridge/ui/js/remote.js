@@ -42,10 +42,11 @@ function rmAddHost(x) {
   const backup = h('select', { class: 'sheet-input' }, h('option', { value: 'home' }, tr('서버 백업: 접속 계정 홈의 .fw-backup (권장)')), h('option', { value: 'beside' }, tr('서버 백업: 원본 옆 (웹 폴더면 홈으로)')));
   backup.value = edit && x.backup === 'beside' ? 'beside' : 'home';
   const besideDeploy = h('input', { type: 'checkbox' }); besideDeploy.checked = Boolean(edit && x.deployBeside);
+  const noShell = h('input', { type: 'checkbox' }); noShell.checked = Boolean(edit && x.noShell);
   const config = edit && x.from === 'config';
   if (config) for (const i of [name, host, user, port]) i.disabled = true;
   const go = async () => {
-    const b = { name: name.value.trim() || host.value.trim(), auth: auth.value, legacy: legacy.checked, jump: jump.value.trim(), encoding: enc.value, backup: backup.value, jumpAuth: jumpAuth.value, deployBeside: besideDeploy.checked };
+    const b = { name: name.value.trim() || host.value.trim(), auth: auth.value, legacy: legacy.checked, jump: jump.value.trim(), encoding: enc.value, backup: backup.value, jumpAuth: jumpAuth.value, deployBeside: besideDeploy.checked, noShell: noShell.checked };
     try {
       if (config) await api('POST', '/api/remote/prefs', b);
       else {
@@ -59,6 +60,7 @@ function rmAddHost(x) {
   const remove = async () => { if (!confirm(tr("'{n}' 서버를 목록에서 뺄까요?", { n: x.name }))) return; await api('POST', '/api/remote/remove-host', { name: x.name }); closeSheet(); openRemote(); };
   fx.view = () => [h('div', { class: 'sheet-title' }, edit ? x.name : tr('서버 추가'), config ? h('span', { class: 'muted' }, '~/.ssh/config') : null), name, host, user, port, auth, jump, jumpAuth, enc, backup,
     edit && x.deployBeside ? h('label', { class: 'opt-row' }, besideDeploy, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('배포 백업: 원본 옆 (기억됨)')), h('div', { class: 'sub' }, tr('홈이 다른 디스크라 배포 때 원래 파일을 같은 배포 폴더에 숨긴 이름으로 남깁니다. 끄면 다음 배포에서 다시 홈을 먼저 씁니다.')))) : null,
+    h('label', { class: 'opt-row' }, noShell, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('서버에서 명령 실행 안 함 (SFTP만)')), h('div', { class: 'sub' }, tr('배포 뒤 파일 소유자 이름을 읽으려고 ssh로 stat 명령을 한 번 실행합니다. 명령 감사가 있는 서버나 SFTP 전용 계정이면 켜세요(소유자는 번호로 보입니다).')))),
     h('label', { class: 'opt-row' }, legacy, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('옛 서버 호환')), h('div', { class: 'sub' }, tr('옛 AIX·Solaris·SunSSH: ssh-rsa, SHA1 키 교환, CBC 암호를 켭니다. 접속이 "no matching ..."로 실패할 때만')))),
     h('div', { class: 'sheet-note' }, tr('비밀번호는 저장하지 않습니다. 키로 접속하면 "키 등록"으로 한 번 등록하고, 비밀번호로 접속하면 브리지가 켜져 있는 동안만 기억합니다.')),
     edit ? h('button', { class: 'opt-row', onclick: cleanup }, h('span', { class: 'check' }, '🗄'), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('서버 백업 정리')), h('div', { class: 'sub' }, tr('~/.fw-backup에 쌓인 백업 보기·지우기')))) : null,

@@ -72,7 +72,7 @@ function hosts() {
   return { hosts: [...saved, ...cfg].map((x) => ({ ...x, ...(prefs[x.name] || {}), loggedIn: PASSWORDS.has(x.name) })), key, cache: cacheDir() };
 }
 
-function setPrefs({ name, auth, legacy, jump, encoding, backup, jumpAuth, deployBeside } = {}) {
+function setPrefs({ name, auth, legacy, jump, encoding, backup, jumpAuth, deployBeside, noShell } = {}) {
   const prefs = readJson(prefsFile(), {});
   const cur = prefs[name] || {};
   if (auth != null) { if (!['key', 'password'].includes(auth)) throw new HttpError(400, 'auth: key or password'); cur.auth = auth; }
@@ -82,18 +82,19 @@ function setPrefs({ name, auth, legacy, jump, encoding, backup, jumpAuth, deploy
   if (backup != null) { if (!['home', 'beside'].includes(backup)) throw new HttpError(400, 'backup: home or beside'); cur.backup = backup; }
   if (jumpAuth != null) { if (!['key', 'password'].includes(jumpAuth)) throw new HttpError(400, 'jumpAuth: key or password'); cur.jumpAuth = jumpAuth; }
   if (deployBeside != null) cur.deployBeside = Boolean(deployBeside) || undefined; // deploys keep the old file beside it (home on another disk)
+  if (noShell != null) cur.noShell = Boolean(noShell) || undefined; // sftp only: no shell command after a deploy (audited servers, sftp-only accounts)
   prefs[name] = cur; writeJson(prefsFile(), prefs);
   return { ok: true, prefs: cur };
 }
 
-function addHost({ name, host, user, port, auth, legacy, jump, encoding, backup, jumpAuth, deployBeside } = {}) {
+function addHost({ name, host, user, port, auth, legacy, jump, encoding, backup, jumpAuth, deployBeside, noShell } = {}) {
   name = String(name || host || '').trim(); host = String(host || '').trim(); user = String(user || '').trim();
   port = port ? Number(port) : 22;
   if (!NAME_OK.test(name) || !HOST_OK.test(host) || (user && !USER_OK.test(user)) || !(port > 0 && port < 65536)) throw new HttpError(400, 'bad server: name, host, user or port');
   const list = readJson(hostsFile(), []).filter((x) => x.name !== name);
   list.push({ name, host, user: user || undefined, port });
   writeJson(hostsFile(), list);
-  setPrefs({ name, auth: auth || 'key', legacy: Boolean(legacy), jump: jump || '', encoding: encoding || '', backup: backup || 'home', jumpAuth: jumpAuth || 'key', deployBeside });
+  setPrefs({ name, auth: auth || 'key', legacy: Boolean(legacy), jump: jump || '', encoding: encoding || '', backup: backup || 'home', jumpAuth: jumpAuth || 'key', deployBeside, noShell });
   return { ok: true };
 }
 
@@ -823,14 +824,18 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
   const after = await listAll().catch(() => new Map());
   const res = items.map((it) => { const now = at(after, it.d, it.name); return { path: it.rpath, size: it.size, replaced: Boolean(it.had), backup: it.had ? (where === 'home' ? it.homeBak : it.besideBak) : null, mode: it.mode, modeOk: Boolean(now && permOctal(now.perms) === it.mode), ownerChanged: Boolean(it.had && now && it.had.owner !== now.owner), owner: now && now.owner, oldOwner: it.had && it.had.owner, checked: it.size <= BIG_CHECK ? 'content' : 'size' }; });
   // owners by name, not number (the listings above are numeric; sftp gives numbers for one file
-  // too): the new file, and the backup, which still belongs to the old owner. Only when one changed.
+  // too): the new file, and the backup, which still belongs to the old owner. One ssh command
+  // (stat), only when an owner changed and the server allows commands (setting noShell). Each
+  // answer carries a marker, so a login script that prints something cannot shift the names.
   const changed = res.filter((r) => r.ownerChanged);
-  if (changed.length) {
+  if (changed.length && !h.noShell) {
     try {
       const paths = changed.flatMap((r) => [r.path, ...(r.backup ? [r.backup.startsWith('/') ? r.backup : '$HOME/' + r.backup] : [])]);
-      const out = (await sshExec(h.name, paths.map((x) => (x.startsWith('$HOME/') ? 'stat -c %U "$HOME"/' + shq(x.slice(6)) : 'stat -c %U ' + shq(x)) + ' 2>/dev/null || echo ?').join('; '), 30000)).out.split('\n');
-      let i = 0;
-      for (const r of changed) { r.ownerName = (out[i++] || '').trim().replace(/^\?$/, '') || null; if (r.backup) r.oldOwnerName = (out[i++] || '').trim().replace(/^\?$/, '') || null; }
+      const script = paths.map((x, k) => `printf '@@O${k}<:>%s\\n' "$(stat -c %U ${x.startsWith('$HOME/') ? '"$HOME"/' + shq(x.slice(6)) : shq(x)} 2>/dev/null)"`).join('; ');
+      const got = new Map();
+      for (const l of (await sshExec(h.name, script, 30000)).out.split('\n')) { const m = /^@@O(\d+)<:>(.*)$/.exec(l); if (m && m[2].trim()) got.set(Number(m[1]), m[2].trim()); }
+      let k = 0;
+      for (const r of changed) { r.ownerName = got.get(k++) || null; if (r.backup) r.oldOwnerName = got.get(k++) || null; }
     } catch { /* numbers then */ }
   }
   const one = res[0];

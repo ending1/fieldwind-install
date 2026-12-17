@@ -63,10 +63,11 @@ async function openPcTab(host, sess) {
     h('div', { class: 'pc-bottom' }, paneNote, screenBox, keysRow, h('div', { class: 'pc-row' }, input, sendBtn), h('div', { class: 'pc-row' }, screenBtn,
       h('button', { class: 'btn small', onclick: () => findPane() }, tr('tmux 다시 찾기'))))));
   let since = 0; let watchId = null; let timer = null; let pane = null; let alive = true;
-  let lastMenu = null; let waitTimer = null; let lastWaitCheck = 0; let openTool = false;
+  let lastMenu = null; let waitTimer = null; let lastWaitCheck = 0; const openTools = new Set(); let keysLockedUntil = 0;
   const tools = new Map(); // tool_use id -> row
   const add = (it) => {
-    if (it.t === 'tool_use') openTool = true; else if (it.t === 'tool_result' || it.t === 'text' || it.t === 'user') openTool = false;
+    // calls still waiting for their result (several can run at once)
+    if (it.t === 'tool_use') openTools.add(it.id); else if (it.t === 'tool_result') openTools.delete(it.toolUseId); else if (it.t === 'user') openTools.clear();
     if (it.t === 'user') logBox.append(h('div', { class: 'msg user pc-msg' }, it.text));
     else if (it.t === 'text') logBox.append(h('div', { class: 'msg assistant pc-msg' }, renderMarkdown(it.text)));
     else if (it.t === 'tool_use') {
@@ -89,8 +90,8 @@ async function openPcTab(host, sess) {
     if (r.items.length) { const go = stick(); for (const it of r.items) add(it); since = r.seq; go(); }
     if (r.more) { setTimeout(pollOnce, 0); return; } // a long session: the rest at once, not 400 at a time
     // a tool call with no result yet: the CLI may be asking for an approval (that is not in the log)
-    if (pane && openTool && Date.now() - lastWaitCheck > 3000) { lastWaitCheck = Date.now(); checkWaiting(); }
-    else if (!openTool && !waitBanner.classList.contains('hidden')) checkWaiting();
+    if (pane && openTools.size && Date.now() - lastWaitCheck > 3000) { lastWaitCheck = Date.now(); checkWaiting(); }
+    else if (!openTools.size && !waitBanner.classList.contains('hidden')) checkWaiting();
     if (r.stopped && r.stopped !== 'stopped') { status.textContent = r.stopped === 'auth' ? tr('PC 로그인이 필요합니다') : tr('PC 연결이 끊겼습니다') + (r.error ? ': ' + r.error : ''); watchId = null; if (alive) setTimeout(start, 5000); return; }
     status.textContent = tr('실시간으로 보는 중 · {h}', { h: host });
   };
@@ -124,7 +125,8 @@ async function openPcTab(host, sess) {
     sendBtn.disabled = true;
     try { await api('POST', '/api/pc/type', { host, pane, text }); input.value = ''; toast(tr('PC로 보냈습니다')); }
     catch (e) {
-      if (e.body && e.body.waiting) { toast(tr('PC의 Claude가 질문(승인 등)에 답을 기다리고 있습니다. PC 화면에서 먼저 답하세요. 보낼 글은 그대로 둡니다.')); screenBox.classList.remove('hidden'); keysRow.classList.remove('hidden'); showScreen(); }
+      if (e.body && e.body.typedNoEnter) { input.value = ''; toast(tr('글은 PC에 들어갔지만, 그 사이 Claude가 질문을 해서 Enter는 보내지 않았습니다. PC 화면에서 질문에 먼저 답한 뒤 ⏎로 보내세요.')); screenBox.classList.remove('hidden'); keysRow.classList.remove('hidden'); showScreen(); }
+      else if (e.body && e.body.waiting) { toast(tr('PC의 Claude가 질문(승인 등)에 답을 기다리고 있습니다. PC 화면에서 먼저 답하세요. 보낼 글은 그대로 둡니다.')); screenBox.classList.remove('hidden'); keysRow.classList.remove('hidden'); showScreen(); }
       else toast(e.message);
     }
     finally { sendBtn.disabled = false; }
@@ -140,13 +142,19 @@ async function openPcTab(host, sess) {
   };
   const showScreen = async () => {
     if (!pane) return null;
-    try { const s = await api('GET', '/api/pc/screen?' + q({ host, pane, lines: 30 })); screenBox.textContent = s.text; screenBox.scrollTop = screenBox.scrollHeight; lastMenu = s.menu; if (Boolean(s.waiting) !== !waitBanner.classList.contains('hidden')) setWaiting(Boolean(s.waiting)); return s; }
+    try {
+      const s = await api('GET', '/api/pc/screen?' + q({ host, pane, lines: 30 })); screenBox.textContent = s.text; screenBox.scrollTop = screenBox.scrollHeight;
+      // a new question appeared under the finger: keys wait a second, the screen flashes
+      if (s.menu && lastMenu && s.menu !== lastMenu) { keysLockedUntil = Date.now() + 1000; screenBox.classList.add('pc-changed'); setTimeout(() => screenBox.classList.remove('pc-changed'), 1000); }
+      lastMenu = s.menu; if (Boolean(s.waiting) !== !waitBanner.classList.contains('hidden')) setWaiting(Boolean(s.waiting)); return s;
+    }
     catch (e) { screenBox.textContent = e.message; return null; }
   };
   const checkWaiting = () => showScreen();
   // a number picks and decides (number + Enter); arrows and ⏎ for the rest
   const KEYS = [['1E', '1'], ['2E', '2'], ['3E', '3'], ['Enter', '⏎'], ['Escape', 'Esc'], ['Up', '↑'], ['Down', '↓'], ['BTab', '⇧Tab'], ['CtrlC', 'Ctrl+C']];
   keysRow.replaceChildren(...KEYS.map(([k, label]) => h('button', { class: 'btn small', onclick: async () => {
+    if (Date.now() < keysLockedUntil) { toast(tr('PC 화면의 질문이 방금 바뀌었습니다. 새 화면을 보고 다시 누르세요.')); return; }
     if (k === 'CtrlC' && !confirm(tr('PC의 Claude에 Ctrl+C를 보낼까요? 하던 일을 멈춥니다.'))) return;
     try { await api('POST', '/api/pc/key', { host, pane, key: k, menu: lastMenu }); setTimeout(showScreen, 500); }
     catch (e) {

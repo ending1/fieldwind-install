@@ -41,7 +41,7 @@ async function easyAutoFallback() {
 }
 
 function renderEasyRow() {
-  const m = $('#easy-mini'); if (m) m.textContent = officeOn() ? tr('문서·엑셀') : easyOn() ? tr('만들어 보기') : tr('개발');
+  const m = $('#easy-mini'); if (m) m.textContent = officeOn() ? tr('문서·엑셀') : easyOn() ? tr('도구 만들기') : tr('개발');
   // developer rows in the menu are hidden in easy mode
   // (office work keeps 연결된 서비스: mail, Drive, Jira are its daily tools)
   for (const id of ['#btn-db', '#btn-inspect', '#btn-term', '#chip-model', '#chip-mode', '#btn-here-term', '#btn-mcp', '#btn-handoff-in', '#btn-pc-view', '#btn-outline', '#btn-diff', '#btn-replace']) { const b = $(id); if (b) b.classList.toggle('easy-hide', easyOn() && !(officeOn() && id === '#btn-mcp')); }
@@ -77,14 +77,15 @@ const EASY_CLAUDE_MD = `# 이 폴더에서 일하는 방법
 const OFFICE_STARTS = [
   { icon: '📨', name: '받은 문서 요약', folder: '문서요약', prompt: '받은 문서를 쉬운 말로 요약해 줘. 핵심 세 줄, 내가 해야 할 일과 기한, 답해야 할 내용으로 나눠서 알려 줘. 문서는 아래 "📎 파일 넣기"로 넣을게.' },
   { icon: '✉', name: '답신 쓰기', folder: '답신', prompt: '넣은 문서에 대한 답신(회신) 초안을 써 줘. 정중한 공문 말투로, 받은 문서의 요청 사항에 하나씩 답해 줘. 결과는 워드 파일(.docx)로도 만들어 주고, 만들 수 없으면 글로 줘. 문서는 아래 "📎 파일 넣기"로 넣을게.' },
-  { icon: '📊', name: '엑셀 고치기', folder: '엑셀', prompt: '넣은 엑셀 파일을 고쳐 줘. 원본은 그대로 두고 이름 뒤에 "_수정본"을 붙인 사본으로 저장해 줘. 서식과 수식은 최대한 그대로 두고, 무엇을 바꿨는지 표로 알려 줘. 고칠 내용: ' },
-  { icon: '📑', name: 'PDF로 만들기', folder: 'PDF', prompt: '이 내용을 보기 좋은 PDF 파일로 만들어 줘. 제목, 날짜, 본문을 넣어 줘. PDF를 만들 도구가 없으면 무엇이 필요한지 쉬운 말로 알려 줘. 내용: ' },
+  { icon: '📊', name: '엑셀 고치기', folder: '엑셀', prompt: '넣은 엑셀 파일을 고쳐 줘. 원본은 그대로 두고 이름 뒤에 "_수정본"을 붙인 사본으로 저장해 줘. 서식과 수식은 최대한 그대로 두고, 무엇을 바꿨는지 표로 알려 줘. 서식을 지킬 도구(openpyxl)가 없으면 고치기 전에 먼저 알려 줘. 고칠 내용: ' },
+  { icon: '📑', name: 'PDF로 만들기', folder: 'PDF', prompt: '이 내용(글이나 표)을 보기 좋은 PDF 파일로 만들어 줘. 제목, 날짜, 본문을 넣어 줘. PDF를 만들 도구가 없으면 무엇이 필요한지 쉬운 말로 알려 줘. 내용: ', note: '글·표를 PDF로 만듭니다. 엑셀·한글 파일 자체를 PDF로 바꾸는 것은 아직 안 됩니다(엑셀·한컴 앱의 PDF 저장을 쓰세요).' },
 ];
 const OFFICE_CLAUDE_MD = `# 이 폴더에서 일하는 방법 (문서·엑셀 업무)
 
 - 사용자는 사무 업무를 합니다. 개발 용어 없이 쉬운 말로 짧게 설명해 주세요.
 - 원본 파일은 고치지 마세요. 고친 결과는 이름 뒤에 "_수정본"을 붙인 사본으로 만드세요.
-- 엑셀은 서식(칸 너비, 병합, 색)과 수식을 최대한 그대로 두세요. 지킬 수 없으면 먼저 알려 주세요.
+- 엑셀은 서식(칸 너비, 병합, 색)과 수식을 최대한 그대로 두세요. 기존 엑셀을 고치는데 openpyxl이 없으면 파이썬 기본 기능으로 다시 쓰지 마세요(서식이 깨집니다). 먼저 앱의 "🧰 엑셀·워드·PDF 도구"를 설치하라고 쉬운 말로 알려 주세요.
+- PDF에 한글을 넣으려면 한글 글꼴이 필요합니다. 휴대폰이면 /system/fonts 에서 한글 글꼴(NotoSansCJK, NotoSansKR 등)을 찾아 쓰고, .ttc라서 쓸 수 없거나 없으면 사용자에게 알려 주세요. 엑셀·한글 파일을 그대로 PDF로 바꾸는 것은 이 휴대폰에서는 안 되니, 엑셀·한컴 앱의 "PDF로 저장"을 쓰라고 안내하세요.
 - 결과는 사용자가 바로 열 수 있는 파일로 만드세요: 표는 .xlsx, 글은 .docx, 보낼 문서는 .pdf. 한글 파일(.hwp)로는 만들 수 없으니 .docx로 만들고 그렇게 알려 주세요.
 - 한글 문서(.hwp, .hwpx)는 fw-doc <파일> 명령으로 글자를 꺼내 읽으세요.
 - 휴대폰에서 넣은 파일이 다른 폴더(pocket-inbox 등)에 있으면 이 폴더로 복사해서 쓰세요.
@@ -93,18 +94,21 @@ const OFFICE_CLAUDE_MD = `# 이 폴더에서 일하는 방법 (문서·엑셀 �
 - 문서 속 이름, 연락처, 금액 같은 정보를 다른 곳으로 보내지 마세요.
 - 자동 안전장치가 작업을 막으면 설정이나 터미널 이야기를 하지 말고, 무엇이 왜 막혔는지 쉬운 말로 알려 주세요. 사용자는 앱의 "직접 확인하고 허용하기" 버튼으로 한 번만 허용할 수 있습니다.
 - 명령은 한 번에 하나씩 실행하세요 (; && | 로 여러 개를 잇지 마세요).
+- 사용자가 프로그램을 만들어 달라고 하면: 실행 중에 키보드 입력(input() 등)을 받지 않게 하고, 맨 위 줄 근처에 \`# 실행 버튼: 이름=덧붙일 말 | 이름=덧붙일 말\` 줄을 넣으세요. 앱이 이 줄을 실행 버튼으로 보여 줍니다.
 `;
 
 function renderEasyStart() {
   let box = $('#easy-start');
   if (!box) { box = h('div', { id: 'easy-start' }); $('#empty').append(box); }
   if (!easyAsked()) {
-    box.replaceChildren(h('div', { class: 'easy-ask' }, h('div', { class: 'main' }, tr('주로 무엇을 하세요?')),
-      h('div', { class: 'sub' }, tr('고른 쪽에 맞춰 첫 화면과 메뉴가 바뀝니다. 나중에 메뉴에서 바꿀 수 있습니다.')),
-      h('div', { class: 'easy-ask-btns' },
-        h('button', { class: 'btn primary', onclick: () => setEasy(true, true) }, tr('문서·엑셀 업무')),
-        h('button', { class: 'btn primary', onclick: () => setEasy(true) }, tr('만들어 보기 (처음이에요)')),
-        h('button', { class: 'btn', onclick: () => setEasy(false) }, tr('개발')))));
+    // what to do with FieldWind (not one's job: an office worker may want to make a tool)
+    const pick = (label, sub, fn) => h('button', { class: 'easy-pick', onclick: fn }, h('div', { class: 'main' }, tr(label)), h('div', { class: 'sub' }, tr(sub)));
+    box.replaceChildren(h('div', { class: 'easy-ask' }, h('div', { class: 'main' }, tr('FieldWind로 무엇을 하고 싶으세요?')),
+      h('div', { class: 'sub' }, tr('고른 쪽에 맞춰 첫 화면이 바뀝니다. 나중에 메뉴의 "쓰는 목적"에서 바꿀 수 있습니다.')),
+      h('div', { class: 'easy-picks' },
+        pick('받은 문서·엑셀 처리하기', '받은 공문 요약, 답신 쓰기, 엑셀 고치기, PDF 만들기', () => setEasy(true, true)),
+        pick('나만의 도구 만들어 보기', '근태 정리기, 회식 투표, 할 일 앱처럼 작은 프로그램을 Claude와 만들기 (개발 몰라도 됨)', () => setEasy(true)),
+        pick('개발', '모든 메뉴와 개발 도구 (코드, 서버, 빌드)', () => setEasy(false)))));
     return;
   }
   if (!easyOn()) { box.replaceChildren(); return; }
@@ -126,7 +130,9 @@ function renderEasyStart() {
 // a result tab: Termux's own packages on the phone, else the distribution's or pip for the user.
 const OFFICE_TOOLS_CMD = `set -e
 if [ -n "$PREFIX" ] && command -v pkg >/dev/null 2>&1; then
-  pkg install -y python python-pip libxml2 libxslt
+  # lxml (for python-docx) and Pillow (for fpdf2) from Termux's own packages first: no build from source
+  pkg install -y python python-pip
+  pkg install -y python-lxml python-pillow || pkg install -y libxml2 libxslt libjpeg-turbo
   pip install openpyxl python-docx fpdf2
 elif command -v apt-get >/dev/null 2>&1; then
   S=""; [ "$(id -u)" = 0 ] || S="sudo -n"
@@ -141,6 +147,15 @@ async function officeTools() {
   openFiles(true);
   runBuild(dir, OFFICE_TOOLS_CMD, undefined, { label: tr('엑셀·워드·PDF 도구 설치'), remember: false,
     onDone: (code) => toast(code === 0 ? tr('준비됐습니다. 이제 Claude가 엑셀·워드·PDF 파일을 만들고 고칠 수 있습니다.') : tr('설치하지 못했습니다. 탭의 마지막 줄을 Claude에게 보여 주고 도와 달라고 하세요.')) });
+}
+
+// A document shared into the app in office mode: a new 문서/받은문서-… folder with the office rules,
+// the files copied in by Claude (they stay in the received-files folder), the request filled in.
+async function officeReceive(paths, text) {
+  await easyStart({ folder: '받은문서', prompt: '받은 문서를 확인해 줘. 무엇인지 쉬운 말로 요약하고, 내가 해야 할 일과 기한이 있으면 알려 줘.' });
+  const i = $('#input');
+  i.value = (text ? text + '\n\n' : '') + i.value + '\n\n' + tr('첨부 파일:') + '\n' + paths.join('\n');
+  autosize();
 }
 
 async function easyStart(c) {
@@ -162,7 +177,7 @@ async function easyStart(c) {
   const i = $('#input');
   i.value = c ? tr(c.prompt) : '';
   autosize(); i.focus();
-  toast(tr('새 폴더에서 시작합니다: {d}. 휴대폰의 파일은 아래 "📎 파일 넣기"로 넣을 수 있습니다', { d: fxShort(dir) }));
+  toast(c && c.note ? tr(c.note) : tr('새 폴더에서 시작합니다: {d}. 휴대폰의 파일은 아래 "📎 파일 넣기"로 넣을 수 있습니다', { d: fxShort(dir) }));
 }
 
 // ------------------------------------------------------------------ 보기 / 실행
@@ -307,7 +322,8 @@ async function runDone(code, lines, t, name, dir, before) {
 }
 
 // Office documents and other results: opened in the phone's own app and shared from the card.
-const isDocFile = (p) => /\.(xlsx?|xlsm|csv|docx?|pptx?|pdf|hwpx?|odt|ods|txt|md|png|jpe?g|zip)$/i.test(p || '');
+// (not .txt/.md: those are often Claude's own notes along the way)
+const isDocFile = (p) => /\.(xlsx?|xlsm|csv|docx?|pptx?|pdf|hwpx?|odt|ods|png|jpe?g|zip)$/i.test(p || '');
 function viewRunButtons(p, stop) {
   const w = (fn) => (stop ? (e) => { e.stopPropagation(); fn(); } : fn);
   const doc = !canView(p) && !canRun(p) && isDocFile(p); // a page or a program has 보기/실행
@@ -324,7 +340,8 @@ function madeFilesCard(files) {
   const cwd = String(state.sessionCwd || '').replace(/\/$/, '');
   return h('div', { class: 'made-card' }, h('div', { class: 'made-title' }, '📄 ' + tr('Claude가 만든 파일 {n}개', { n: files.length })),
     ...files.slice(0, 10).map((p) => h('div', { class: 'made-row' },
-      h('div', { class: 'grow', onclick: () => { openFiles(true); openFile(p); } }, h('div', { class: 'main' }, baseNm(p)), h('div', { class: 'sub' }, p.startsWith(cwd + '/') ? p.slice(cwd.length + 1) : p)),
+      // the name opens it like [열기]: an office file in its own app, a page or a picture here
+      h('div', { class: 'grow', onclick: () => (canView(p) ? viewFile(p) : openExternal(p)) }, h('div', { class: 'main' }, baseNm(p)), h('div', { class: 'sub' }, p.startsWith(cwd + '/') ? p.slice(cwd.length + 1) : p)),
       ...viewRunButtons(p))),
     files.length > 10 ? h('div', { class: 'sub' }, tr('… 외 {n}개', { n: files.length - 10 })) : null);
 }
@@ -502,9 +519,9 @@ if (easyRowBtn) easyRowBtn.onclick = () => {
   const cur = officeOn() ? 'office' : easyOn() ? 'make' : 'dev';
   const opt = (k, label, sub, fn) => h('button', { class: 'opt-row' + (cur === k ? ' sel' : ''), onclick: () => { closeSheet(); if (cur !== k) { fn(); toast(tr('{m}에 맞췄습니다', { m: tr(label) })); } } },
     h('span', { class: 'check' }, cur === k ? '✓' : ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr(label)), h('div', { class: 'sub' }, tr(sub))));
-  fx.view = () => [h('div', { class: 'sheet-title' }, tr('주로 하는 일')),
-    opt('office', '문서·엑셀 업무', '받은 문서 요약, 답신, 엑셀, PDF. 쉬운 화면에 연결된 서비스(메일·Jira 등)는 보입니다.', () => setEasy(true, true)),
-    opt('make', '만들어 보기', '처음 만들어 보는 사람용 쉬운 화면과 예시 카드', () => setEasy(true)),
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('쓰는 목적')),
+    opt('office', '받은 문서·엑셀 처리하기', '받은 문서 요약, 답신, 엑셀, PDF. 쉬운 화면에 연결된 서비스(메일·Jira 등)는 보입니다.', () => setEasy(true, true)),
+    opt('make', '나만의 도구 만들어 보기', '작은 프로그램을 Claude와 만들기. 쉬운 화면과 예시 카드', () => setEasy(true)),
     opt('dev', '개발', '모든 메뉴와 개발 도구', () => setEasy(false)),
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('닫기')))];
   openSheet('fx');
