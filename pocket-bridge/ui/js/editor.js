@@ -426,7 +426,8 @@ async function saveTab(t, baseHash) {
     t.dirty = t.ed.getText() !== t.content; // typed more while saving?
     setNote(t, null);
     if (t.showingDiff) toggleDiff(t);
-    renderTabs(); toast(tr('저장됨'));
+    renderTabs();
+    if (!(typeof rmAfterSave === 'function' && rmAfterSave(t, r.remote))) toast(tr('저장됨'));
   } catch (e) {
     if (e.status === 409 && e.body && e.body.conflict) return showConflict(t, e.body);
     if (e.body && e.body.notUtf8) { toast(tr('UTF-8이 아닌 파일(EUC-KR 등)이라 저장하지 않았습니다')); return; }

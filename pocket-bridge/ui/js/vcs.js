@@ -75,7 +75,8 @@ function vcsRender(t, st) {
         h('div', { class: 'sub mono' }, st.kind === 'svn' && st.branch ? st.branch : st.root)),
       h('button', { class: 'btn small', onclick: reload }, '↻'),
       h('button', { class: 'btn small', onclick: () => vcsUpdate(t, st, reload) }, st.kind === 'svn' ? tr('업데이트') : tr('받기 (pull)')),
-      h('button', { class: 'btn small', onclick: () => vcsLog(st.root) }, tr('기록'))),
+      h('button', { class: 'btn small', onclick: () => vcsLog(st.root) }, tr('기록')),
+      st.kind === 'svn' ? h('button', { class: 'btn small', title: tr('svn 로그인'), onclick: () => vcsLoginSheet(st, () => reload()) }, st.login && st.login.memory ? '🔓' : '🔑') : null),
     st.files.length ? h('div', { class: 'vcs-tools' },
       h('button', { class: 'btn small', onclick: () => { t.vcsTouched = true; st.files.forEach((f) => t.vcsSel.add(f.path)); vcsRender(t, st); } }, tr('모두 선택')),
       h('button', { class: 'btn small', onclick: () => { t.vcsTouched = true; t.vcsSel.clear(); vcsRender(t, st); } }, tr('선택 해제')),
@@ -113,8 +114,46 @@ async function vcsCompareTab(t) {
 }
 
 const vcsAuthNote = (e, st) => (e.body && e.body.auth
-  ? tr('저장소 비밀번호가 필요합니다. 터미널에서 한 번 {cmd}를 실행해 비밀번호를 저장한 뒤 다시 하세요.', { cmd: st.kind === 'svn' ? 'svn update' : 'git pull' })
+  ? (st.kind === 'svn' ? tr('저장소 아이디와 비밀번호가 필요합니다 (🔑 버튼)') : tr('저장소 비밀번호가 필요합니다. 터미널에서 한 번 git pull을 실행해 저장하거나 SSH 키를 쓰세요.'))
   : e.message);
+
+// svn asked for a password: the login sheet, then the same action again.
+function vcsNeedLogin(e, st, retry) {
+  if (!(e.body && e.body.auth) || st.kind !== 'svn') return false;
+  vcsLoginSheet(st, retry, e.message);
+  return true;
+}
+
+function vcsLoginSheet(st, after, why) {
+  const key = 'pocketSvnUser:' + st.root;
+  const user = h('input', { class: 'sheet-input', placeholder: tr('아이디'), autocapitalize: 'off', autocomplete: 'username', value: load(key) || '' });
+  const pass = h('input', { class: 'sheet-input', type: 'password', placeholder: tr('비밀번호'), autocomplete: 'current-password' });
+  const save = h('input', { type: 'checkbox' });
+  const go = async () => {
+    if (!user.value.trim() || !pass.value) { toast(tr('아이디와 비밀번호를 넣으세요')); return; }
+    const b = { root: st.root, user: user.value.trim(), pass: pass.value, save: save.checked };
+    pass.value = '';
+    try {
+      await api('POST', '/api/vcs/login', b);
+      store(key, b.user); closeSheet();
+      toast(b.save ? tr('로그인했습니다 (이 기기에 저장)') : tr('로그인했습니다 (브리지를 다시 켜면 다시 물어봅니다)'));
+      if (after) after();
+    } catch (e) { toast(e.body && e.body.auth ? tr('아이디나 비밀번호가 맞지 않습니다') : e.message); }
+  };
+  const forget = async () => {
+    if (!confirm(tr('이 저장소의 svn 로그인(기억한 것과 이 기기에 저장된 것)을 지울까요?'))) return;
+    try { const r = await api('POST', '/api/vcs/logout', { root: st.root }); closeSheet(); toast(tr('지웠습니다 (저장된 로그인 {n}개)', { n: r.removed })); } catch (e) { toast(e.message); }
+  };
+  pass.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('svn 로그인'), h('span', { class: 'muted mono' }, st.branch || '')),
+    why ? h('div', { class: 'sheet-note warn-text' }, tr('저장소가 아이디와 비밀번호를 요구합니다')) : null,
+    user, pass,
+    h('label', { class: 'opt-row' }, save, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('이 기기에 저장')),
+      h('div', { class: 'sub' }, tr('svn이 ~/.subversion에 평문으로 저장합니다 (Termux 밖의 앱은 못 읽고, Claude도 못 읽게 막아 둡니다). 끄면 브리지가 켜져 있는 동안만 기억합니다.')))),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: forget }, tr('로그인 지우기')), h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: go }, tr('로그인')))];
+  openSheet('fx');
+  setTimeout(() => (user.value ? pass : user).focus(), 50);
+}
 
 async function vcsCommit(t, st, reload) {
   const message = t.vcsMsg.value.trim();
@@ -127,12 +166,15 @@ async function vcsCommit(t, st, reload) {
   if (st.files.some((f) => f.code === 'C' && files.includes(f.path))) { toast(tr('충돌(C) 파일은 먼저 해결해야 커밋할 수 있습니다')); return; }
   const names = files.map((f) => f.slice(st.root.length + 1));
   if (!confirm(tr('{n}개 파일을 커밋할까요?\n\n{msg}', { n: files.length, msg: message }) + '\n\n' + names.slice(0, 15).join('\n') + (names.length > 15 ? '\n…' : ''))) return;
-  try {
-    const r = await api('POST', '/api/vcs/commit', { root: st.root, files, message });
-    t.vcsMsg.value = ''; t.vcsTouched = false; t.vcsSel.clear();
-    toast(tr('커밋했습니다') + (r.out ? ': ' + r.out.split('\n').pop() : ''));
-    vcsCache.clear(); await reload();
-  } catch (e) { toast(tr('커밋하지 못했습니다') + ': ' + vcsAuthNote(e, st)); }
+  const send = async () => {
+    try {
+      const r = await api('POST', '/api/vcs/commit', { root: st.root, files, message });
+      t.vcsMsg.value = ''; t.vcsTouched = false; t.vcsSel.clear();
+      toast(tr('커밋했습니다') + (r.out ? ': ' + r.out.split('\n').pop() : ''));
+      vcsCache.clear(); await reload();
+    } catch (e) { if (!vcsNeedLogin(e, st, send)) toast(tr('커밋하지 못했습니다') + ': ' + vcsAuthNote(e, st)); }
+  };
+  await send();
 }
 
 async function vcsRevert(t, st, reload) {
@@ -148,6 +190,10 @@ async function vcsRevert(t, st, reload) {
 
 async function vcsUpdate(t, st, reload) {
   if (!confirm(st.kind === 'svn' ? tr('svn update로 저장소의 최신 내용을 받을까요?') : tr('git pull (fast-forward만)로 최신 내용을 받을까요?'))) return;
+  await vcsUpdateNow(t, st, reload);
+}
+
+async function vcsUpdateNow(t, st, reload) {
   toast(tr('받는 중…'));
   try {
     const r = await api('POST', '/api/vcs/update', { root: st.root });
@@ -160,7 +206,7 @@ async function vcsUpdate(t, st, reload) {
         h('span', { class: 'vcs-mark', 'data-code': i.code }, i.code), h('div', { class: 'grow' }, h('div', { class: 'main mono' }, i.rel), h('div', { class: 'sub' }, tr(VCS_UP[i.code] || ''))))) : [h('div', { class: 'sheet-note' }, tr('바뀐 파일이 없습니다 (이미 최신)'))]),
       h('div', { class: 'sheet-btns' }, h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
     openSheet('fx');
-  } catch (e) { toast(tr('받지 못했습니다') + ': ' + vcsAuthNote(e, st)); }
+  } catch (e) { if (!vcsNeedLogin(e, st, () => vcsUpdateNow(t, st, reload))) toast(tr('받지 못했습니다') + ': ' + vcsAuthNote(e, st)); }
 }
 
 async function vcsLog(root) {
@@ -173,7 +219,10 @@ async function vcsLog(root) {
         h('div', { class: 'main' }, e.msg.split('\n')[0] || tr('(메시지 없음)')),
         h('div', { class: 'sub mono' }, `${e.rev} · ${e.author} · ${e.date}`)))),
       h('div', { class: 'sheet-btns' }, h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
-  } catch (e) { fx.view = () => [h('div', { class: 'sheet-title' }, tr('기록')), h('div', { class: 'sheet-note' }, vcsAuthNote(e, { kind: 'svn' }))]; }
+  } catch (e) {
+    if (vcsNeedLogin(e, { kind: 'svn', root }, () => vcsLog(root))) return;
+    fx.view = () => [h('div', { class: 'sheet-title' }, tr('기록')), h('div', { class: 'sheet-note' }, vcsAuthNote(e, { kind: 'svn' }))];
+  }
   if (sheetKind === 'fx') renderSheet();
 }
 
@@ -209,7 +258,7 @@ function vcsConflict(t, st, f, reload) {
 // One revision from the log: message, files, and the diff (read only, diff colouring).
 async function vcsShowRevision(root, rev) {
   let r;
-  try { r = await api('GET', '/api/vcs/revision?' + q({ path: root, rev })); } catch (e) { toast(vcsAuthNote(e, { kind: 'svn' })); return; }
+  try { r = await api('GET', '/api/vcs/revision?' + q({ path: root, rev })); } catch (e) { if (!vcsNeedLogin(e, { kind: 'svn', root }, () => vcsShowRevision(root, rev))) toast(vcsAuthNote(e, { kind: 'svn' })); return; }
   const t = newTab(root, 'rev', r.rev); t.title = r.rev + ' · ' + (r.msg || '').split('\n')[0];
   showViewer(); activateTab(t);
   const host = h('div', { class: 'ed-host rev-diff' });

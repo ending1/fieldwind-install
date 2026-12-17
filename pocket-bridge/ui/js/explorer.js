@@ -499,6 +499,7 @@ async function fxPlaces(anchor) {
       ...places.map((pl) => { const [icon, label] = FX_PLACE[pl.key] || ['📁', '']; return row(icon, label ? tr(label) : pl.path, fxShort(pl.path), () => go(pl.path)); }),
       ...fxPins().map((pin) => row('★', baseName(pin.path) || pin.path, fxShort(pin.path), () => go(pin.path),
         h('button', { class: 'btn small', title: tr('바로가기에서 빼기'), onclick: () => { store('pocketPins', JSON.stringify(fxPins().filter((x) => x.path !== pin.path))); renderSheet(); } }, '✕'))),
+      row('🖥', tr('서버 (SFTP)'), tr('운영 서버의 로그·설정 파일 열기와 저장'), () => { closeSheet(); openRemote(); }),
       h('div', { class: 'sheet-note' }, tr('폴더를 길게 눌러 "바로가기에 추가"를 고르면 여기에 고정됩니다.')),
       h('div', { class: 'sheet-title fx-sub-title' }, tr('최근 파일')), seg,
       ...(recent.length ? recent.slice(0, 40).map((r) => row(r.by === 'claude' ? '🤖' : '✎', baseName(r.path),

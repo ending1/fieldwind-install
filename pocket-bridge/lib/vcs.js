@@ -15,7 +15,27 @@ const RUN_MS = 60000;
 const MAX_OUT = 64 * 1024 * 1024;
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
 
-function run(cmd, args, cwd, { input, ms = RUN_MS, buffer = false } = {}) {
+// svn logins typed in the app and not saved: kept in memory only, per working copy root,
+// and passed with --password-from-stdin (never on the command line).
+const SVN_LOGINS = new Map();
+const SVN_NET = new Set(['log', 'update', 'commit', 'diff', 'info', 'ls', 'cat']);
+const os = require('os');
+
+function run(cmd, args, cwd, opts = {}) {
+  const login = cmd === 'svn' && SVN_NET.has(args[0]) && SVN_LOGINS.get(cwd);
+  if (!login) return run0(cmd, args, cwd, opts);
+  let a = [...args, '--username', login.user, '--password-from-stdin', '--no-auth-cache'];
+  let tmp = null;
+  const i = a.indexOf('-F');
+  if (i >= 0 && a[i + 1] === '-' && opts.input != null) { // the message moves to a file: stdin carries the password
+    tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'fw-msg-')), 'msg');
+    fs.writeFileSync(tmp, opts.input, { mode: 0o600 });
+    a[i + 1] = tmp;
+  }
+  return run0(cmd, a, cwd, { ...opts, input: login.pass + '\n' }).finally(() => { if (tmp) fs.rmSync(path.dirname(tmp), { recursive: true, force: true }); });
+}
+
+function run0(cmd, args, cwd, { input, ms = RUN_MS, buffer = false } = {}) {
   return new Promise((resolve) => {
     const env = { ...process.env, LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8', GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', PAGER: 'cat' };
     const p = execFile(cmd, args, { cwd, env, timeout: ms, maxBuffer: MAX_OUT, encoding: buffer ? 'buffer' : 'utf8' }, (err, out, errOut) => {
@@ -97,7 +117,7 @@ async function vcsStatus(dir) {
   if (r.code) fail(r, 'svn status');
   const info = await run('svn', ['info', '--show-item', 'url', '--non-interactive'], w.root);
   const rev = await run('svn', ['info', '--show-item', 'revision', '--non-interactive'], w.root);
-  return { ...w, branch: info.code ? null : info.out.trim(), revision: rev.code ? null : rev.out.trim(), files: parseSvnStatus(r.out, w.root) };
+  return { ...w, branch: info.code ? null : info.out.trim(), revision: rev.code ? null : rev.out.trim(), files: parseSvnStatus(r.out, w.root), login: loginState(w.root) };
 }
 
 // The file as the repository has it (git HEAD, svn BASE: no network for svn). New files: ''.
@@ -290,4 +310,38 @@ async function vcsRevert({ root, files } = {}, keep) {
   return { reverted: list.length, kept };
 }
 
-module.exports = { parseSvnUpdate, detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, vcsResolve, vcsRevision, parseSvnStatus, parseGitStatus };
+// ---------------------------------------------------------------- svn login
+// Checks a user name and password against the repository (svn info -r HEAD). save: svn keeps
+// it in ~/.subversion/auth as plain text (Termux's svn has no keyring; without the option it
+// keeps the user name only). Otherwise the bridge keeps it in memory until it restarts.
+async function vcsLogin({ root, user, pass, save } = {}) {
+  const w = await need(root);
+  if (w.kind !== 'svn') throw new HttpError(400, 'svn only: git uses its own credential helper or an SSH key');
+  if (!user || !pass) throw new HttpError(400, 'user and password needed');
+  SVN_LOGINS.delete(w.root);
+  const args = ['info', '-r', 'HEAD', '--show-item', 'url', '--non-interactive', '--username', String(user), '--password-from-stdin'];
+  args.push(...(save ? ['--config-option', 'servers:global:store-plaintext-passwords=yes', '--config-option', 'servers:global:store-passwords=yes'] : ['--no-auth-cache']));
+  const r = await run0('svn', [...args, w.root], w.root, { input: String(pass) + '\n' });
+  if (r.code) fail(r, 'svn login');
+  if (!save) SVN_LOGINS.set(w.root, { user: String(user), pass: String(pass) });
+  return { ok: true, saved: Boolean(save), url: r.out.trim() };
+}
+
+// Forgets the login: the in-memory one, and the one svn saved for this repository.
+async function vcsLogout({ root } = {}) {
+  const w = await need(root);
+  if (w.kind !== 'svn') throw new HttpError(400, 'svn only');
+  const had = SVN_LOGINS.delete(w.root);
+  const url = (await run0('svn', ['info', '--show-item', 'repos-root-url', '--non-interactive', w.root], w.root)).out.trim();
+  let removed = 0;
+  if (url) {
+    const host = url.replace(/^(\w+:\/\/[^/]+).*$/, '$1');
+    const r = await run0('svn', ['auth', '--remove', '*' + host.replace(/^\w+:\/\//, '') + '*', '--non-interactive'], w.root);
+    const m = /Deleted (\d+) matching/.exec(r.out); removed = m ? Number(m[1]) : 0;
+  }
+  return { ok: true, memory: had, removed };
+}
+
+const loginState = (root) => ({ memory: SVN_LOGINS.has(root), user: SVN_LOGINS.has(root) ? SVN_LOGINS.get(root).user : null });
+
+module.exports = { vcsLogin, vcsLogout, loginState, parseSvnUpdate, detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, vcsResolve, vcsRevision, parseSvnStatus, parseGitStatus };

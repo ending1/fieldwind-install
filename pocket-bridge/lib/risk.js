@@ -28,7 +28,7 @@ const BASH_RULES = [
 ];
 
 // Files whose change can lock the user out, leak secrets, or change what runs later.
-const SENSITIVE = /(^|[\s/'"=])(\.ssh\/|\.gnupg\/|\.env(\.[\w-]+)?(?=$|[\s'"])|\.netrc|\.npmrc|\.pypirc|\.gitconfig|\.git\/(config|hooks\/)|\.bashrc|\.bash_profile|\.profile|\.zshrc|\.claude\/(settings[\w.-]*\.json|CLAUDE\.md)|\.claude\.json|\.pocket-bridge\/|\.termux\/|credentials|id_(rsa|ed25519|ecdsa)|\.(pem|key|p12|pfx|jks|keystore)(?=$|[\s'"]))/;
+const SENSITIVE = /(^|[\s/'"=])(\.ssh\/|\.gnupg\/|\.subversion\/auth|\.env(\.[\w-]+)?(?=$|[\s'"])|\.netrc|\.npmrc|\.pypirc|\.gitconfig|\.git\/(config|hooks\/)|\.bashrc|\.bash_profile|\.profile|\.zshrc|\.claude\/(settings[\w.-]*\.json|CLAUDE\.md)|\.claude\.json|\.pocket-bridge\/|\.termux\/|credentials|id_(rsa|ed25519|ecdsa)|\.(pem|key|p12|pfx|jks|keystore)(?=$|[\s'"]))/;
 const WRITES_IN_SHELL = /(>|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bchmod\b|\bln\b|\btruncate\b)/;
 
 function permRisk(toolName, input) {

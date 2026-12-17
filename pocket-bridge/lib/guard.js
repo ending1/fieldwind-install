@@ -13,7 +13,9 @@ const { CLAUDE_USER, CONFIG, NATIVE, log } = require('./core');
 
 const SECRET_FILES = () => [path.join(CONFIG.stateDir, 'token'), path.join(CONFIG.stateDir, 'sql', 'secrets.json')];
 // "//" starts an absolute path in Claude's rules ("/x" would be relative to the settings file).
-const denyRules = () => SECRET_FILES().flatMap((f) => [`Read(/${f})`, `Edit(/${f})`]);
+// svn's saved passwords (plain text when saved from the app's login sheet): a folder.
+const SECRET_DIRS = () => [path.join(os.homedir(), '.subversion', 'auth')];
+const denyRules = () => [...SECRET_FILES().flatMap((f) => [`Read(/${f})`, `Edit(/${f})`]), ...SECRET_DIRS().flatMap((d) => [`Read(/${d}/**)`, `Edit(/${d}/**)`])];
 
 // The settings files of the accounts Claude runs as: native mode, Termux's home; proot,
 // root's and the normal user's (uid 1000) homes.
