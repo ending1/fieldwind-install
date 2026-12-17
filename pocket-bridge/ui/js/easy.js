@@ -40,7 +40,7 @@ async function easyAutoFallback() {
 function renderEasyRow() {
   const m = $('#easy-mini'); if (m) m.textContent = easyOn() ? tr('켜짐') : tr('꺼짐');
   // developer rows in the menu are hidden in easy mode
-  for (const id of ['#btn-db', '#btn-inspect', '#btn-term', '#chip-model', '#chip-mode', '#btn-here-term', '#btn-mcp', '#btn-handoff-in', '#btn-outline', '#btn-diff', '#btn-replace']) { const b = $(id); if (b) b.classList.toggle('easy-hide', easyOn()); }
+  for (const id of ['#btn-db', '#btn-inspect', '#btn-term', '#chip-model', '#chip-mode', '#btn-here-term', '#btn-mcp', '#btn-handoff-in', '#btn-pc-view', '#btn-outline', '#btn-diff', '#btn-replace']) { const b = $(id); if (b) b.classList.toggle('easy-hide', easyOn()); }
   const add = $('#chip-addfile'); if (add) add.classList.toggle('easy-show', easyOn());
 }
 

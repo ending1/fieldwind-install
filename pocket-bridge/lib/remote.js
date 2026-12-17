@@ -10,7 +10,7 @@ const fsp = fs.promises;
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { CONFIG, HttpError, ROOTS, inRoots } = require('./core');
 const Legacy = require('./legacy');
 
@@ -310,6 +310,40 @@ async function sftp(h, lines, ms = RUN_MS) {
     throw new HttpError(500, msg);
   }
   return out;
+}
+
+// ---------------------------------------------------------------- ssh commands (lib/pcwatch.js)
+// A shell script run on the server with the same login as sftp (key, or the password in memory).
+const sshTarget = (h) => (h.from === 'app' ? h.host : h.name);
+function askEnv(h) {
+  const adir = askpassRun(h);
+  return { adir, env: adir ? { SSH_ASKPASS: askpassFile(), SSH_ASKPASS_REQUIRE: 'force', DISPLAY: process.env.DISPLAY || ':0', FW_ASKPASS_DIR: adir } : null };
+}
+function sshFail(h, r) {
+  const msg = String(r.err || '').split('\n').filter(Boolean).slice(-4).join('\n').trim() || 'ssh failed';
+  if (/Permission denied \(|Too many authentication|Authentication failed/i.test(msg)) return new HttpError(401, msg, { auth: true, password: PASSWORDS.has(h.name) });
+  if (/no matching (host key|key exchange|cipher)|no mutual signature/i.test(msg)) return new HttpError(502, msg, { legacy: true });
+  if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(msg)) return new HttpError(502, msg, { hostKey: true });
+  if (/Could not resolve|Connection (refused|timed out|closed)|closed by remote host|Network is unreachable|timed out|Broken pipe|Connection reset/i.test(msg)) return new HttpError(502, msg, { network: true });
+  return null; // the script's own exit code: the caller decides
+}
+async function sshExec(host, script, ms = RUN_MS) {
+  const h = findHost(host);
+  const { adir, env } = askEnv(h);
+  let r;
+  try { r = await run('ssh', [...sshArgs(h), sshTarget(h), 'sh -c ' + shq(script)], null, ms, env); }
+  finally { if (adir) fs.rmSync(adir, { recursive: true, force: true }); }
+  if (r.code === 255) throw sshFail(h, r) || new HttpError(502, r.err || 'ssh failed');
+  return { code: r.code, out: decodeOut(h, r.out), err: r.err };
+}
+// A long-running script (tail -F): the process, and a cleanup to call when it ends.
+function sshSpawn(host, script) {
+  const h = findHost(host);
+  const { adir, env } = askEnv(h);
+  const p = spawn('ssh', [...sshArgs(h), sshTarget(h), 'sh -c ' + shq(script)], { env: { ...process.env, LC_ALL: 'C.UTF-8', ...(env || {}) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const cleanup = () => { if (adir) fs.rmSync(adir, { recursive: true, force: true }); };
+  p.on('close', cleanup);
+  return { proc: p, fail: (err) => sshFail(h, { err }) };
 }
 
 const MON = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
@@ -819,4 +853,4 @@ async function removeBackups({ host, names } = {}) {
   return { ok: true, removed: names.length };
 }
 
-module.exports = { RETRY, upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };
+module.exports = { RETRY, sshExec, sshSpawn, shq, upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };

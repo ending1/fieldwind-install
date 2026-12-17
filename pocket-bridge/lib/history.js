@@ -154,7 +154,6 @@ async function searchHistory(q, cwd, limit) {
 
 const PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects');
 const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
-const MAX_RESULT_CHARS = 20000;
 
 async function findTranscript(id) {
   if (!/^[0-9a-f-]{36}$/.test(id)) return null;
@@ -167,16 +166,9 @@ async function findTranscript(id) {
   return null;
 }
 
-function blockText(content) {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content.map((b) => (b.type === 'text' ? b.text : b.type === 'image' ? '[' + tr('이미지') + ']' : '[' + b.type + ']')).join('\n');
-}
+const { lineItems, blockText, INTERNAL_USER_TEXT } = require('./lineitems');
 
-const INTERNAL_USER_TEXT = /^\s*(<(command-|local-command|system-reminder|bash-|task-notification)|\[(?:(?:FieldWind|Pocket Code) 앱 알림|FieldWind app note)\])/; // old transcripts carry the old name
-
-// Turns the CLI's JSONL log into the items the UI draws: user text, assistant
-// text, tool calls and their results. Everything else in the log is internal.
+// The CLI's JSONL log of a session here, as the items the UI draws.
 async function readTranscript(id, limit = 600) {
   const file = await findTranscript(id);
   if (!file) return { found: false, total: 0, items: [] };
@@ -198,29 +190,7 @@ async function readTranscript(id, limit = 600) {
     if (!line) continue;
     let m;
     try { m = JSON.parse(line); } catch { continue; }
-    if ((m.type !== 'user' && m.type !== 'assistant') || m.isSidechain || m.isMeta || m.isApiErrorMessage || !m.message) continue;
-    if (m.message.model === '<synthetic>') continue; // filler the CLI writes itself, e.g. "No response requested."
-    const ts = Date.parse(m.timestamp) || 0;
-    const c = m.message.content;
-    if (m.type === 'user') {
-      if (typeof c === 'string') { if (c.trim() && !INTERNAL_USER_TEXT.test(c)) items.push({ t: 'user', text: c, ts, id: m.uuid }); continue; }
-      if (!Array.isArray(c)) continue;
-      const userText = [];
-      for (const b of c) {
-        if (b.type === 'tool_result') {
-          let r = blockText(b.content);
-          if (r.length > MAX_RESULT_CHARS) r = r.slice(0, MAX_RESULT_CHARS) + '\n…' + tr('(생략)');
-          items.push({ t: 'tool_result', toolUseId: b.tool_use_id, isError: Boolean(b.is_error), text: r, ts });
-        } else if (b.type === 'text' && b.text.trim() && !INTERNAL_USER_TEXT.test(b.text)) userText.push(b.text);
-        else if (b.type === 'image') userText.push('[' + tr('이미지') + ']');
-      }
-      if (userText.length) items.push({ t: 'user', text: userText.join('\n'), ts, id: m.uuid });
-    } else if (Array.isArray(c)) {
-      for (const b of c) {
-        if (b.type === 'text' && b.text.trim()) items.push({ t: 'text', text: b.text, ts });
-        else if (b.type === 'tool_use') items.push({ t: 'tool_use', id: b.id, name: b.name, input: b.input, ts });
-      }
-    }
+    items.push(...lineItems(m));
   }
   return { found: true, total: items.length, items: items.slice(-limit) };
 }
@@ -228,4 +198,5 @@ async function readTranscript(id, limit = 600) {
 module.exports.findTranscript = findTranscript;
 module.exports.listHistory = listHistory;
 module.exports.readTranscript = readTranscript;
+module.exports.lineItems = lineItems;
 module.exports.searchHistory = searchHistory;

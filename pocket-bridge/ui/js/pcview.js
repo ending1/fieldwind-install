@@ -1,0 +1,138 @@
+// FieldWind: a Claude Code session running on a PC, watched live (bridge: lib/pcwatch.js).
+// Pick a server (the PC), pick one of its recent sessions, and a tab follows it as it grows.
+// When the CLI runs in tmux on the PC, the tab can also type into it and press keys for the
+// CLI's own questions, looking at the pane's screen. Without tmux it only shows.
+
+const PC_POLL_MS = 1500;
+
+async function openPcView() {
+  let r;
+  try { r = await api('GET', '/api/remote/hosts'); rmHostsCache = r.hosts; } catch (e) { toast(e.message); return; }
+  if (!r.hosts.length) { toast(tr('먼저 ★ → 서버 (SFTP)에서 PC를 서버로 추가하세요 (SSH가 켜진 PC: Linux, Mac, Windows의 WSL)')); return; }
+  const sel = h('select', { class: 'sheet-input' }, ...r.hosts.map((x) => h('option', { value: x.name }, x.name)));
+  sel.value = load('pocketPcHost') && r.hosts.some((x) => x.name === load('pocketPcHost')) ? load('pocketPcHost') : r.hosts[0].name;
+  const list = h('div', { class: 'pc-list' }, h('div', { class: 'sheet-note' }, tr('불러오는 중…')));
+  const fill = async () => {
+    store('pocketPcHost', sel.value);
+    list.replaceChildren(h('div', { class: 'sheet-note' }, tr('PC의 세션 목록을 읽는 중…')));
+    let s;
+    try { s = await api('GET', '/api/pc/sessions?' + q({ host: sel.value })); } catch (e) { list.replaceChildren(h('div', { class: 'sheet-note warn-text' }, e.message)); rmError(e, sel.value, fill); return; }
+    if (s.noClaude || !s.sessions.length) { list.replaceChildren(h('div', { class: 'sheet-note' }, tr('이 PC에서 Claude Code 세션을 찾지 못했습니다 (~/.claude/projects).'))); return; }
+    list.replaceChildren(...s.sessions.map((x) => h('button', { class: 'opt-row', onclick: () => { closeSheet(); openPcTab(sel.value, x); } },
+      h('span', { class: 'check' }, '🖥'),
+      h('div', { class: 'grow' }, h('div', { class: 'main' }, x.title || tr('(첫 요청 없음)')),
+        h('div', { class: 'sub mono' }, [fxShort(x.cwd || ''), ago(x.mtime)].filter(Boolean).join(' · '))))));
+  };
+  sel.onchange = fill;
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('PC 세션 실시간 보기')),
+    h('div', { class: 'sheet-note' }, tr('PC에서 돌고 있는 Claude Code 세션을 여기서 따라 봅니다. PC에서 tmux 안에 실행 중이면 이어서 입력도 할 수 있습니다.')),
+    sel, list, h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('닫기')))];
+  openSheet('fx');
+  fill();
+}
+
+function ago(ms) {
+  if (!ms) return '';
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return tr('방금');
+  if (s < 3600) return tr('{n}분 전', { n: Math.floor(s / 60) });
+  if (s < 86400) return tr('{n}시간 전', { n: Math.floor(s / 3600) });
+  return tr('{n}일 전', { n: Math.floor(s / 86400) });
+}
+
+async function openPcTab(host, sess) {
+  const key = 'pc://' + host + '/' + sess.id;
+  const old = state.tabs.find((x) => x.path === key);
+  // the viewer lives in the files panel: on a phone the panel has to open for the tab to show
+  if (old) { openFiles(true); showViewer(); activateTab(old); return; }
+  const t = newTab(key, 'pc', '🖥 ' + (sess.title || sess.id).slice(0, 18));
+  t.title = sess.title || tr('PC 세션'); // the viewer's header line
+  openFiles(true); showViewer(); activateTab(t);
+  const logBox = h('div', { class: 'pc-log' });
+  const status = h('div', { class: 'pc-status sheet-note' }, tr('PC에 연결하는 중…'));
+  const input = h('textarea', { class: 'sheet-input pc-input', rows: 2, placeholder: tr('PC의 Claude에게 보낼 글 (tmux에서 실행 중일 때)'), disabled: true });
+  const sendBtn = h('button', { class: 'btn primary', disabled: true }, tr('보내기'));
+  const screenBox = h('pre', { class: 'pc-screen hidden' });
+  const keysRow = h('div', { class: 'pc-keys hidden' });
+  const screenBtn = h('button', { class: 'btn small', disabled: true }, tr('PC 화면'));
+  const paneNote = h('div', { class: 'sheet-note muted' });
+  t.el.replaceChildren(h('div', { class: 'pc-tab' },
+    h('div', { class: 'pc-head' }, h('div', { class: 'main' }, sess.title || sess.id), h('div', { class: 'sub mono' }, host + ' · ' + fxShort(sess.cwd || ''))),
+    status, logBox,
+    h('div', { class: 'pc-bottom' }, paneNote, screenBox, keysRow, h('div', { class: 'pc-row' }, input, sendBtn), h('div', { class: 'pc-row' }, screenBtn,
+      h('button', { class: 'btn small', onclick: () => findPane() }, tr('tmux 다시 찾기'))))));
+  let since = 0; let watchId = null; let timer = null; let pane = null; let alive = true;
+  const tools = new Map(); // tool_use id -> row
+  const add = (it) => {
+    if (it.t === 'user') logBox.append(h('div', { class: 'msg user pc-msg' }, it.text));
+    else if (it.t === 'text') logBox.append(h('div', { class: 'msg assistant pc-msg' }, renderMarkdown(it.text)));
+    else if (it.t === 'tool_use') {
+      const row = h('details', { class: 'pc-tool' }, h('summary', null, toolLabel(it.name) + ' · ' + String(toolSummary(it.name, it.input) || '').slice(0, 120)), h('pre', null, JSON.stringify(it.input, null, 2).slice(0, 4000)));
+      tools.set(it.id, row); logBox.append(row);
+    } else if (it.t === 'tool_result') {
+      const row = tools.get(it.toolUseId);
+      const pre = h('pre', { class: it.isError ? 'pc-err' : '' }, String(it.text || '').slice(0, 4000));
+      if (row) { row.append(h('div', { class: 'sys' }, it.isError ? tr('오류') : tr('결과')), pre); if (it.isError) row.classList.add('error'); } else logBox.append(pre);
+    } else if (it.t === 'note') logBox.append(h('div', { class: 'sys' }, tr('대화를 압축했습니다')));
+  };
+  const stick = () => { const near = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 80; return () => { if (near) logBox.scrollTop = logBox.scrollHeight; }; };
+  const pollOnce = async () => {
+    if (!alive || !watchId) return;
+    let r;
+    try { r = await api('GET', '/api/pc/poll?' + q({ id: watchId, since })); } catch (e) {
+      if (e.status === 404) { status.textContent = tr('PC 연결이 끊겼습니다. 다시 연결하는 중…'); watchId = null; start(); return; }
+      status.textContent = e.message; return;
+    }
+    if (r.items.length) { const go = stick(); for (const it of r.items) add(it); since = r.seq; go(); }
+    if (r.stopped && r.stopped !== 'stopped') { status.textContent = r.stopped === 'auth' ? tr('PC 로그인이 필요합니다') : tr('PC 연결이 끊겼습니다') + (r.error ? ': ' + r.error : ''); watchId = null; if (alive) setTimeout(start, 5000); return; }
+    status.textContent = tr('실시간으로 보는 중 · {h}', { h: host });
+  };
+  const start = async () => {
+    if (!alive) return;
+    try { const w = await api('POST', '/api/pc/watch', { host, file: sess.file }); watchId = w.id; if (!w.reused) since = 0; logBox.replaceChildren(); tools.clear(); }
+    catch (e) { status.textContent = e.message; rmError(e, host, start); return; }
+    clearInterval(timer); timer = setInterval(pollOnce, PC_POLL_MS); pollOnce();
+  };
+  const findPane = async () => {
+    pane = null; input.disabled = true; sendBtn.disabled = true; screenBtn.disabled = true;
+    let p;
+    try { p = await api('GET', '/api/pc/panes?' + q({ host, cwd: sess.cwd || '' })); } catch (e) { paneNote.textContent = e.message; return; }
+    if (!p.tmux) { paneNote.textContent = tr('이 PC에 tmux가 없어 보기만 됩니다. PC에서 tmux 안에 claude를 실행하면 여기서 이어서 입력할 수 있습니다.'); return; }
+    if (!p.match) {
+      paneNote.textContent = p.matches > 1 ? tr('이 폴더에서 Claude를 실행 중인 tmux 창이 여럿이라 고르지 못했습니다. 보기만 됩니다.')
+        : tr('이 세션의 폴더에서 Claude를 실행 중인 tmux 창이 없습니다. 보기만 됩니다. (PC에서 이 폴더로 가서 tmux 안에 claude --resume 하면 이어서 입력할 수 있습니다)');
+      return;
+    }
+    pane = p.match; input.disabled = false; sendBtn.disabled = false; screenBtn.disabled = false;
+    paneNote.textContent = tr('PC의 tmux 창 {p}에 입력합니다. Claude가 질문(승인 등)을 하면 "PC 화면"을 눌러 보고 키로 답하세요.', { p: (p.panes.find((x) => x.id === pane) || {}).name || pane });
+  };
+  const send = async () => {
+    const text = input.value.trim(); if (!text || !pane) return;
+    sendBtn.disabled = true;
+    try { await api('POST', '/api/pc/type', { host, pane, text }); input.value = ''; toast(tr('PC로 보냈습니다')); }
+    catch (e) {
+      if (e.body && e.body.waiting) { toast(tr('PC의 Claude가 질문(승인 등)에 답을 기다리고 있습니다. PC 화면에서 먼저 답하세요. 보낼 글은 그대로 둡니다.')); screenBox.classList.remove('hidden'); keysRow.classList.remove('hidden'); showScreen(); }
+      else toast(e.message);
+    }
+    finally { sendBtn.disabled = false; }
+  };
+  sendBtn.onclick = send;
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); send(); } });
+  const showScreen = async () => {
+    if (!pane) return;
+    try { const s = await api('GET', '/api/pc/screen?' + q({ host, pane, lines: 30 })); screenBox.textContent = s.text; screenBox.scrollTop = screenBox.scrollHeight; } catch (e) { screenBox.textContent = e.message; }
+  };
+  // a number picks and decides (number + Enter); arrows and ⏎ for the rest
+  const KEYS = [['1E', '1'], ['2E', '2'], ['3E', '3'], ['Enter', '⏎'], ['Escape', 'Esc'], ['Up', '↑'], ['Down', '↓'], ['BTab', '⇧Tab'], ['CtrlC', 'Ctrl+C']];
+  keysRow.replaceChildren(...KEYS.map(([k, label]) => h('button', { class: 'btn small', onclick: async () => {
+    if (k === 'CtrlC' && !confirm(tr('PC의 Claude에 Ctrl+C를 보낼까요? 하던 일을 멈춥니다.'))) return;
+    try { await api('POST', '/api/pc/key', { host, pane, key: k }); setTimeout(showScreen, 400); } catch (e) { toast(e.message); }
+  } }, label)), h('button', { class: 'btn small', onclick: showScreen }, tr('새로 고침')));
+  screenBtn.onclick = () => { const on = screenBox.classList.toggle('hidden'); keysRow.classList.toggle('hidden', on); if (!on) showScreen(); };
+  t.logStop = () => { alive = false; clearInterval(timer); if (watchId) api('POST', '/api/pc/unwatch', { id: watchId }).catch(() => {}); };
+  await start();
+  findPane();
+}
+
+const pcBtn = $('#btn-pc-view');
+if (pcBtn) pcBtn.onclick = (e) => { e.stopPropagation(); if (state.info) openPcView(); };

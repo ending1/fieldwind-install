@@ -787,3 +787,19 @@ body.wide #slash-pop { left: max(14px, calc((100% - 840px) / 2)); right: max(14p
 /* worktree rows: the text on its own line, the buttons below it */
 .wt-row { flex-wrap: wrap; row-gap: 6px; }
 .wt-row .grow { flex-basis: 100%; }
+
+/* PC session watched live (pcview.js) */
+.pc-tab { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.pc-head { padding: 8px 12px; border-bottom: 1px solid var(--line, #333); }
+.pc-head .main { font-weight: 600; }
+.pc-log { flex: 1; overflow-y: auto; padding: 8px 12px; min-height: 120px; }
+.pc-msg { margin: 6px 0; }
+.pc-tool { margin: 4px 0; font-size: 13px; opacity: .9; }
+.pc-tool.error summary { color: var(--err); }
+.pc-tool pre, .pc-log > pre { max-height: 240px; overflow: auto; font-size: 12px; }
+.pc-err { color: var(--err); }
+.pc-bottom { border-top: 1px solid var(--line, #333); padding: 8px 12px; }
+.pc-row { display: flex; gap: 8px; align-items: flex-end; margin-top: 6px; }
+.pc-input { flex: 1; resize: vertical; }
+.pc-screen { max-height: 260px; overflow: auto; font-size: 12px; background: var(--code); padding: 8px; border-radius: 6px; white-space: pre-wrap; }
+.pc-keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
