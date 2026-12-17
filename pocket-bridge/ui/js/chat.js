@@ -341,7 +341,7 @@ function addPermCard(p) {
     actions.append(h('button', { class: 'btn ok', onclick: () => answer('allow', { updatedInput: { ...p.input, answers } }) }, tr('답변 보내기')));
   } else if (p.toolName === 'ExitPlanMode') {
     // As on the PC: go ahead with edits allowed, go ahead asking for each edit, or keep planning.
-    actions.append(h('button', { class: 'btn ok', onclick: async () => { await answer('allow'); applySetting({ permissionMode: 'acceptEdits' }); } }, tr('진행 · 편집 자동 승인')));
+    actions.append(h('button', { class: 'btn ok', onclick: () => answer('allow', { setMode: 'acceptEdits' }) }, tr('진행 · 편집 자동 승인')));
     actions.append(h('button', { class: 'btn', onclick: () => answer('allow') }, tr('진행 · 편집마다 확인')));
     actions.append(h('button', { class: 'btn', onclick: () => planFeedback(answer) }, tr('계속 계획 (고칠 점 쓰기)…')));
   } else {
@@ -484,7 +484,7 @@ function onClaude(m, ts) {
     if (c && c.pct >= 70 && !state.compactOffered) {
       state.compactOffered = true;
       log().append(h('div', { class: 'sys' }, tr('컨텍스트가 {p}% 찼습니다. 압축하면 앞 대화를 요약해 이어 갑니다.', { p: c.pct }) + ' ',
-        h('button', { class: 'btn small', onclick: () => { $('#input').value = '/compact'; send(); } }, tr('지금 압축 (/compact)'))));
+        h('button', { class: 'btn small', onclick: async () => { const i = $('#input'); const draft = i.value; i.value = '/compact'; await send(); if (draft && !i.value) { i.value = draft; autosize(); } } }, tr('지금 압축 (/compact)'))));
       scrollDown();
     }
     fetchUsage(); // a turn just spent some of the plan limit

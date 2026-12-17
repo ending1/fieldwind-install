@@ -126,6 +126,7 @@ function askpassFile() {
     fs.writeFileSync(f, `#!${sh}
 d="$FW_ASKPASS_DIR"; p="$1"
 jh=$(cat "$d/jumphost" 2>/dev/null); th=$(cat "$d/host" 2>/dev/null)
+case "$p" in *assphrase*) cat "$d/pass"; echo; exit 0;; esac
 if [ -s "$d/jump" ]; then
   case "$p" in *"@$jh'"*|*"@$jh)"*) cat "$d/jump"; echo; exit 0;; esac
   case "$p" in *"@$th'"*|*"@$th)"*) cat "$d/pass"; echo; exit 0;; esac
@@ -417,7 +418,7 @@ function unvisName(h, name) {
 }
 
 // Folders a web server usually serves: no .bak next to files there.
-const WEB_ROOT = /\/(webapps|htdocs|public_html|wwwroot|www|WebContent|webroot|docroot|ROOT|html|static|public)\//i;
+const WEB_ROOT = /\/(webapps|htdocs|public_html|wwwroot|www|WebContent|webroot|docroot|ROOT|html|static|public|webhome|docs|autodeploy|applications|deployments|stage|servers\/[^/]+\/tmp)\//i; // + JEUS webhome, WebtoB docs, WebLogic
 
 const stamp = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
 const decodeText = (b) => { try { return UTF8.decode(b); } catch { try { return Legacy.decodeEucKr(b, true); } catch { return b.toString('utf8'); } } };
@@ -454,11 +455,16 @@ async function push({ local, force, noBackup } = {}) {
     // root (webapps, htdocs ...) can be downloaded by anyone. "beside" only outside web roots.
     const beside = h.backup === 'beside' && !WEB_ROOT.test(m.path);
     backupWhere = beside ? 'beside' : 'home';
-    bak = beside ? m.path + '.fw-' + stamp() + '.bak' : '.fw-backup/' + m.path.replace(/^\/+/, '').replace(/\//g, '__') + '.' + stamp() + '.bak';
+    let flat = m.path.replace(/^\/+/, '').replace(/\//g, '__');
+    if (Buffer.byteLength(flat) > 180) flat = crypto.createHash('sha1').update(m.path).digest('hex').slice(0, 12) + '__' + path.posix.basename(m.path); // names over 255 bytes fail
+    bak = beside ? m.path + '.fw-' + stamp() + '.bak' : '.fw-backup/' + flat + '.' + stamp() + '.bak';
     await fsp.writeFile(back, source, { mode: 0o600 });
     try { await sftp(h, [...(beside ? [] : [['-mkdir', R('.fw-backup')]]), ['put', L(back), R(bak)]]); }
     catch (e) {
       await fsp.rm(back, { force: true });
+      // A full disk: the upload would fail the same way and leave the file cut short, with no
+      // backup to go back to: never without a backup then.
+      if (e.extra && e.extra.diskFull) throw new HttpError(507, 'the server disk is full: no backup, so not uploaded: ' + e.message, { backupFailed: true, diskFull: true });
       if (!noBackup) throw new HttpError(409, 'no backup could be made on the server: ' + e.message, { backupFailed: true, perm: e.status === 403 });
       bak = null;
     }
@@ -500,4 +506,21 @@ async function push({ local, force, noBackup } = {}) {
   return { ok: true, host: m.host, path: m.path, backup: bak, backupWhere };
 }
 
-module.exports = { hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };
+// The backups in ~/.fw-backup of a server (newest first), and removing chosen ones.
+async function backups({ host } = {}) {
+  const h = findHost(host);
+  let out = '';
+  try { out = await sftp(h, [['ls', '-ln', R('.fw-backup')]]); } catch (e) { if (e.status === 404) return { host: h.name, items: [] }; throw e; }
+  const items = parseLs(out).filter((e) => !e.dir).map((e) => ({ name: unvisName(h, e.name.replace(/^.*\//, '')), size: e.size, mtime: e.mtime }));
+  return { host: h.name, items: items.sort((a, b) => b.mtime - a.mtime) };
+}
+
+async function removeBackups({ host, names } = {}) {
+  const h = findHost(host);
+  if (!Array.isArray(names) || !names.length) throw new HttpError(400, 'names needed');
+  for (const n of names) if (typeof n !== 'string' || !/\.bak$/.test(n) || n.includes('/')) throw new HttpError(400, 'bad backup name: ' + n);
+  await sftp(h, names.map((n) => ['rm', R('.fw-backup/' + n)]));
+  return { ok: true, removed: names.length };
+}
+
+module.exports = { backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };

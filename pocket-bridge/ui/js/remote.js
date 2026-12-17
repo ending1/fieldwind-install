@@ -54,10 +54,12 @@ function rmAddHost(x) {
       closeSheet(); openRemote();
     } catch (e) { toast(tr('저장하지 못했습니다') + ': ' + e.message); }
   };
+  const cleanup = () => rmBackupsSheet(x.name);
   const remove = async () => { if (!confirm(tr("'{n}' 서버를 목록에서 뺄까요?", { n: x.name }))) return; await api('POST', '/api/remote/remove-host', { name: x.name }); closeSheet(); openRemote(); };
   fx.view = () => [h('div', { class: 'sheet-title' }, edit ? x.name : tr('서버 추가'), config ? h('span', { class: 'muted' }, '~/.ssh/config') : null), name, host, user, port, auth, jump, jumpAuth, enc, backup,
     h('label', { class: 'opt-row' }, legacy, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('옛 서버 호환')), h('div', { class: 'sub' }, tr('옛 AIX·Solaris·SunSSH: ssh-rsa, SHA1 키 교환, CBC 암호를 켭니다. 접속이 "no matching ..."로 실패할 때만')))),
     h('div', { class: 'sheet-note' }, tr('비밀번호는 저장하지 않습니다. 키로 접속하면 "키 등록"으로 한 번 등록하고, 비밀번호로 접속하면 브리지가 켜져 있는 동안만 기억합니다.')),
+    edit ? h('button', { class: 'opt-row', onclick: cleanup }, h('span', { class: 'check' }, '🗄'), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('서버 백업 정리')), h('div', { class: 'sub' }, tr('~/.fw-backup에 쌓인 백업 보기·지우기')))) : null,
     h('div', { class: 'sheet-btns' }, edit && !config ? h('button', { class: 'btn', onclick: remove }, tr('목록에서 빼기')) : null, h('button', { class: 'btn', onclick: () => openRemote() }, tr('취소')), h('button', { class: 'btn primary', onclick: go }, edit ? tr('저장') : tr('추가')))];
   openSheet('fx');
   if (!edit) setTimeout(() => name.focus(), 50);
@@ -198,6 +200,8 @@ function rmAfterSave(t, rem) {
       catch (e) { rmError(e, host); }
     }]);
     setNote(t, { kind: 'warn', text: tr('휴대폰에는 저장했지만 서버에는 올리지 않았습니다: 연 뒤에 서버 파일이 바뀌었습니다 (다른 사람 또는 배포).'), actions });
+  } else if (rem.backupFailed && rem.diskFull) {
+    setNote(t, { kind: 'error', text: '⚠ ' + tr('서버 디스크가 꽉 차서 백업도 만들 수 없어 올리지 않았습니다. 서버 파일은 그대로입니다. 디스크를 비운 뒤 다시 올리세요 (백업 없이 올리면 파일이 잘릴 수 있어 막아 두었습니다).'), actions: [[tr('다시 올리기'), () => retry(), true]] });
   } else if (rem.backupFailed) {
     setNote(t, { kind: 'warn', text: tr('서버에 백업(.bak)을 만들 수 없어 올리지 않았습니다 (폴더에 쓰기 권한 없음).'), actions: [[tr('백업 없이 올리기'), () => { if (confirm(tr('되돌릴 백업 없이 서버 파일을 덮을까요?'))) retry({ noBackup: true }); }, true]] });
   } else if (rem.perm) {
@@ -214,4 +218,25 @@ function rmAfterSave(t, rem) {
     setNote(t, { kind: 'warn', text: tr('휴대폰에는 저장했지만 서버에 올리지 못했습니다') + ': ' + rem.error, actions: [[tr('다시 올리기'), () => retry(), true]] });
   }
   return true;
+}
+
+// ~/.fw-backup on a server: newest first, choose and remove, or everything older than 30 days.
+async function rmBackupsSheet(host) {
+  let r;
+  try { r = await api('GET', '/api/remote/backups?' + q({ host })); } catch (e) { rmError(e, host, () => rmBackupsSheet(host)); return; }
+  const sel = new Set();
+  const old = r.items.filter((b) => Date.now() / 1000 - b.mtime > 30 * 86400).map((b) => b.name);
+  const del = async (names) => {
+    if (!names.length || !confirm(tr('서버 백업 {n}개를 지울까요? 되돌릴 수 없습니다.', { n: names.length }))) return;
+    try { await api('POST', '/api/remote/remove-backups', { host, names }); toast(tr('{n}개를 지웠습니다', { n: names.length })); rmBackupsSheet(host); } catch (e) { rmError(e, host); }
+  };
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버 백업'), h('span', { class: 'muted' }, host + ' · ~/.fw-backup')),
+    ...(r.items.length ? r.items.slice(0, 300).map((b) => { const ck = h('input', { type: 'checkbox', onchange: (e) => { if (e.target.checked) sel.add(b.name); else sel.delete(b.name); } });
+      return h('label', { class: 'opt-row' }, ck, h('div', { class: 'grow' }, h('div', { class: 'main mono' }, b.name.replace(/__/g, '/')), h('div', { class: 'sub' }, fmtSize(b.size) + ' · ' + new Date(b.mtime * 1000).toLocaleString()))); })
+      : [h('div', { class: 'sheet-note' }, tr('백업이 없습니다.'))]),
+    h('div', { class: 'sheet-btns' },
+      old.length ? h('button', { class: 'btn', onclick: () => del(old) }, tr('30일 지난 것 ({n}개)', { n: old.length })) : null,
+      r.items.length ? h('button', { class: 'btn danger', onclick: () => del([...sel]) }, tr('고른 것 지우기')) : null,
+      h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
+  openSheet('fx');
 }

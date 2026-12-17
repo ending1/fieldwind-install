@@ -52,7 +52,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.48.0';
+const VERSION = '0.48.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -316,7 +316,6 @@ class Session {
     if (!this.alive()) throw new HttpError(409, 'session is not running');
     if (b.action === 'reconnect') await this.controlP({ subtype: 'mcp_reconnect', serverName: b.name }, Models.MCP_RECONNECT_TIMEOUT_MS);
     else await this.controlP({ subtype: 'mcp_toggle', serverName: b.name, enabled: b.action === 'enable' });
-    setTimeout(() => markKeep(this), 2000); // a reconnected server is a new process
     try { return await Models.mcpStatusOf(this); } catch { return { at: Date.now(), sessionId: this.id, servers: null, stale: false }; }
   }
 
@@ -380,7 +379,6 @@ class Session {
     }
 
     if (m.type === 'system' && m.subtype === 'init') {
-      if (!this.keepPids) setTimeout(() => markKeep(this), 1500); // MCP servers are up by now
       this.info = { claudeSessionId: m.session_id, model: m.model, cwd: m.cwd, permissionMode: m.permissionMode, tools: m.tools };
       if (Array.isArray(m.slash_commands)) saveCommands(m.slash_commands);
     }
@@ -429,23 +427,28 @@ class Session {
     this.push(ev);
   }
 
-  answer(requestId, { behavior, message, updatedInput, always, riskAck }) {
+  answer(requestId, { behavior, message, updatedInput, always, riskAck, setMode }) {
     const p = this.pending.get(requestId);
     if (!p) throw new HttpError(404, 'no pending permission request ' + requestId);
     let response;
-    if (behavior === 'allow' && updatedInput && typeof updatedInput === 'object') {
-      // Edited before allowing: judged again on what will really run.
+    if (behavior === 'allow' && updatedInput && typeof updatedInput === 'object' && JSON.stringify(updatedInput) !== JSON.stringify(p.input)) {
+      // Edited before allowing: judged again on what will really run, and asked again whenever it
+      // is risky (also for the same reason: rm -rf ./build edited into rm -rf ~).
       const risk = permRisk(p.toolName, updatedInput);
-      if (risk && risk !== p.risk && riskAck !== true) throw new HttpError(409, 'the edited input is risky: ' + risk, { risk });
+      if (risk && riskAck !== true) throw new HttpError(409, 'the edited input is risky: ' + risk, { risk });
     }
+    if (setMode != null && !(p.toolName === 'ExitPlanMode' && setMode === 'acceptEdits' && behavior === 'allow')) throw new HttpError(400, 'setMode: acceptEdits, on a plan approval only');
     if (behavior === 'allow') {
       response = { behavior: 'allow', updatedInput: updatedInput || p.input };
       if (always != null) response.updatedPermissions = alwaysRules(p, always);
+      // Plan approved "with edits accepted": the mode changes in the same answer, for this session only.
+      if (setMode) response.updatedPermissions = [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }];
     }
     else if (behavior === 'deny') response = { behavior: 'deny', message: message || 'Denied by user in app' };
     else throw new HttpError(400, 'behavior must be allow or deny');
     this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
     this.pending.delete(requestId);
+    if (setMode && behavior === 'allow') { this.permissionMode = normMode('acceptEdits'); this.pushSettings(); } // the chip, before the CLI says so
     this.lastActivity = Date.now();
     this.push(response.updatedPermissions ? { kind: 'permission_resolved', requestId, behavior, always: always.scope } : { kind: 'permission_resolved', requestId, behavior });
   }
@@ -524,29 +527,16 @@ function descendants(rootPid) {
 
 const WRAPPER = /shell-snapshots/; // the shell Claude's Bash tool runs each command in
 
-// MCP servers (and other helpers the CLI starts with itself) are not commands: what runs when the
-// session starts, or right after an MCP reconnect, is remembered and left alone by Stop, with
-// its children. Without that list (no init seen yet) everything below the CLI counts.
-function markKeep(s) {
-  if (!s.proc || s.status === 'exited') return;
-  const keep = new Set(s.keepPids || []);
-  const underWrapper = new Set();
-  for (const p of descendants(s.proc.pid)) {
-    if (WRAPPER.test(p.cmd) || underWrapper.has(p.ppid)) { underWrapper.add(p.pid); continue; }
-    keep.add(p.pid);
-  }
-  s.keepPids = keep;
-}
-
-// The commands Claude started (not the shell wrappers, not MCP servers).
+// The commands Claude started: the shells its Bash tool runs them in (they source a shell
+// snapshot) and everything below them. MCP servers and the CLI's other helpers are not under such
+// a shell, so Stop leaves them alone, however late they start. (The CLI's shell keeps running
+// after the command, it runs "pwd -P" after it, so the command never replaces it.)
 function commandProcs(s) {
   if (!s.proc || s.status === 'exited') return [];
-  const keep = s.keepPids || new Set();
-  const kept = new Set();
+  const under = new Set();
   const out = [];
   for (const p of descendants(s.proc.pid)) {
-    if (keep.has(p.pid) || kept.has(p.ppid)) { kept.add(p.pid); continue; }
-    out.push(p);
+    if (WRAPPER.test(p.cmd) || under.has(p.ppid)) { under.add(p.pid); out.push(p); }
   }
   return out;
 }
@@ -1141,6 +1131,8 @@ async function handle(req, res) {
       case 'POST prefs': return sendJson(res, 200, Remote.setPrefs(await readJson(req)));
       case 'POST login': return sendJson(res, 200, await Remote.login(await readJson(req)));
       case 'POST logout': return sendJson(res, 200, Remote.logout(await readJson(req)));
+      case 'GET backups': return sendJson(res, 200, await Remote.backups({ host: sp.get('host') }));
+      case 'POST remove-backups': return sendJson(res, 200, await Remote.removeBackups(await readJson(req)));
       case 'GET ls': return sendJson(res, 200, await Remote.ls({ host: sp.get('host'), path: sp.get('path') || '' }));
       case 'POST get': return sendJson(res, 200, await Remote.get(await readJson(req)));
       case 'POST push': { const b = await readJson(req); return sendJson(res, 200, await Remote.push({ local: await safePath(b.local), force: b.force === true, noBackup: b.noBackup === true })); }

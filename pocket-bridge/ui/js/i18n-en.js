@@ -2,6 +2,14 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ "30일 지난 것 ({n}개)": "Older than 30 days ({n})",
+ "~/.fw-backup에 쌓인 백업 보기·지우기": "See and remove the backups in ~/.fw-backup",
+ "고른 것 지우기": "Remove selected",
+ "백업이 없습니다.": "No backups.",
+ "서버 디스크가 꽉 차서 백업도 만들 수 없어 올리지 않았습니다. 서버 파일은 그대로입니다. 디스크를 비운 뒤 다시 올리세요 (백업 없이 올리면 파일이 잘릴 수 있어 막아 두었습니다).": "The server disk is full, so no backup could be made and nothing was uploaded. The server file is unchanged. Free some space and upload again (uploading without a backup could cut the file short, so it is blocked).",
+ "서버 백업": "Server backups",
+ "서버 백업 {n}개를 지울까요? 되돌릴 수 없습니다.": "Remove {n} server backups? This cannot be undone.",
+ "서버 백업 정리": "Clean up server backups",
  "CLAUDE.md 편집 (프로젝트·개인)": "Edit CLAUDE.md (project, personal)",
  "계속 계획": "Keep planning",
  "계속 계획 (고칠 점 쓰기)…": "Keep planning (say what to change)…",

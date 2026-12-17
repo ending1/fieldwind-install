@@ -28,7 +28,7 @@ const BASH_RULES = [
 ];
 
 // Files whose change can lock the user out, leak secrets, or change what runs later.
-const SENSITIVE = /(^|[\s/'"=])(\.ssh\/|\.gnupg\/|\.subversion\/auth|\.env(\.[\w-]+)?(?=$|[\s'"])|\.netrc|\.npmrc|\.pypirc|\.gitconfig|\.git\/(config|hooks\/)|\.bashrc|\.bash_profile|\.profile|\.zshrc|\.claude\/(settings[\w.-]*\.json|CLAUDE\.md)|\.claude\.json|\.pocket-bridge\/|\.termux\/|credentials|id_(rsa|ed25519|ecdsa)|\.(pem|key|p12|pfx|jks|keystore)(?=$|[\s'"]))/;
+const SENSITIVE = /(^|[\s/'"=])(\.ssh\/|\.gnupg\/|\.subversion\/auth|\.env(\.[\w-]+)?(?=$|[\s'"])|\.netrc|\.npmrc|\.pypirc|\.gitconfig|\.git\/(config|hooks\/)|\.bashrc|\.bash_profile|\.profile|\.zshrc|\.claude\/(settings[\w.-]*\.json|CLAUDE\.md|agents\/|commands\/|hooks\/|skills\/)|CLAUDE(\.local)?\.md(?=$|[\s'"])|\.claude\.json|\.pocket-bridge\/|\.termux\/|credentials|id_(rsa|ed25519|ecdsa)|\.(pem|key|p12|pfx|jks|keystore)(?=$|[\s'"]))/;
 const WRITES_IN_SHELL = /(>|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bchmod\b|\bln\b|\btruncate\b)/;
 
 function permRisk(toolName, input) {
@@ -44,9 +44,13 @@ function permRisk(toolName, input) {
   if (/^mcp__/.test(toolName)) {
     const op = String(toolName).split('__').pop();
     const name = op === 'executeDestructive' || op === 'executeWrite' ? op + (i.name ? ':' + i.name : '') : op;
-    if (/^(get|list|search|fetch|read|query|lookup|find|describe|show|view|check|executeRead)/i.test(op)) return null;
-    if (/destructive|delete|remove|drop|purge|transition|create|update|edit|write|send|post|publish|add|comment|move|archive|merge|deploy|upload|assign|close|reopen|cancel|approve|invite|share|set|rename|unshare|execute/i.test(op)) return tr('외부 서비스 변경 (MCP: {op})', { op: name });
-    return null;
+    // Reads only by a known read verb (get, list, search ...) or a read-only name (...Info,
+    // ...Status); anything else may change something, so it is asked (unknown verbs included:
+    // run_, start_, stop_, submit ...).
+    const readOnly = /^(get|list|search|fetch|read|query|lookup|find|describe|show|view|check|count|preview|download|whoami|executeRead)/i.test(op)
+      || /^[a-z]+(UserInfo|Info|Status|Details?|Context|Resources|Metadata|Usage|Profiles|Schema)$/i.test(op) || /^(db_whoami|db_usage|db_profiles)$/.test(op);
+    if (readOnly && !/delete|remove|destructive/i.test(op)) return null;
+    return tr('외부 서비스 변경 (MCP: {op})', { op: name });
   }
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(toolName)) {
     const f = String(i.file_path || i.notebook_path || '');
