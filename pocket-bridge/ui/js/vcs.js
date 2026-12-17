@@ -290,10 +290,15 @@ async function worktreesSheet(dir) {
     for (;;) {
       try {
         const x = await api('POST', '/api/vcs/worktree-remove', { root: r.root, wt: w.path, force, deleteBranch: delBranch });
-        toast(tr('지웠습니다') + (x.branch ? ' · ' + (x.branch.removed ? tr('브랜치도 지움') : tr('브랜치는 남김: {w}', { w: x.branch.why || '' })) : ''));
+        toast(tr('지웠습니다') + (x.branch && x.branch.removed ? ' · ' + tr('브랜치도 지움') : ''));
+        // the branch has commits not in main: kept; dropping them is a separate, explicit choice
+        if (x.branch && x.branch.kept && confirm(tr("브랜치 '{b}'는 남겼습니다: main에 없는 커밋 {n}개가 있습니다. 이 커밋까지 버리고 브랜치를 지울까요? 되돌리기 어렵습니다.", { b: x.branch.name, n: x.branch.unmerged == null ? '?' : x.branch.unmerged }))) {
+          try { await api('POST', '/api/vcs/branch-drop', { root: r.root, branch: x.branch.name }); toast(tr('브랜치를 지웠습니다')); } catch (e2) { toast(e2.message); }
+        }
         worktreesSheet(dir); return;
       } catch (e) {
-        if (!force && e.body && e.body.dirty && confirm(tr('커밋 안 한 파일이 있습니다. 그 내용까지 버리고 지울까요? 되돌릴 수 없습니다.'))) { force = true; continue; }
+        if (e.body && e.body.inUse) { toast(tr('이 worktree에서 일하는 세션이 있습니다. 그 세션을 먼저 끝내세요')); return; }
+        if (!force && e.body && e.body.dirty && confirm(tr('커밋 안 한 파일이 있습니다. 그 파일들만 버리고 worktree를 지울까요? (브랜치의 커밋은 건드리지 않습니다) 되돌릴 수 없습니다.'))) { force = true; continue; }
         toast(e.message); return;
       }
     }

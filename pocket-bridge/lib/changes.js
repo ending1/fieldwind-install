@@ -91,6 +91,7 @@ async function sessionChanges(s, { last } = {}) {
     if (!p) return { since: null, files: [], insertions: 0, deletions: 0, last: true };
     const x = await s.controlP({ subtype: 'rewind_files', user_message_id: p.id, dry_run: true }, REWIND_TIMEOUT_MS);
     if (!x.canRewind) return { since: null, files: [], insertions: 0, deletions: 0, last: true, note: x.error || null };
+    s.lastSinceTs = p.ts || 0;
     return listed(s, x, p, true);
   }
   // The first few earlier messages, then the first one sent here: messages from before
@@ -134,14 +135,29 @@ async function readSmall(p) {
 }
 
 // Before (session start) and now, for one file of the last change list.
-async function changeFile(s, file) {
+// The copy of a file from just before the last request: the CLI backs a file up right before
+// its first edit in a turn, so the first backup made after that request holds it. Null when
+// there is none (then the conversation-start copy is used, and said so).
+async function beforeTurn(s, file, ts) {
+  if (!ts) return null;
+  for (let v = 1; v < 500; v++) {
+    const f = backupFile(s, file, v);
+    const st = await fsp.stat(f).catch(() => null);
+    if (!st) return null;
+    if (st.mtimeMs >= ts - 2000) return f;
+  }
+  return null;
+}
+
+async function changeFile(s, file, { last } = {}) {
   if (typeof file !== 'string' || !s.lastChanges || !s.lastChanges.has(file)) throw new HttpError(404, 'not in the change list; reload it');
   // Same rule as the file API: contents only from inside the roots.
   try { await safePath(file, { mustExist: false }); } catch { return { path: file, before: null, after: null, outside: true }; }
-  const before = await readSmall(backupFile(s, file));
+  const turnCopy = last ? await beforeTurn(s, file, s.lastSinceTs) : null;
+  const before = await readSmall(turnCopy || backupFile(s, file));
   const after = await readSmall(file);
   const created = await createdHere(s, file, s.changesSince && s.changesSince.ts);
-  return { path: file, before: before.text, after: after.text, created: created === true, unknown: created === null,
+  return { path: file, before: before.text, after: after.text, created: created === true, unknown: created === null, base: !last ? 'start' : turnCopy || !(await isFile(backupFile(s, file))) ? 'last' : 'start',
     tooBig: Boolean(before.tooBig || after.tooBig), binary: Boolean(before.binary || after.binary) };
 }
 

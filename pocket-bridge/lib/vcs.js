@@ -387,13 +387,16 @@ async function worktrees(dir) {
   }
   return { root: main.path, mainBranch: main.branch, worktrees: out };
 }
-async function worktreeRemove({ root, wt, force, deleteBranch } = {}) {
+// force: the worktree's uncommitted files are thrown away. The branch is only ever removed when
+// fully merged (git branch -d); dropping unmerged commits is a separate, explicit call.
+async function worktreeRemove({ root, wt, force, deleteBranch, busy } = {}) {
   const { list, main } = await worktreeRepo(root);
   const t = list.find((x) => x.path === wt);
   if (!t) throw new HttpError(404, 'no such worktree: ' + wt);
   if (t === main) throw new HttpError(400, 'the main worktree is not removed here');
   if (!inRoots(t.path)) throw new HttpError(403, 'the worktree is outside the allowed folders');
   if (t.locked) throw new HttpError(409, 'the worktree is locked (git worktree unlock first)', { locked: true });
+  if (busy && busy(t.path)) throw new HttpError(409, 'a session is working in this worktree; end it first', { inUse: true });
   const r = await run('git', ['worktree', 'remove', ...(force ? ['--force'] : []), t.path], main.path);
   if (r.code) {
     if (/modified or untracked|contains modified|is dirty/i.test(r.err)) throw new HttpError(409, 'the worktree has uncommitted files', { dirty: true });
@@ -401,11 +404,25 @@ async function worktreeRemove({ root, wt, force, deleteBranch } = {}) {
   }
   let branch = null;
   if (deleteBranch && t.branch && t.branch !== main.branch) {
-    const b = await run('git', ['branch', force ? '-D' : '-d', t.branch], main.path);
-    branch = b.code ? { name: t.branch, kept: true, why: (b.err || '').trim().split('\n').pop() } : { name: t.branch, removed: true };
+    const b = await run('git', ['branch', '-d', t.branch], main.path);
+    if (b.code) {
+      const n = await run('git', ['rev-list', '--count', main.branch + '..' + t.branch], main.path);
+      branch = { name: t.branch, kept: true, unmerged: Number((n.out || '').trim()) || null, why: (b.err || '').trim().split('\n').pop() };
+    } else branch = { name: t.branch, removed: true };
   }
   return { ok: true, removed: t.path, branch };
 }
+// A branch left by a removed worktree, with commits not in the main branch: removed only when
+// asked for by name (git branch -D), never the main worktree's branch or one checked out.
+async function branchDrop({ root, branch } = {}) {
+  const { list, main } = await worktreeRepo(root);
+  if (typeof branch !== 'string' || !/^[\w./-]{1,200}$/.test(branch) || branch.startsWith('-')) throw new HttpError(400, 'bad branch name');
+  if (branch === main.branch || list.some((x) => x.branch === branch)) throw new HttpError(409, 'the branch is checked out in a worktree');
+  const b = await run('git', ['branch', '-D', branch], main.path);
+  if (b.code) fail(b, 'git branch -D');
+  return { ok: true, removed: branch };
+}
+
 // What a worktree changed against the main branch (from where they parted), uncommitted
 // files included: the list, then one file's two sides.
 async function worktreeDiff({ root, wt } = {}) {
@@ -438,4 +455,4 @@ async function worktreeFile({ root, wt, base, file } = {}) {
   return { file, before: B && B.text != null ? B.text : null, after: A && A.text != null ? A.text : null, tooBig: Boolean((B && B.tooBig) || (A && A.tooBig)), binary: Boolean((B && B.binary) || (A && A.binary)) };
 }
 
-module.exports = { worktrees, worktreeRemove, worktreeDiff, worktreeFile, parseWorktrees, vcsLogin, vcsLogout, loginState, parseSvnUpdate, detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, vcsResolve, vcsRevision, parseSvnStatus, parseGitStatus };
+module.exports = { worktrees, worktreeRemove, branchDrop, worktreeDiff, worktreeFile, parseWorktrees, vcsLogin, vcsLogout, loginState, parseSvnUpdate, detect, vcsStatus, vcsBase, vcsLog, vcsCommit, vcsUpdate, vcsRevert, vcsResolve, vcsRevision, parseSvnStatus, parseGitStatus };

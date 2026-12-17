@@ -627,7 +627,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
   // only the changed ones: a file is skipped only when the server's copy has the same content
   // (read back and compared; never by time, as server clocks drift, nor by size alone).
   // Over 20 MB it is always sent.
-  let skipped = 0;
+  let skipped = 0; let compared = null;
   if (changedOnly) {
     const same = new Set();
     const cand = items.filter((it) => it.had && it.had.size === it.size && it.size <= BIG_CHECK);
@@ -644,8 +644,9 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
     }
     const keep = items.filter((it) => !same.has(it));
     skipped = items.length - keep.length;
+    compared = { n: cand.length, bytes: cand.reduce((n, it) => n + it.size, 0) };
     items.splice(0, items.length, ...keep);
-    if (!items.length) return { ok: true, host: h.name, files: [], skipped, serverOnly: serverOnly.slice(0, 200), serverOnlyCount: serverOnly.length, made: [] };
+    if (!items.length) return { ok: true, host: h.name, files: [], skipped, compared, serverOnly: serverOnly.slice(0, 200), serverOnlyCount: serverOnly.length, made: [] };
     for (let i = mk.length - 1; i >= 0; i--) if (!items.some((it) => it.d === mk[i] || it.d.startsWith(mk[i] + '/'))) mk.splice(i, 1);
   }
   const dirsNow = [...new Set(items.map((it) => it.d))];
@@ -746,7 +747,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside, changedOnl
   const after = await listAll().catch(() => new Map());
   const res = items.map((it) => { const now = at(after, it.d, it.name); return { path: it.rpath, size: it.size, replaced: Boolean(it.had), backup: it.had ? (where === 'home' ? it.homeBak : it.besideBak) : null, mode: it.mode, modeOk: Boolean(now && permOctal(now.perms) === it.mode), ownerChanged: Boolean(it.had && now && it.had.owner !== now.owner), owner: now && now.owner, oldOwner: it.had && it.had.owner, checked: it.size <= BIG_CHECK ? 'content' : 'size' }; });
   const one = res[0];
-  return { ok: true, host: h.name, files: res, made: mk, skipped, serverOnly: serverOnly.slice(0, 200), serverOnlyCount: serverOnly.length, oldBackupsRemoved: oldRemoved, backupWhere: res.some((r) => r.backup) ? where : null, modeFailed: res.filter((r) => !r.modeOk).map((r) => r.path), ...(res.length === 1 ? one : {}) };
+  return { ok: true, host: h.name, files: res, made: mk, skipped, compared, serverOnly: serverOnly.slice(0, 200), serverOnlyCount: serverOnly.length, oldBackupsRemoved: oldRemoved, backupWhere: res.some((r) => r.backup) ? where : null, modeFailed: res.filter((r) => !r.modeOk).map((r) => r.path), ...(res.length === 1 ? one : {}) };
 }
 
 // The backups in ~/.fw-backup of a server (newest first), and removing chosen ones.

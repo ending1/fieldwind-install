@@ -656,7 +656,8 @@ function changesSheet() {
   else {
     out.push(h('button', { class: 'btn primary chg-review', onclick: () => { closeSheet(); reviewChanges(d.files, 0, d.last); } }, tr('차례로 검토 ({n}개)', { n: d.files.length })));
     // The CLI counts lines for the rewind (what going back would add/remove): the other way round for "Claude changed".
-    out.push(h('div', { class: 'sheet-note' }, tr(d.last ? '{n}개 파일 · 줄 +{add} −{del} · 마지막 요청 "{text}" 이후' : '{n}개 파일 · 줄 +{add} −{del} · 첫 요청 "{text}" 이후', { n: d.files.length, add: d.deletions, del: d.insertions, text: (d.since.text || '').slice(0, 30) })));
+    out.push(h('div', { class: 'sheet-note' }, easyOn() ? tr(d.last ? '{n}개 파일 · 마지막 요청 "{text}" 이후' : '{n}개 파일 · 첫 요청 "{text}" 이후', { n: d.files.length, text: (d.since.text || '').slice(0, 30) })
+      : tr(d.last ? '{n}개 파일 · 줄 +{add} −{del} · 마지막 요청 "{text}" 이후' : '{n}개 파일 · 줄 +{add} −{del} · 첫 요청 "{text}" 이후', { n: d.files.length, add: d.deletions, del: d.insertions, text: (d.since.text || '').slice(0, 30) })));
     for (const f of d.files) {
       out.push(h('div', { class: 'svc-row chg-row' },
         h('span', { class: 'chg-badge ' + f.status }, CHG_KO[f.status] || f.status),
@@ -668,10 +669,10 @@ function changesSheet() {
     out.push(h('div', { class: 'sheet-btns' },
       h('button', { class: 'btn small danger', disabled: Boolean(chg.busy), onclick: () => rewindAsk(d.since.id, d.since.text) }, d.last ? tr('이 요청 전으로 모두 되돌리기') : tr('전부 대화 시작 전으로'))));
   }
-  if (state.sessionCwd) out.push(h('button', { class: 'opt-row', onclick: () => { closeSheet(); openFiles(true); openVcs(state.sessionCwd); } },
+  if (state.sessionCwd && !easyOn()) out.push(h('button', { class: 'opt-row', onclick: () => { closeSheet(); openFiles(true); openVcs(state.sessionCwd); } },
     h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('작업 폴더 전체 변경 (SVN/git)')),
       h('div', { class: 'sub' }, tr('명령으로 바뀐 파일까지 저장소 기준으로 보고, 직접 커밋합니다')))));
-  out.push(h('div', { class: 'sheet-note muted' }, tr('Claude가 Edit·Write 도구로 바꾼 파일입니다. 명령(Bash)으로 바뀐 파일은 나오지 않습니다. 대화의 내 메시지를 누르면 그 요청 전으로 되돌릴 수도 있습니다. "확인 불가"는 대화 전 사본이 없는 파일이라 하나씩 되돌리기를 하지 않습니다.')));
+  out.push(h('div', { class: 'sheet-note muted' }, easyOn() ? tr('Claude가 고친 파일입니다. "차례로 검토"로 하나씩 보고, "되돌리기"로 고치기 전으로 돌릴 수 있습니다. Claude가 프로그램을 실행해서 생긴 파일은 여기 나오지 않습니다.') : tr('Claude가 Edit·Write 도구로 바꾼 파일입니다. 명령(Bash)으로 바뀐 파일은 나오지 않습니다. 대화의 내 메시지를 누르면 그 요청 전으로 되돌릴 수도 있습니다. "확인 불가"는 대화 전 사본이 없는 파일이라 하나씩 되돌리기를 하지 않습니다.')));
   return out;
 }
 
@@ -687,11 +688,11 @@ async function openChange(f) {
   openFiles(true); showViewer(); activateTab(t);
   try { await loadCM(); } catch { /* plain fallback */ }
   let r;
-  try { r = await api('GET', `/api/sessions/${sid}/changes/file?` + q({ path: f.path })); }
+  try { r = await api('GET', `/api/sessions/${sid}/changes/file?` + q({ path: f.path, scope: chg.scope })); }
   catch (e) { t.el.replaceChildren(h('div', { class: 'note' }, changeError(e))); return; }
   if (r.outside) { t.el.replaceChildren(h('div', { class: 'note' }, tr('허용된 폴더 밖의 파일이라 여기서는 열 수 없습니다.'))); return; }
   if (r.binary || r.tooBig) { t.el.replaceChildren(h('div', { class: 'note' }, r.binary ? tr('바이너리 파일이라 비교할 수 없습니다.') : tr('파일이 커서(1 MB 넘음) 비교할 수 없습니다.'))); return; }
-  t.title = tr('대화 시작 전 → 지금') + ' · ' + f.path + (r.created ? ' ' + tr('(새 파일)') : '') + (r.unknown ? ' ' + tr('(이전 사본 없음)') : '') + (r.after == null ? ' ' + tr('(지금은 없음)') : '');
+  t.title = (r.base === 'last' ? tr('마지막 요청 전 → 지금') : tr('대화 시작 전 → 지금')) + ' · ' + f.path + (r.created ? ' ' + tr('(새 파일)') : '') + (r.unknown ? ' ' + tr('(이전 사본 없음)') : '') + (r.after == null ? ' ' + tr('(지금은 없음)') : '');
   t.el.replaceChildren();
   const host = h('div', { class: 'ed-host' }); t.el.append(host);
   t.diff = makeDiff(host, r.before || '', r.after || '', f.path);
@@ -725,7 +726,7 @@ async function reviewTab(key, title, files, i, load, act, label) {
     try { r = await load(f); } catch (e) { t.el.replaceChildren(nav, h('div', { class: 'note' }, e.message)); return; }
     if (files[i] !== f) return; // moved on meanwhile
     if (r.outside || r.binary || r.tooBig) { t.el.replaceChildren(nav, h('div', { class: 'note' }, r.outside ? tr('허용된 폴더 밖의 파일이라 여기서는 열 수 없습니다.') : r.binary ? tr('바이너리 파일이라 비교할 수 없습니다.') : tr('파일이 커서(1 MB 넘음) 비교할 수 없습니다.'))); return; }
-    t.title = label + ' · ' + f.path;
+    t.title = (typeof label === 'function' ? label(f) : label) + ' · ' + f.path;
     const host = h('div', { class: 'ed-host' });
     t.el.replaceChildren(nav, host);
     t.diff = makeDiff(host, r.before || '', r.after || '', f.path);
@@ -740,9 +741,9 @@ function reviewChanges(files, i, last) {
   const sid = state.sessionId;
   const list = files.map((f) => ({ ...f, badge: CHG_KO[f.status] || f.status }));
   return reviewTab('sess-review', tr('변경 검토'), list, i,
-    (f) => api('GET', `/api/sessions/${sid}/changes/file?` + q({ path: f.path })).catch((e) => { throw new Error(changeError(e)); }),
+    (f) => api('GET', `/api/sessions/${sid}/changes/file?` + q({ path: f.path, scope: last ? 'last' : 'all' })).then((r) => { f.base = r.base; return r; }).catch((e) => { throw new Error(changeError(e)); }),
     (f, gone) => (f.canRevert && !last ? h('button', { class: 'btn small', onclick: async () => { await revertChange(f); gone(); } }, tr('되돌리기')) : null),
-    tr('대화 시작 전 → 지금'));
+    (f) => (f.base === 'last' ? tr('마지막 요청 전 → 지금') : last ? tr('대화 시작 전 → 지금 (요청 직전 사본 없음)') : tr('대화 시작 전 → 지금')));
 }
 
 async function revertChange(f) {

@@ -54,7 +54,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.56.0';
+const VERSION = '0.56.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -432,7 +432,11 @@ class Session {
         const r = m.tool_use_result && typeof m.tool_use_result === 'object' ? m.tool_use_result : {};
         const text = Array.isArray(c.content) ? c.content.map((x) => x.text || '').join('\n') : String(c.content || '');
         let to = name === 'EnterWorktree' ? r.worktreePath : (r.restoredCwd || r.originalCwd);
-        if (!to && name === 'EnterWorktree') { const mm = /(\/[^\s'"`]+)/.exec(text); to = mm && mm[1]; } // older CLIs: the path in the text
+        if (!to && name === 'EnterWorktree') {
+          // older CLIs: a path in the text; the last folder there that is not the current one
+          const cands = (text.match(/\/[^\s'"`]+/g) || []).map((x) => x.replace(/[.,)]+$/, '')).filter((x) => { try { return x !== this.cwd && fs.statSync(x).isDirectory(); } catch { return false; } });
+          to = cands.length ? cands[cands.length - 1] : null;
+        }
         if (!to && name === 'ExitWorktree') to = this.startCwd;
         to = typeof to === 'string' ? to.replace(/[.,)]+$/, '') : null;
         let isDir = false; try { isDir = Boolean(to) && fs.statSync(to).isDirectory(); } catch { /* no */ }
@@ -689,7 +693,7 @@ function liveEntries() {
   // Not restored yet: kept as they were, so a bridge dying again during the restore loses none.
   const waiting = [...restorePending.values()].filter((e) => !sessions.has(e.id));
   return waiting.concat([...sessions.values()].filter(keep).map((s) => ({
-    id: s.id, cwd: s.cwd, model: s.model, effort: s.effort, permissionMode: s.permissionMode, runAs: s.runAs,
+    id: s.id, cwd: s.cwd, startCwd: s.startCwd, model: s.model, effort: s.effort, permissionMode: s.permissionMode, runAs: s.runAs,
     title: s.title, seq: s.seq, turns: s.turns, lastResult: s.lastResult, rewindNote: s.rewindNote,
     busy: s.status === 'busy', pending: s.pending.size, ts: Date.now(),
   })));
@@ -731,6 +735,7 @@ async function restoreSessions() {
       if (s.rootBypass) s.permissionMode = 'manual';
       // Numbering goes on past what the app saw, so its Last-Event-ID stays usable.
       s.seq = (Number(e.seq) || 0) + 1000;
+      if (typeof e.startCwd === 'string' && inRoots(e.startCwd)) s.startCwd = e.startCwd; // ExitWorktree goes back there
       s.turns = Number(e.turns) || 0; // the app counts finished turns for notifications
       s.lastResult = e.lastResult && typeof e.lastResult === 'object' ? e.lastResult : null;
       s.rewindNote = typeof e.rewindNote === 'string' ? e.rewindNote : null;
@@ -999,7 +1004,7 @@ async function handle(req, res) {
     if (parts[3] === 'permissions' && parts[4] && method === 'POST') { s.answer(parts[4], await readJson(req)); return sendJson(res, 200, { ok: true }); }
     if (parts[3] === 'interrupt' && method === 'POST') { s.interrupt(); return sendJson(res, 202, { ok: true }); }
     if (parts[3] === 'changes' && parts.length === 4 && method === 'GET') return sendJson(res, 200, await Changes.sessionChanges(s, { last: url.searchParams.get('scope') === 'last' }));
-    if (parts[3] === 'changes' && parts[4] === 'file' && parts.length === 5 && method === 'GET') return sendJson(res, 200, await Changes.changeFile(s, url.searchParams.get('path')));
+    if (parts[3] === 'changes' && parts[4] === 'file' && parts.length === 5 && method === 'GET') return sendJson(res, 200, await Changes.changeFile(s, url.searchParams.get('path'), { last: url.searchParams.get('scope') === 'last' }));
     if (parts[3] === 'changes' && parts[4] === 'revert' && parts.length === 5 && method === 'POST') return sendJson(res, 200, await Changes.revertFile(s, (await readJson(req)).path));
     if (parts[3] === 'rewind' && parts.length === 4 && method === 'POST') { const b = await readJson(req); return sendJson(res, 200, await Changes.rewindTo(s, b.id, Boolean(b.dryRun))); }
     if (parts[3] === 'procs' && parts.length === 4 && method === 'GET') return sendJson(res, 200, { procs: sessionProcs(s) });
@@ -1296,7 +1301,12 @@ async function handle(req, res) {
       case 'POST logout': return sendJson(res, 200, await Vcs.vcsLogout(await readJson(req)));
       case 'GET revision': return sendJson(res, 200, await Vcs.vcsRevision({ root: sp.get('path'), rev: sp.get('rev') }));
       case 'GET worktrees': return sendJson(res, 200, await Vcs.worktrees(sp.get('path') || CONFIG.defaultCwd));
-      case 'POST worktree-remove': return sendJson(res, 200, await Vcs.worktreeRemove(await readJson(req)));
+      case 'POST worktree-remove': {
+        // not while a running session works in it
+        const busy = (p) => [...sessions.values()].some((x) => x.alive() && x.cwd && (x.cwd === p || x.cwd.startsWith(p + '/')));
+        return sendJson(res, 200, await Vcs.worktreeRemove({ ...(await readJson(req)), busy }));
+      }
+      case 'POST branch-drop': return sendJson(res, 200, await Vcs.branchDrop(await readJson(req)));
       case 'GET worktree-diff': return sendJson(res, 200, await Vcs.worktreeDiff({ root: sp.get('path'), wt: sp.get('wt') }));
       case 'GET worktree-file': return sendJson(res, 200, await Vcs.worktreeFile({ root: sp.get('path'), wt: sp.get('wt'), base: sp.get('base'), file: sp.get('file') }));
       default: return sendJson(res, 404, { error: 'not found' });

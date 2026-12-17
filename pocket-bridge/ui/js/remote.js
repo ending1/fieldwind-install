@@ -278,13 +278,13 @@ async function rmUploadSheet(localOrList, opts = {}) {
     try {
       const u = await api('POST', '/api/remote/upload', { host: sel.value, ...(opts.folder ? { folder: opts.folder, changedOnly: changed.checked } : { locals }), rdir, allowBeside: Boolean(allowBeside) });
       if (opts.folder) store('pocketRmChangedOnly', changed.checked ? '1' : '0');
-      if (!(u.files || []).length) { toast(tr('바뀐 파일이 없어 올리지 않았습니다 ({n}개 같음)', { n: u.skipped || 0 })); rmServerOnly(u); return; }
+      if (!(u.files || []).length) { toast(tr('바뀐 파일이 없어 올리지 않았습니다 ({n}개 같음)', { n: u.skipped || 0 }) + (u.compared && u.compared.n ? ' · ' + tr('비교하려고 {n}개 {s} 받음', { n: u.compared.n, s: fmtSize(u.compared.bytes) }) : '')); rmServerOnly(u); return; }
       const files = u.files || [u];
       const bk = (b) => (b && !b.startsWith('/') ? '~/' + b : b);
       const owners = files.filter((f) => f.ownerChanged);
       const modeBad = u.modeFailed || [];
       setTimeout(() => rmServerOnly(u), 600);
-      toast((files.length > 1 ? tr('{n}개 파일을 올렸습니다 (바꾼 것 {r}개는 서버에 백업)', { n: files.length, r: files.filter((f) => f.replaced).length }) + ((u.made || []).length ? ' · ' + tr('새 폴더 {n}개', { n: u.made.length }) : '') + (u.skipped ? ' · ' + tr('같은 파일 {n}개는 건너뜀', { n: u.skipped }) : '') + (u.oldBackupsRemoved ? ' · ' + tr('이전 원본 옆 백업 {n}개 지움', { n: u.oldBackupsRemoved }) : '')
+      toast((files.length > 1 ? tr('{n}개 파일을 올렸습니다 (바꾼 것 {r}개는 서버에 백업)', { n: files.length, r: files.filter((f) => f.replaced).length }) + ((u.made || []).length ? ' · ' + tr('새 폴더 {n}개', { n: u.made.length }) : '') + (u.skipped ? ' · ' + tr('같은 파일 {n}개는 건너뜀', { n: u.skipped }) : '') + (u.compared && u.compared.n ? ' · ' + tr('비교하려고 {n}개 {s} 받음', { n: u.compared.n, s: fmtSize(u.compared.bytes) }) : '') + (u.oldBackupsRemoved ? ' · ' + tr('이전 원본 옆 백업 {n}개 지움', { n: u.oldBackupsRemoved }) : '')
         : files[0].replaced ? tr('올렸습니다: {p} · 원래 파일은 백업: {b}', { p: files[0].path, b: bk(files[0].backup) }) : tr('올렸습니다: {p}', { p: files[0].path }))
         + (modeBad.length ? ' · ⚠ ' + tr('권한을 맞추지 못한 파일 {n}개: {p}', { n: modeBad.length, p: modeBad.slice(0, 3).join(', ') }) : '')
         + (owners.length ? ' · ⚠ ' + tr('파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요', { a: owners[0].oldOwner, b: owners[0].owner }) : ''));
