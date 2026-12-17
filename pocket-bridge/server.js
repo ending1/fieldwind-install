@@ -55,7 +55,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.58.4';
+const VERSION = '0.59.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -165,7 +165,7 @@ class Session {
     // File checkpoints: lets the app list Claude's changes and put files back (rewind_files).
     // POCKET_SESSION: commands inherit it, so Stop can find the ones that left the process tree
     // (nohup ... &, a server's startup.sh) after their shell ended.
-    const env = { ...process.env, DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true', POCKET_SESSION: this.id };
+    const env = { ...process.env, PATH: Inspect.pathWithTools(), DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true', POCKET_SESSION: this.id };
     const opts0 = { cwd: this.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] };
     const opts = asUser ? runAsUser(opts0) : opts0;
     this.proc = spawn(CONFIG.claudeBin, args, opts);

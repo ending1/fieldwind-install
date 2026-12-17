@@ -11,10 +11,20 @@ const { HttpError, NATIVE, TERMUX_PREFIX, log } = require('./core');
 const STATE_FILE = process.env.POCKET_INSPECT_FILE || path.join(os.tmpdir(), 'fieldwind-inspect.json');
 const CLI_MARK = 'FieldWind fw-inspect';
 
+// Where fw-inspect and fw-doc go: Termux's bin, else /usr/local/bin, else (the bridge runs as a
+// user who cannot write there: Ubuntu as uid 1000, WSL) ~/.local/bin, which Claude's PATH gets.
+let BIN = null;
 function binDir() {
   if (process.env.POCKET_INSPECT_BIN) return process.env.POCKET_INSPECT_BIN; // tests
-  return NATIVE ? path.join(TERMUX_PREFIX, 'bin') : '/usr/local/bin';
+  if (BIN) return BIN;
+  if (NATIVE) return (BIN = path.join(TERMUX_PREFIX, 'bin'));
+  try { fs.accessSync('/usr/local/bin', fs.constants.W_OK); return (BIN = '/usr/local/bin'); } catch { /* not ours */ }
+  BIN = path.join(require('os').homedir(), '.local', 'bin');
+  try { fs.mkdirSync(BIN, { recursive: true }); } catch { /* reported when writing */ }
+  return BIN;
 }
+// PATH for Claude's process, with that folder in it.
+function pathWithTools(p = process.env.PATH || '') { const d = binDir(); return p.split(':').includes(d) ? p : d + (p ? ':' + p : ''); }
 
 function read() {
   try {
@@ -76,10 +86,35 @@ function installCli() {
 // a small main appended; same rules as fw-inspect (a file of the name not written here is left).
 const DOC_MARK = 'fieldwind fw-doc';
 const DOC_MAIN = `
-// ---- main (fw-doc <file.hwp|file.hwpx>)
+// ---- main (fw-doc <file.hwp|file.hwpx>, fw-doc fill <form.hwpx> <copy.hwpx> <what.json|->)
+const USAGE = 'usage: fw-doc <file.hwp|file.hwpx>   prints the document text (paragraphs; tables as rows, cells joined with " | ")\\n' +
+  '       fw-doc fill <form.hwpx> <copy.hwpx> <what.json | ->   writes a filled-in copy of an HWPX form (the form is not changed)\\n' +
+  '         what.json: {"cells": {"성명": "홍길동"}, "below": {"비고": "..."}, "replace": {"○○○": "홍길동"}}\\n' +
+  '           cells: the cell right of the cell that reads the label; below: the cell under it;\\n' +
+  '           replace: text in paragraphs (every place). A value may have line breaks (\\\\n).\\n' +
+  '         exit 0: all filled; 3: some not found (listed; the copy is written if anything was filled)';
+async function fillMain(a) {
+  const fs = require('fs'); const path = require('path');
+  const [src, dest, what] = a;
+  if (!src || !dest || !what) { console.error(USAGE); process.exit(2); }
+  if (path.resolve(src) === path.resolve(dest)) { console.error('fw-doc: the copy must have another name: the form is never changed'); process.exit(2); }
+  let spec;
+  try { spec = JSON.parse(what === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(what, 'utf8')); } catch (e) { console.error('fw-doc: ' + what + ': ' + e.message); process.exit(1); }
+  let buf;
+  try { if (fs.statSync(src).size > 50 * 1024 * 1024) throw new Error('over 50 MB'); buf = fs.readFileSync(src); } catch (e) { console.error('fw-doc: ' + src + ': ' + e.message); process.exit(1); }
+  let r;
+  try { r = await fillHwpx(buf, spec); } catch (e) { console.error('fw-doc: ' + String(e.message || e)); process.exit(1); }
+  for (const [k, list] of Object.entries(r.report.cells)) for (const x of list) console.log(x.error ? '  ! ' + k + ': ' + x.error : '  ' + k + ': ' + (x.was ? '"' + x.was + '" -> ' : '') + '"' + x.now.replace(/\\n/g, ' / ') + '"');
+  for (const [k, n] of Object.entries(r.report.replaced)) console.log('  replace "' + k + '": ' + n + ' place(s)');
+  if (r.buf) { const tmp = dest + '.tmp-' + process.pid; fs.writeFileSync(tmp, r.buf); fs.renameSync(tmp, dest); console.log('written: ' + dest); }
+  else console.log('nothing filled: no copy written');
+  if (r.report.missing.length) { console.log('not found: ' + r.report.missing.join(', ')); process.exit(3); }
+}
 (async () => {
+  if (process.argv[2] === 'fill') { if (/^(-h|--help)$/.test(process.argv[3] || '')) { console.log(USAGE); return; } return fillMain(process.argv.slice(3)); }
   const f = process.argv[2];
-  if (!f || f === '-h' || f === '--help') { console.error('usage: fw-doc <file.hwp|file.hwpx>   (prints the document text: paragraphs, tables as rows with " | ")'); process.exit(2); }
+  if (f === '-h' || f === '--help' || f === 'help') { console.log(USAGE); return; } // asked: not a failure
+  if (!f) { console.error(USAGE); process.exit(2); }
   let buf;
   try { const st = require('fs').statSync(f); if (st.size > 50 * 1024 * 1024) throw new Error('over 50 MB'); buf = require('fs').readFileSync(f); } catch (e) { console.error('fw-doc: ' + f + ': ' + e.message); process.exit(1); }
   try { const r = await textOf(buf); process.stdout.write(tidy(r.lines).join('\\n') + '\\n'); if (r.truncated) console.error('fw-doc: (text cut at the size limit)'); }
@@ -112,6 +147,6 @@ async function handle(method, readJson) {
 // For Claude's system prompt.
 const INSPECT_NOTE = 'FieldWind 앱 화면(사용자가 이 대화를 보고 있는 휴대폰 앱)을 직접 봐야 하면 fw-inspect 명령을 쓰세요: fw-inspect shot(스크린샷), text, eval, click, type, key, scroll, wait. 웹 페이지(이 폰의 개발 서버 등)는 fw-inspect open <url> (PC 화면은 --pc)로 앱 안 브라우저에 열어 같은 명령으로 확인합니다. 사용법은 fw-inspect help. 사용자가 앱의 설정과 도구 > 앱 검사 허용을 켜야 동작하니, 꺼져 있다고 나오면 켜 달라고 부탁하세요. 앱의 승인 요청 카드(허용·거부 버튼)는 절대 누르지 마세요.';
 
-const DOC_NOTE = '한글 문서(.hwp, .hwpx)는 직접 읽을 수 없으니 fw-doc <파일> 명령으로 글자를 꺼내 읽으세요(문단, 표는 칸을 " | "로 이은 줄). 문서보안(DRM)이 걸린 파일은 읽을 수 없다고 알려 주세요.';
+const DOC_NOTE = '한글 문서(.hwp, .hwpx)는 직접 읽을 수 없으니 fw-doc <파일> 명령으로 글자를 꺼내 읽으세요(문단, 표는 칸을 " | "로 이은 줄). HWPX 양식을 채울 때는 fw-doc fill <양식.hwpx> <사본.hwpx> <내용.json> 을 쓰세요(양식의 서식 그대로, 원본은 그대로; 사용법은 fw-doc --help). HWP(옛 형식)는 채울 수 없으니 한컴 앱에서 HWPX로 저장해 달라고 하세요. 문서보안(DRM)이 걸린 파일은 읽을 수 없다고 알려 주세요.';
 
-module.exports = { STATE_FILE, INSPECT_NOTE, DOC_NOTE, handle, installCli, installDocCli, DOC_MAIN, state, set, clear };
+module.exports = { binDir, pathWithTools, STATE_FILE, INSPECT_NOTE, DOC_NOTE, handle, installCli, installDocCli, DOC_MAIN, state, set, clear };
