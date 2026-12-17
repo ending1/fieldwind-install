@@ -619,6 +619,7 @@ async function connect(id) {
   if (state.es) { state.es.close(); state.es = null; }
   clearTimeout(state.reconnectTimer);
   state.sessionId = id; store('pocketSession', id);
+  state.replayUntil = 0; state.inReplay = false; // until this session's own count comes
   if (state.mcp && state.mcp.sessionId !== id) resetMcp();
   state.lastSeq = 0; state.reconnectNoted = false; state.title = null; state.suggestStale = false; setSuggestion(null);
   state.toolCards.clear(); state.permCards.clear(); state.subSteps.clear(); state.todos = null; state.seenUuids.clear(); state.ctxTokens = 0; state.compactOffered = false; renderCtx();

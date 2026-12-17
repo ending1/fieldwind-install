@@ -7,7 +7,9 @@
 const { tr } = require('./i18n');
 
 // Temporary folders: Linux's, and Termux's own ($PREFIX/tmp, $TMPDIR) on the phone.
-const TMPD = '(?:/tmp|/var/tmp|/dev/shm|/data/data/com\\.termux/files/usr/tmp|\\$\\{?TMPDIR\\}?|\\$\\{?PREFIX\\}?/tmp)';
+// And where a phone keeps what was just downloaded (shared Download, Termux's storage link).
+const TMPD = '(?:/tmp|/var/tmp|/dev/shm|/data/(?:data|user/0)/com\\.termux/files/usr/tmp|\\$\\{?TMPDIR\\}?|\\$\\{?PREFIX\\}?/tmp'
+  + '|(?:~|\\$\\{?HOME\\}?|/data/data/com\\.termux/files/home)/storage/(?:downloads|shared/Download)|/sdcard/Download|/storage/emulated/0/Download)';
 const BASH_RULES = [
   [/\.pocket-bridge\/(token|sql\/secrets\.json)\b/, '브리지 토큰·DB 비밀번호 파일 접근'],
   [/\bgit\s+push\b[^;&|]*(\s--force\b|\s-f\b|\s--force-with-lease\b|\s\+\S)/, '강제 push (원격 기록을 덮어씀)'],
@@ -21,10 +23,11 @@ const BASH_RULES = [
   [/\b(find)\b[^;&|]*\s(-delete|-exec\s+rm)\b/, '찾은 파일 일괄 삭제'],
   [/\b(curl|wget)\b[^;&]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/, '내려받은 스크립트를 바로 실행'],
   // a program in a temporary folder is usually one just downloaded (get-pip.py and the like)
-  [new RegExp('\\b(python[\\d.]*|node|bash|sh|zsh|perl|ruby|php|source)\\s+(-\\S+\\s+)*[\'"]?' + TMPD + '/'
+  // (the interpreter a word of its own, or a path to it: not "build.sh /tmp/out" or "--source /tmp")
+  [new RegExp('(?:^|[\\s;&|(]|/)(python[\\d.]*|node|bash|sh|zsh|perl|ruby|php|source)\\s+(-\\S+\\s+)*[\'"]?' + TMPD + '/'
     + '|(^|[;&|(]\\s*)\\.\\s+[\'"]?' + TMPD + '/' // . /tmp/x
     + '|(^|[;&|(]\\s*)[\'"]?' + TMPD + '/[^\\s;&|]+' // /tmp/x run directly
-    + '|\\bcd\\s+[\'"]?' + TMPD + '\\b[^;&|]*[;&|]+\\s*(python[\\d.]*|node|bash|sh|\\./)'), '임시 폴더의 프로그램 실행 (방금 받은 파일일 수 있음)'],
+    + '|\\b(cd|pushd)\\s+[\'"]?' + TMPD + '(?![\\w.-])[^;&|]*[;&|]+\\s*(python[\\d.]*|node|bash|sh|\\./)'), '임시·다운로드 폴더의 프로그램 실행 (방금 받은 파일일 수 있음)'],
   [/\b(mkfs(\.\w+)?|fdisk|parted)\b|\bdd\s+[^;&|]*\bof=/, '디스크에 직접 쓰기'],
   [/\b(chmod|chown)\s+(-\w*R\w*|--recursive)\b/, '권한·소유자 일괄 변경'],
   [/\b(kill|pkill|killall)\b/, '프로세스 종료'],

@@ -296,7 +296,7 @@ async function rmUploadSheet(localOrList, opts = {}) {
       // hard links refused (protected_hardlinks: the old file belongs to another account):
       // replacing then leaves a moment without the file, which a WAS can notice
       if (e.body && e.body.linkRefused) {
-        if (confirm(tr('이 서버는 접속 계정이 원래 파일에 하드 링크를 만들지 못하게 합니다 ({r}). 다른 계정(tomcat 등) 소유 파일이면 흔한 일입니다.\n\n이대로 바꿔 넣으면 원래 파일을 백업으로 옮긴 뒤 새 파일을 넣는 아주 짧은 순간(실측 약 0.05초) 파일이 없습니다. 그 순간 회선이 끊기면 다시 붙어 되돌릴 때까지(몇 초~25초) 없습니다. autoDeploy가 켜진 WAS는 그동안 앱을 내렸다 다시 올릴 수 있습니다. 운영 서버라면 WAS를 멈추고 하세요.\n\n올린 뒤 파일 소유자는 접속 계정이 됩니다. WAS가 다른 계정으로 돈다면 읽을 수 있는지 확인하세요(다음 배포부터는 틈 없이 바뀝니다).\n\n바꿔 넣을까요? (이미 올린 파일은 다시 올리지 않습니다)', { r: e.body.reason || '' }))) go(allowBeside || Boolean(e.body.beside), true);
+        if (confirm(tr('이 서버는 접속 계정이 원래 파일에 하드 링크를 만들지 못하게 합니다 ({r}). 다른 계정(tomcat 등) 소유 파일이면 흔한 일입니다.\n\n이대로 바꿔 넣으면 원래 파일을 백업으로 옮긴 뒤 새 파일을 넣는 아주 짧은 순간(실측 약 0.05초) 파일이 없습니다. 그 순간 회선이 끊기면 다시 붙어 되돌릴 때까지 없습니다(보통 몇 초. 25초 안에 회선이 돌아오지 않으면, 앱이 알려 주는 백업에서 직접 되돌려야 합니다). autoDeploy가 켜진 WAS는 그동안 앱을 내렸다 다시 올릴 수 있습니다. 운영 서버라면 WAS를 멈추고 하세요.\n\n올린 뒤 파일 소유자는 접속 계정이 됩니다. WAS가 다른 계정으로 돈다면 읽을 수 있는지 확인하세요(다음 배포부터는 틈 없이 바뀝니다).\n\n바꿔 넣을까요? (이미 올린 파일은 다시 올리지 않습니다)', { r: e.body.reason || '' }))) go(allowBeside || Boolean(e.body.beside), true);
         return;
       }
       if (e.body && e.body.perm) { toast(tr('이 서버 폴더에는 접속 계정으로 쓸 수 없습니다. root·tomcat 소유 폴더는 터미널에서 sudo로 하세요')); return; }
