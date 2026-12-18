@@ -361,7 +361,9 @@ function madeFilesCard(files) {
       // the name opens it like [열기]: an office file in its own app, a page or a picture here
       h('div', { class: 'grow', onclick: () => (canView(p) ? viewFile(p) : openExternal(p)) }, h('div', { class: 'main' }, baseNm(p)), h('div', { class: 'sub' }, p.startsWith(cwd + '/') ? p.slice(cwd.length + 1) : p)),
       ...viewRunButtons(p))),
-    files.length > 10 ? h('div', { class: 'sub' }, tr('… 외 {n}개', { n: files.length - 10 })) : null);
+    files.length > 10 ? h('div', { class: 'sub' }, tr('… 외 {n}개', { n: files.length - 10 })) : null,
+    // a filled-in Hangul form: said by the app itself, whatever Claude wrote
+    files.some((p) => /\.hwpx?$/i.test(p)) ? h('div', { class: 'sheet-note warn' }, '⚠ ' + tr('한글 문서의 도장·서명 자리는 직접 찍거나 서명하세요. 보내기 전에 [열기]로 한 번 확인하세요.')) : null);
 }
 
 // ------------------------------------------------------------------ approval cards in one line

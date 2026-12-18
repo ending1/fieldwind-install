@@ -123,9 +123,9 @@ async function fillMain(args) {
     try { fs.writeFileSync(tmp, r.buf, { flag: 'wx' }); fs.renameSync(tmp, dest); }
     catch (e) { try { fs.unlinkSync(tmp); } catch { /* not made */ } console.error('fw-doc: ' + dest + ': ' + e.message); process.exit(1); }
     console.log('written: ' + dest);
-    console.log('next: read the copy again with fw-doc to check it; tell the user in a table what went where and what was not found;');
-    console.log('      say clearly that stamps and signatures are for them to add; ask them to open it once in the Hancom app');
-    console.log('      (no Hancom app on the phone: [Share] on the file card to another device, or "한컴오피스 Viewer" from the Play Store)');
+    console.log('다음 할 일: fw-doc으로 사본을 다시 읽어 확인하고, 무엇을 어디에 넣었는지와 못 찾은 칸을 표로 알려 주세요.');
+    console.log('  도장·서명 자리는 사용자가 직접 해야 한다고 분명히 말하고, 한컴 앱에서 한 번 열어 보라고 하세요');
+    console.log('  (폰에 한컴 앱이 없으면 파일 카드의 [공유]로 다른 기기에 보내거나, Play 스토어의 무료 "한컴오피스 Viewer").');
   }
   else console.log('nothing filled: no copy written');
   if (r.report.missing.length) {

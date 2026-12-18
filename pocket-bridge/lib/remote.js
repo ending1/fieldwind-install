@@ -761,6 +761,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
   if (!bad && !netErr && !h.noShell) {
     for (const it of items.filter((x) => x.size > BIG_CHECK)) {
       let r;
+      // ssh-runs: sha256sum shasum (SERVER_COMMANDS; remote-test checks)
       try { r = await withRetry(() => sshExec(h.name, 'sha256sum -- ' + shq(it.temp) + ' 2>/dev/null || shasum -a 256 -- ' + shq(it.temp), Math.round(Math.max(RUN_MS, 60000 + it.size / 20000)))); }
       catch (e) { if (isNet(e)) { netErr = e; break; } continue; }
       const m = /^([0-9a-f]{64})\b/.exec(String(r.out || '').trim()); if (!m) continue;
@@ -894,6 +895,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
       const paths = changed.flatMap((r) => [r.path, ...(r.backup ? [r.backup.startsWith('/') ? r.backup : '$HOME/' + r.backup] : [])]);
       const script = paths.map((x, k) => `printf '@@O${k}<:>%s\\n' "$(stat -c %U ${x.startsWith('$HOME/') ? '"$HOME"/' + shq(x.slice(6)) : shq(x)} 2>/dev/null)"`).join('; ');
       const got = new Map();
+      // ssh-runs: stat printf (SERVER_COMMANDS; remote-test checks)
       for (const l of (await sshExec(h.name, script, 30000)).out.split('\n')) { const m = /^@@O(\d+)<:>(.*)$/.exec(l); if (m && m[2].trim()) got.set(Number(m[1]), m[2].trim()); }
       let k = 0;
       for (const r of changed) { r.ownerName = got.get(k++) || null; if (r.backup) r.oldOwnerName = got.get(k++) || null; }

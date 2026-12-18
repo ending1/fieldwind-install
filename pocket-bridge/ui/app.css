@@ -399,6 +399,7 @@ body.wide .svc-row:hover { background: var(--panel2); }
 /* Claude account sheet */
 .foot-row.warn .muted { color: var(--warn); }
 .sheet-note.err { color: var(--err); overflow-wrap: anywhere; }
+.sheet-note.warn { color: var(--warn); font-weight: 600; font-size: 13px; }
 .login-step { display: flex; align-items: center; gap: 10px; padding: 8px 10px; font-size: 14px; }
 .login-step .num { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--panel3); text-align: center; line-height: 22px; font-size: 12px; }
 .login-step a.btn { flex: none; text-decoration: none; }

@@ -33,6 +33,7 @@ ls -t ./*/*.jsonl 2>/dev/null | head -n ${LIST_MAX} | while IFS= read -r f; do
   printf '@@F\\t%s\\t%s\\t%s/%s\\n' "$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f")" "$(stat -c %s "$f" 2>/dev/null || stat -f %z "$f")" "$(pwd -P)" "\${f#./}"
   head -n 40 "$f" | cut -c1-6000
 done`;
+  // ssh-runs: ls stat head cut pwd printf (SERVER_COMMANDS; remote-test checks)
   const r = await Remote.sshExec(host, script, 60000);
   if (r.code === 3) return { host, sessions: [], noClaude: true };
   const out = [];
@@ -66,10 +67,12 @@ async function watch({ host, file } = {}) {
   if (!JSONL_OK.test(String(file || ''))) throw new HttpError(400, 'not a session transcript: ' + file);
   // the same session already followed: share it
   for (const w of WATCHES.values()) if (w.host === host && w.file === file && !w.stopped) { w.lastPoll = Date.now(); return { id: w.id, reused: true }; }
+  // ssh-runs: stat (SERVER_COMMANDS; remote-test checks)
   const sz = await Remote.sshExec(host, `stat -c %s ${shq(file)} 2>/dev/null || stat -f %z ${shq(file)}`, 30000);
   const size = Number(String(sz.out).trim());
   if (sz.code || !Number.isFinite(size)) throw new HttpError(404, 'no such transcript on the PC: ' + file);
   const start = Math.max(0, size - TAIL_START);
+  // ssh-runs: tail (SERVER_COMMANDS; remote-test checks)
   const { proc, fail } = Remote.sshSpawn(host, `exec tail -c +${start + 1} -F ${shq(file)}`);
   const w = { id: crypto.randomBytes(8).toString('hex'), host, file, proc, items: [], seq: 0, buf: '', dropFirst: start > 0, lastPoll: Date.now(), stopped: null, err: '' };
   proc.stdout.setEncoding('utf8');
@@ -112,6 +115,7 @@ setInterval(() => { for (const w of WATCHES.values()) if (!w.stopped && Date.now
 // ~/.local/share/claude/versions/<version>).
 const CLI_CMD = /^(claude|node|\d+\.\d+\.\d+)$/;
 async function panes({ host, cwd } = {}) {
+  // ssh-runs: tmux printf pwd (SERVER_COMMANDS; remote-test checks)
   const r = await Remote.sshExec(host, `command -v tmux >/dev/null 2>&1 || exit 4
 ${cwd ? `printf '@@R<:>%s\\n' "$(cd -- ${shq(cwd)} 2>/dev/null && pwd -P)"` : 'true'}
 tmux list-panes -a -F '#{pane_id}<:>#{pane_current_command}<:>#{pane_current_path}<:>#{session_name}:#{window_index}.#{pane_index}<:>#{pane_active}' 2>/dev/null || exit 5`, 30000);
@@ -160,6 +164,7 @@ function readMenu(visible) {
   return { waiting, menu: crypto.createHash('sha1').update(block).digest('hex').slice(0, 12) };
 }
 async function visible(host, pane) {
+  // ssh-runs: tmux (SERVER_COMMANDS; remote-test checks)
   const r = await Remote.sshExec(host, `tmux capture-pane -p -t ${shq(pane)}`, 30000);
   if (r.code) throw new HttpError(409, 'tmux could not show the pane: ' + (r.err || '').trim(), { tmux: true });
   return r.out;
@@ -180,6 +185,7 @@ ${t.includes('Esc to cancel') ? '' : `tmux capture-pane -p -t ${P} | grep -v '^ 
 tmux send-keys -t ${P} Enter` : 'true'}`;
   // (a question that came up in those 0.3 s: no Enter, it would answer it. Only the menu's own
   // "Esc to cancel" line counts here: the pasted text is on the screen too and may look like a choice.)
+  // ssh-runs: tmux grep tail printf sleep (SERVER_COMMANDS; remote-test checks)
   const r = await Remote.sshExec(host, script, 30000);
   if (r.code === 6) throw new HttpError(409, 'Claude on the PC is waiting for an answer: answer it on the PC screen first', { waiting: true });
   if (r.code === 8) throw new HttpError(409, 'the text went in, but Claude asked something meanwhile: Enter not sent', { waiting: true, typedNoEnter: true });
@@ -201,6 +207,7 @@ async function key({ host, pane, key: k, menu } = {}) {
     if (k !== 'Enter' && !now.waiting) throw new HttpError(409, 'no question on the PC screen now', { noMenu: true });
     if (now.waiting && now.menu !== menu) throw new HttpError(409, 'the question on the PC screen has changed: look at it again', { stale: true });
   }
+  // ssh-runs: tmux (SERVER_COMMANDS; remote-test checks)
   const r = await Remote.sshExec(host, `tmux send-keys -t ${shq(pane)} ${KEYS[k]}`, 30000);
   if (r.code) throw new HttpError(409, 'tmux did not take it: ' + (r.err || '').trim(), { tmux: true });
   return { ok: true };
@@ -210,6 +217,7 @@ async function key({ host, pane, key: k, menu } = {}) {
 async function screen({ host, pane, lines = 40 } = {}) {
   paneOk(pane);
   const n = Math.min(200, Math.max(5, Number(lines) || 40));
+  // ssh-runs: tmux printf (SERVER_COMMANDS; remote-test checks)
   const r = await Remote.sshExec(host, `tmux capture-pane -p -J -t ${shq(pane)} -S -${n}; printf '\\n@@V\\n'; tmux capture-pane -p -t ${shq(pane)}`, 30000);
   if (r.code) throw new HttpError(409, 'tmux could not show the pane: ' + (r.err || '').trim(), { tmux: true });
   const i = r.out.lastIndexOf('\n@@V\n');

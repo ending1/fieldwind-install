@@ -87,8 +87,10 @@ if (NATIVE && /\/linker(64)?$/.test(process.execPath)) {
 // Where JDKs are: Ubuntu's /usr/lib/jvm, Termux's $PREFIX/lib/jvm (java-21-openjdk).
 const JVM_DIRS = NATIVE ? [path.join(TERMUX_PREFIX, 'lib', 'jvm')] : ['/usr/lib/jvm'];
 // The app (up to 0.8) puts shared files in /root/pocket-inbox: in native mode that is the inbox.
+// (one condition for the files and for the paths in messages; tests turn it on outside Termux)
+const LEGACY_INBOX = NATIVE || process.env.POCKET_LEGACY_INBOX === '1';
 function legacyPath(p) {
-  if (!NATIVE || typeof p !== 'string') return p;
+  if (!LEGACY_INBOX || typeof p !== 'string') return p;
   if (p === '/root/pocket-inbox') return CONFIG.inbox;
   return p.startsWith('/root/pocket-inbox/') ? path.join(CONFIG.inbox, p.slice('/root/pocket-inbox/'.length)) : p;
 }
@@ -288,6 +290,9 @@ module.exports.NATIVE = NATIVE;
 module.exports.SH = SH;
 module.exports.TERMUX_PREFIX = TERMUX_PREFIX;
 module.exports.legacyPath = legacyPath;
+// The same in a message: each /root/pocket-inbox path (the folder itself or a file in it, not
+// /root/pocket-inbox-old) becomes the real one, as the file was put there.
+module.exports.legacyPathsIn = (text) => (LEGACY_INBOX && typeof text === 'string' ? text.replace(/\/root\/pocket-inbox(?=\/|$|[\s"'`),.;:])/g, CONFIG.inbox) : text);
 module.exports.MODEL_RE = MODEL_RE;
 module.exports.PERMISSION_MODES = PERMISSION_MODES;
 module.exports.ROOTS = ROOTS;
