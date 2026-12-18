@@ -17,6 +17,10 @@ const Legacy = require('./legacy');
 const SMALL = 5 * 1024 * 1024; // bigger asks first
 const MAX = 500 * 1024 * 1024;
 const RUN_MS = 60000;
+// How long a transfer may take before it is given up: as if the line were 30 KB/s (a weak LTE
+// signal; a real phone uploads at 0.3-0.5 MB/s), never less than the usual limit. (It was sized
+// for 30 MB/s once: a 60 MB war over LTE was cut at two minutes.)
+const transferMs = (bytes, floor = RUN_MS * 2) => Math.round(Math.max(floor, bytes / 30));
 
 // ~/.ssh, or another folder (tests): its key, known_hosts and config are used.
 const sshDir = () => process.env.POCKET_SSH_DIR || path.join(os.homedir(), '.ssh');
@@ -434,7 +438,7 @@ async function get({ host, path: rpath, big, overwrite } = {}) {
   }
   await fsp.mkdir(path.dirname(local), { recursive: true });
   const tmp = local + '.fw-part';
-  await sftp(h, [['get', R(rpath), L(tmp)]], Math.max(RUN_MS, st.size / 50000));
+  await sftp(h, [['get', R(rpath), L(tmp)]], transferMs(st.size, RUN_MS));
   await fsp.rename(tmp, local);
   if (st.size <= SMALL) { await fsp.mkdir(path.dirname(origOf(local)), { recursive: true, mode: 0o700 }); await fsp.copyFile(local, origOf(local)); }
   const meta = readJson(metaFile(), {});
@@ -701,7 +705,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
       const cd = path.join(stateDir(), 'deploy-same-' + process.pid + '-' + Math.random().toString(36).slice(2));
       try {
         await fsp.mkdir(cd, { recursive: true, mode: 0o700 });
-        await sftp(h, cand.map((it, i) => ['-get', R(it.rpath), L(path.join(cd, String(i)))]), Math.max(RUN_MS * 2, cand.reduce((n, it) => n + it.size, 0) / 30000));
+        await sftp(h, cand.map((it, i) => ['-get', R(it.rpath), L(path.join(cd, String(i)))]), transferMs(cand.reduce((n, it) => n + it.size, 0)));
         for (let i = 0; i < cand.length; i++) {
           const got = await fsp.readFile(path.join(cd, String(i))).catch(() => null);
           if (got && Buffer.compare(got, await fsp.readFile(cand[i].local)) === 0) same.add(cand[i]);
@@ -735,7 +739,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
   const reuse = new Set(allowBeside || gapOk ? items.filter((it) => { const e = at(ls, it.d, '.' + it.name + '.fw-part'); return e && e.size === it.size && e.mtime * 1000 + 60000 >= it.lmtime; }) : []);
   const puts = items.filter((it) => !reuse.has(it));
   // (a dropped line: the upload is started again for a few seconds; a put writes the temp from the start)
-  const putAll = () => sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], Math.max(RUN_MS * 2, total / 30000));
+  const putAll = () => sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], transferMs(total));
   try { await (total <= UPLOAD_RETRY_MAX ? withRetry(putAll) : putAll()); }
   catch (e) {
     if (isNet(e)) throw await droppedBefore(e, 'upload');
@@ -751,7 +755,7 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
     const cd = path.join(stateDir(), 'deploy-check-' + process.pid + '-' + Math.random().toString(36).slice(2));
     try {
       await fsp.mkdir(cd, { recursive: true, mode: 0o700 });
-      await withRetry(() => sftp(h, small.map((it, i) => ['get', R(it.temp), L(path.join(cd, String(i)))]), Math.max(RUN_MS * 2, total / 30000)));
+      await withRetry(() => sftp(h, small.map((it, i) => ['get', R(it.temp), L(path.join(cd, String(i)))]), transferMs(total)));
       for (let i = 0; i < small.length; i++) if (Buffer.compare(await fsp.readFile(path.join(cd, String(i))), await fsp.readFile(small[i].local)) !== 0) return small[i].name;
       return null;
     } catch (e) { if (isNet(e)) { netErr = e; return null; } return small[0].name; } finally { await fsp.rm(cd, { recursive: true, force: true }); }
@@ -942,4 +946,4 @@ async function removeBackups({ host, names } = {}) {
   return { ok: true, removed: names.length };
 }
 
-module.exports = { RETRY, SERVER_COMMANDS, SSH_CALL_SITES, sshExec, sshSpawn, shq, upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };
+module.exports = { RETRY, SERVER_COMMANDS, SSH_CALL_SITES, transferMs, sshExec, sshSpawn, shq, upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };

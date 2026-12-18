@@ -1791,6 +1791,7 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "PC에서 다시 보려면 터미널에서 tmux attach -t fw-{id} 를 입력하세요.": "To see it on the PC again, type tmux attach -t fw-{id} in a terminal.",
  "PC에서 claude 명령을 찾지 못했습니다.": "The claude command was not found on the PC.",
  "PC에 같은 이름의 tmux 세션({n})이 이미 있습니다. 아래 목록에서 고르세요.": "A tmux session of that name ({n}) is on the PC already. Choose it in the list below.",
- "PC에서 tmux로 다시 열었습니다 ({n})": "Reopened in tmux on the PC ({n})"
+ "PC에서 tmux로 다시 열었습니다 ({n})": "Reopened in tmux on the PC ({n})",
+ "올리지 못했습니다": "Not uploaded"
 }/*END*/);
 translateStatic();

@@ -333,7 +333,13 @@ async function rmUploadSheet(localOrList, opts = {}) {
         if (again) go(allowBeside, gapOk);
         return;
       }
-      if (e.body && e.body.uploadFailed) { toast(tr('올리지 못해 서버의 파일을 모두 원래대로 되돌려 두었습니다') + ': ' + e.message); return; }
+      if (e.body && e.body.uploadFailed) {
+        // in the large sheet, not a notice that is gone in seconds (a long upload failed)
+        const again = await askSheet({ title: tr('올리지 못했습니다'), ok: tr('다시 올리기'),
+          lines: [{ text: tr('올리지 못해 서버의 파일을 모두 원래대로 되돌려 두었습니다'), warn: true }, e.message] });
+        if (again) go(allowBeside, gapOk);
+        return;
+      }
       rmError(e, sel.value, () => go(allowBeside, gapOk));
     }
   };
