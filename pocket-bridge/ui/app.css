@@ -817,3 +817,6 @@ body.wide #slash-pop { left: max(14px, calc((100% - 840px) / 2)); right: max(14p
 .easy-pick .main { font-weight: 700; font-size: 16px; }
 .easy-pick .sub { font-size: 13px; opacity: .8; margin-top: 2px; }
 .pc-screen.pc-changed { outline: 3px solid var(--warn); }
+
+/* a long upload's progress, at the bottom of the screen */
+.upload-bar { position: fixed; left: 8px; right: 8px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 60; display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--panel, #2a2a2a); border: 1px solid var(--border, #444); font-size: 15px; box-shadow: 0 4px 16px rgba(0,0,0,.4); }

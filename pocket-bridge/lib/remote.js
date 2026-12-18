@@ -220,11 +220,12 @@ async function makeKey({ type } = {}) {
 
 // ---------------------------------------------------------------- sftp
 
-function run(cmd, args, input, ms, env) {
+function run(cmd, args, input, ms, env, onProc) {
   return new Promise((resolve) => {
     const p = execFile(cmd, args, { timeout: ms, maxBuffer: 16 * 1024 * 1024, encoding: 'buffer', env: { ...process.env, LC_ALL: 'C.UTF-8', ...(env || {}) } }, (err, out, errOut) => {
       resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, out: out || Buffer.alloc(0), err: String(errOut || '') || (err && err.code === 'ENOENT' ? cmd + ' is not installed (pkg install openssh)' : err ? err.message : '') });
     });
+    if (onProc) onProc(p); // (an upload keeps it, to stop it when the user cancels)
     if (input != null) p.stdin.end(input); else p.stdin.end();
   });
 }
@@ -295,11 +296,11 @@ function decodeOut(h, buf) {
   try { const t = Legacy.decodeEucKr(buf, true); setPrefs({ name: h.name, encoding: 'euc-kr' }); h.encoding = 'euc-kr'; return t; } catch { return buf.toString('utf8'); }
 }
 
-async function sftp(h, lines, ms = RUN_MS) {
+async function sftp(h, lines, ms = RUN_MS, onProc) {
   const adir = askpassRun(h);
   const env = adir ? { SSH_ASKPASS: askpassFile(), SSH_ASKPASS_REQUIRE: 'force', DISPLAY: process.env.DISPLAY || ':0', FW_ASKPASS_DIR: adir } : null;
   let r;
-  try { r = await run('sftp', [...(env ? ['-S', sshNoBatchFile()] : []), '-b', '-', ...sshArgs(h), h.from === 'app' ? h.host : h.name], batch(h, lines), ms, env); }
+  try { r = await run('sftp', [...(env ? ['-S', sshNoBatchFile()] : []), '-b', '-', ...sshArgs(h), h.from === 'app' ? h.host : h.name], batch(h, lines), ms, env, onProc); }
   finally { if (adir) fs.rmSync(adir, { recursive: true, force: true }); }
   const out = decodeOut(h, r.out);
   if (r.code) {
@@ -593,7 +594,7 @@ const RETRY = { ms: 25000 }; // tests shorten it
 // until this list and those two texts are brought up to date.
 const SERVER_COMMANDS = {
   deploy: ['stat', 'sha256sum', 'shasum'], // owner names after a deploy; content check over 20 MB
-  pcView: ['ls', 'stat', 'head', 'cut', 'tail', 'tmux', 'grep', 'sleep', 'printf', 'pwd', 'claude'], // a PC session watched (pcwatch.js); claude: a session taken over into tmux
+  pcView: ['ls', 'stat', 'head', 'cut', 'tail', 'tmux', 'grep', 'sleep', 'printf', 'pwd', 'claude', 'pgrep', 'tr', 'readlink', 'kill', 'sed'], // a PC session watched (pcwatch.js); taking one over into tmux: claude, and finding/stopping the CLI already running it (pgrep, tr, readlink, kill)
   keys: ['ssh-copy-id'], // run by the user in the terminal (not over the app's ssh)
 };
 const SSH_CALL_SITES = 11; // sshExec/sshSpawn calls in lib/*.js (remote-test checks)
@@ -646,7 +647,32 @@ function tempSet(host, list) { const all = readJson(tempsFile(), {}); all[host] 
 const UPLOAD_RETRY_MAX = 50 * 1024 * 1024; // a bigger upload is not sent again by itself after a drop (data, time): asked
 function sha256File(f) { return new Promise((res, rej) => { const h = crypto.createHash('sha256'); fs.createReadStream(f).on('error', rej).on('data', (d) => h.update(d)).on('end', () => res(h.digest('hex'))); }); }
 
-async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, changedOnly } = {}) {
+// An upload the app follows (jobId from the app): how much is on the server so far (the temp
+// files' sizes, read every few seconds while it is a big one), and a cancel that stops the
+// transfer and takes the temps away; never once the swap has begun.
+const UPLOADS = new Map();
+const JOB_OK = /^[\w-]{8,40}$/;
+function uploadProgress({ id } = {}) {
+  const j = UPLOADS.get(String(id || ''));
+  if (!j) return { known: false };
+  return { known: true, total: j.total, sent: j.sent, phase: j.phase, ms: Date.now() - j.started, canceled: j.canceled };
+}
+function uploadCancel({ id } = {}) {
+  const j = UPLOADS.get(String(id || ''));
+  if (!j) throw new HttpError(404, 'no such upload');
+  if (j.phase === 'swap' || j.phase === 'done') return { ok: false, phase: j.phase }; // too late: the files are being put in place
+  j.canceled = true;
+  try { if (j.proc && j.proc.exitCode === null) j.proc.kill('SIGTERM'); } catch { /* gone */ }
+  return { ok: true };
+}
+async function upload(opts = {}) {
+  const jobId = JOB_OK.test(String(opts.jobId || '')) ? opts.jobId : null;
+  const job = jobId ? { total: 0, sent: 0, phase: 'prepare', started: Date.now(), canceled: false, proc: null } : null;
+  if (job) UPLOADS.set(jobId, job);
+  try { return await uploadRun(opts, job); }
+  finally { if (job) { job.phase = 'done'; clearInterval(job.timer); setTimeout(() => UPLOADS.delete(jobId), 60000).unref?.(); } }
+}
+async function uploadRun({ host, local, locals, base, rdir, allowBeside, gapOk, changedOnly } = {}, job = null) {
   const h = findHost(host);
   if (!rdir || !String(rdir).startsWith('/')) throw new HttpError(400, 'absolute server folder needed');
   const files = (locals && locals.length ? locals : [local]).filter(Boolean);
@@ -739,12 +765,21 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
   const reuse = new Set(allowBeside || gapOk ? items.filter((it) => { const e = at(ls, it.d, '.' + it.name + '.fw-part'); return e && e.size === it.size && e.mtime * 1000 + 60000 >= it.lmtime; }) : []);
   const puts = items.filter((it) => !reuse.has(it));
   // (a dropped line: the upload is started again for a few seconds; a put writes the temp from the start)
-  const putAll = () => sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], transferMs(total));
+  const canceled = () => new HttpError(409, 'the upload was canceled; the server files were not changed', { canceled: true, uploadFailed: true, restored: true });
+  if (job) {
+    job.total = total; job.phase = 'upload';
+    // a big one: the temps' sizes on the server every few seconds (one listing, no shell command)
+    if (total > 2 * 1024 * 1024) job.timer = setInterval(() => { listAll().then((m) => { job.sent = Math.min(total, puts.reduce((n, it) => n + ((at(m, it.d, '.' + it.name + '.fw-part') || {}).size || 0), 0)); }).catch(() => {}); }, 4000);
+  }
+  const putAll = () => { if (job && job.canceled) throw canceled(); return sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], transferMs(total), job ? (p) => { job.proc = p; } : undefined); };
   try { await (total <= UPLOAD_RETRY_MAX ? withRetry(putAll) : putAll()); }
   catch (e) {
+    if (job) clearInterval(job.timer);
+    if (job && job.canceled) { await dropTemps(); throw canceled(); }
     if (isNet(e)) throw await droppedBefore(e, 'upload');
     await dropTemps(); throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish: ' + e.message, { uploadFailed: true, restored: true, perm: e.status === 403 });
   }
+  if (job) { clearInterval(job.timer); job.sent = total; if (job.canceled) { await dropTemps(); throw canceled(); } job.phase = 'verify'; }
   let netErr = null;
   let bad = await (async () => {
     let now;
@@ -774,6 +809,8 @@ async function upload({ host, local, locals, base, rdir, allowBeside, gapOk, cha
     }
   }
   if (netErr) throw await droppedBefore(netErr, 'verify');
+  if (job && job.canceled) { await dropTemps(); throw canceled(); }
+  if (job) job.phase = 'swap';
   if (bad) { await dropTemps(); throw new HttpError(502, 'the file on the server is not the same after the upload: ' + bad, { verifyFailed: true, restored: true }); }
   try { await sftp(h, items.map((it) => ['-chmod', it.mode, R(it.temp)])); } catch { /* shown below */ }
 
@@ -946,4 +983,4 @@ async function removeBackups({ host, names } = {}) {
   return { ok: true, removed: names.length };
 }
 
-module.exports = { RETRY, SERVER_COMMANDS, SSH_CALL_SITES, transferMs, sshExec, sshSpawn, shq, upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };
+module.exports = { RETRY, SERVER_COMMANDS, SSH_CALL_SITES, transferMs, uploadProgress, uploadCancel, sshExec, sshSpawn, shq, upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };

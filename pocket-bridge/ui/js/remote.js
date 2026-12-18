@@ -62,7 +62,7 @@ function rmAddHost(x) {
     edit && x.deployBeside ? h('label', { class: 'opt-row' }, besideDeploy, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('배포 백업: 원본 옆 (기억됨)')), h('div', { class: 'sub' }, tr('홈이 다른 디스크라 배포 때 원래 파일을 같은 배포 폴더에 숨긴 이름으로 남깁니다. 끄면 다음 배포에서 다시 홈을 먼저 씁니다.')))) : null,
     // a new server: say once, before the first deploy, that this exists (audited customer servers)
     edit ? null : h('div', { class: 'sheet-note' }, tr('고객사 운영 서버처럼 명령 감사가 있는 서버라면 아래 "서버에서 명령 실행 안 함"을 켜 두세요. 파일 올리기와 배포는 그대로 됩니다.')),
-    h('label', { class: 'opt-row' }, noShell, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('서버에서 명령 실행 안 함 (SFTP만)')), h('div', { class: 'sub' }, tr('앱이 이 서버에서 명령을 실행하지 않습니다. 배포 뒤 소유자 이름 확인(stat)과 20MB 넘는 파일의 내용 대조(sha256sum)를 건너뛰고(소유자는 번호로, 큰 파일은 크기로만 확인), PC 세션 보기(ls, stat, head, cut, tail, tmux, 넘겨받을 때 claude)에도 쓰지 않습니다. 명령 감사가 있는 고객사 운영 서버나 SFTP 전용 계정이면 켜 두기를 권합니다.')))),
+    h('label', { class: 'opt-row' }, noShell, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('서버에서 명령 실행 안 함 (SFTP만)')), h('div', { class: 'sub' }, tr('앱이 이 서버에서 명령을 실행하지 않습니다. 배포 뒤 소유자 이름 확인(stat)과 20MB 넘는 파일의 내용 대조(sha256sum)를 건너뛰고(소유자는 번호로, 큰 파일은 크기로만 확인), PC 세션 보기(ls, stat, head, cut, tail, tmux, 넘겨받을 때 claude·pgrep·kill)에도 쓰지 않습니다. 명령 감사가 있는 고객사 운영 서버나 SFTP 전용 계정이면 켜 두기를 권합니다.')))),
     h('label', { class: 'opt-row' }, legacy, h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('옛 서버 호환')), h('div', { class: 'sub' }, tr('옛 AIX·Solaris·SunSSH: ssh-rsa, SHA1 키 교환, CBC 암호를 켭니다. 접속이 "no matching ..."로 실패할 때만')))),
     h('div', { class: 'sheet-note' }, tr('비밀번호는 저장하지 않습니다. 키로 접속하면 "키 등록"으로 한 번 등록하고, 비밀번호로 접속하면 브리지가 켜져 있는 동안만 기억합니다.')),
     edit ? h('button', { class: 'opt-row', onclick: cleanup }, h('span', { class: 'check' }, '🗄'), h('div', { class: 'grow' }, h('div', { class: 'main' }, tr('서버 백업 정리')), h('div', { class: 'sub' }, tr('~/.fw-backup에 쌓인 백업 보기·지우기')))) : null,
@@ -263,6 +263,29 @@ async function rmBackupsSheet(host) {
 // Deploy: a file on this phone (a build's war or class, a script) onto a server folder. A file of
 // that name there is moved to ~/.fw-backup first (on the server), and moved back if it fails.
 // opts.folder: the files of that folder keep their places under the server folder (sub-folders made).
+// A long upload, followed at the bottom of the screen: how much is on the server, about how long
+// is left, and [취소] (the bridge stops it and takes the temporary files away; not once the files
+// are being put in place). Shown only when it takes more than a few seconds.
+function uploadBar(jobId) {
+  let el = null; let timer = null; let stopped = false;
+  const mb = (n) => (n / 1048576).toFixed(1);
+  const tick = async () => {
+    let p; try { p = await api('GET', '/api/remote/upload-progress?' + q({ id: jobId })); } catch { return; }
+    if (stopped || !p.known) return;
+    if (!el) {
+      el = h('div', { class: 'upload-bar' }, h('span', { class: 'grow' }), h('button', { class: 'btn small danger', onclick: async (ev) => { ev.target.disabled = true; try { const r = await api('POST', '/api/remote/upload-cancel', { id: jobId }); if (!r.ok) toast(tr('이미 바꿔 넣는 중이라 취소할 수 없습니다')); } catch (e) { toast(e.message); } } }, tr('취소')));
+      document.body.append(el);
+    }
+    const left = p.sent > 0 && p.phase === 'upload' ? Math.max(0, Math.round((p.total - p.sent) / (p.sent / p.ms) / 1000)) : null;
+    el.firstChild.textContent = p.phase === 'upload'
+      ? tr('올리는 중 {a} / {b} MB', { a: mb(p.sent), b: mb(p.total) }) + (left != null ? ' · ' + tr('약 {m}분 남음', { m: Math.max(1, Math.round(left / 60)) }) : '')
+      : p.phase === 'verify' ? tr('서버에서 내용 대조 중…') : p.phase === 'swap' ? tr('바꿔 넣는 중…') : tr('준비 중…');
+    el.lastChild.style.display = p.phase === 'swap' ? 'none' : '';
+  };
+  const start = setTimeout(() => { if (!stopped) { tick(); timer = setInterval(tick, 3000); } }, 3000);
+  return { stop: () => { stopped = true; clearTimeout(start); clearInterval(timer); if (el) el.remove(); } };
+}
+
 async function rmUploadSheet(localOrList, opts = {}) {
   const locals = opts.folder ? [] : Array.isArray(localOrList) ? localOrList : [localOrList];
   const local = opts.folder || locals[0];
@@ -284,8 +307,11 @@ async function rmUploadSheet(localOrList, opts = {}) {
     store('pocketRmUpDir:' + sel.value, rdir);
     store('pocketRmUpHost', sel.value);
     closeSheet(); toast(tr('올리는 중…'));
+    const jobId = 'up-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const bar = uploadBar(jobId);
     try {
-      const u = await api('POST', '/api/remote/upload', { host: sel.value, ...(opts.folder ? { folder: opts.folder, changedOnly: changed.checked } : { locals }), rdir, allowBeside: Boolean(allowBeside), gapOk: Boolean(gapOk) });
+      const u = await api('POST', '/api/remote/upload', { jobId, host: sel.value, ...(opts.folder ? { folder: opts.folder, changedOnly: changed.checked } : { locals }), rdir, allowBeside: Boolean(allowBeside), gapOk: Boolean(gapOk) });
+      bar.stop();
       if (opts.folder) store('pocketRmChangedOnly', changed.checked ? '1' : '0');
       if (!(u.files || []).length) { toast(tr('바뀐 파일이 없어 올리지 않았습니다 ({n}개 같음)', { n: u.skipped || 0 }) + (u.compared && u.compared.n ? ' · ' + tr('비교하려고 {n}개 {s} 받음', { n: u.compared.n, s: fmtSize(u.compared.bytes) }) : '')); rmServerOnly(u); return; }
       const files = u.files || [u];
@@ -298,6 +324,8 @@ async function rmUploadSheet(localOrList, opts = {}) {
         + (modeBad.length ? ' · ⚠ ' + tr('권한을 맞추지 못한 파일 {n}개: {p}', { n: modeBad.length, p: modeBad.slice(0, 3).join(', ') }) : '')
         + (owners.length ? ' · ⚠ ' + tr('파일 소유자가 바뀌었습니다 ({a} → {b}). WAS가 다른 계정으로 돈다면 읽지 못할 수 있으니 확인하세요', { a: owners[0].oldOwnerName || tr('계정 번호 {n}', { n: owners[0].oldOwner }), b: owners[0].ownerName || tr('계정 번호 {n}', { n: owners[0].owner }) }) : ''));
     } catch (e) {
+      bar.stop();
+      if (e.body && e.body.canceled) { toast(tr('올리기를 취소했습니다. 서버의 파일은 그대로입니다.')); return; }
       if (e.body && e.body.backupFallback) {
         const yes = await askSheet({ title: tr('서버 홈에 백업할 수 없습니다'), ok: tr('옆에 백업하고 바꿔 넣기'),
           lines: [tr('서버 홈(~/.fw-backup)으로 원래 파일을 옮길 수 없습니다. 홈이 다른 디스크이거나 가득 찼을 수 있습니다.'),

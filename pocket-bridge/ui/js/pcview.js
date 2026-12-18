@@ -128,22 +128,35 @@ async function openPcTab(host, sess) {
     usePane(p.panes.find((x) => x.id === p.match) || { id: p.match }, p);
   };
   // a session started outside tmux: opened again on the PC inside tmux (claude --resume), then typed into
-  const takeOver = async () => {
+  const takeOver = async (stop) => {
     if (!sess.cwd) { toast(tr('이 세션의 폴더를 알 수 없어 다시 열 수 없습니다')); return; }
-    const yes = await askSheet({ title: tr('PC에서 tmux로 다시 열까요?'), ok: tr('다시 열기'),
-      lines: [{ text: tr('먼저 PC 터미널에서 이 대화를 쓰는 Claude를 끝내세요(/exit 또는 창 닫기). 같은 대화를 두 곳에서 열면 기록이 꼬입니다.'), warn: true },
-        tr('확인을 누르면 PC의 {d} 폴더에서 tmux 안에 claude --resume으로 이 대화를 다시 엽니다. 그 뒤로는 여기서 입력할 수 있습니다.', { d: fxShort(sess.cwd) }),
-        tr('PC에서 다시 보려면 터미널에서 tmux attach -t fw-{id} 를 입력하세요.', { id: String(sess.id).slice(0, 8) })] });
-    if (!yes) return;
+    if (!stop) {
+      const yes = await askSheet({ title: tr('PC에서 tmux로 다시 열까요?'), ok: tr('다시 열기'),
+        lines: [tr('PC의 {d} 폴더에서 tmux 안에 claude --resume으로 이 대화를 다시 엽니다. 그 뒤로는 여기서 입력할 수 있습니다.', { d: fxShort(sess.cwd) }),
+          tr('PC에서 이 대화를 쓰는 Claude가 아직 실행 중이면 먼저 알려 드립니다(같은 대화를 두 곳에서 열면 기록이 꼬입니다).'),
+          tr('PC에서 다시 보려면 터미널에서 tmux attach -t fw-{id} 를 입력하세요.', { id: String(sess.id).slice(0, 8) })] });
+      if (!yes) return;
+    }
     let r;
-    try { r = await api('POST', '/api/pc/takeover', { host, id: sess.id, cwd: sess.cwd }); }
+    try { r = await api('POST', '/api/pc/takeover', { host, id: sess.id, cwd: sess.cwd, stop: Boolean(stop) }); }
     catch (e) {
-      paneNote.textContent = e.body && e.body.noCli ? tr('PC에서 claude 명령을 찾지 못했습니다.') : e.body && e.body.exists ? tr('PC에 같은 이름의 tmux 세션({n})이 이미 있습니다. 아래 목록에서 고르세요.', { n: e.body.name }) : e.message;
-      if (e.body && e.body.exists) setTimeout(findPane, 500);
+      const b = e.body || {};
+      if (b.exists && b.pane) { toast(tr('PC에 이미 열어 둔 창({n})에 연결합니다', { n: b.name })); usePane({ id: b.pane, name: b.name }); return; }
+      if (b.running && b.running.length) {
+        // the CLI is still running this conversation on the PC (left open in a terminal): stopped only on a yes
+        const sure = b.running.some((x) => x.why === 'id');
+        const go = await askSheet({ title: tr('PC에서 Claude가 아직 실행 중입니다'), ok: tr('끝내고 다시 열기'), danger: true,
+          lines: [{ text: sure ? tr('PC에서 이 대화를 쓰는 Claude가 실행 중입니다.') : tr('PC의 같은 폴더에서 Claude가 실행 중입니다. 이 대화인지, 같은 폴더의 다른 대화인지는 알 수 없습니다.'), warn: true },
+            ...b.running.slice(0, 4).map((x) => 'pid ' + x.pid + ' · ' + String(x.cmd || '').slice(0, 80)),
+            tr('"끝내고 다시 열기"를 누르면 그 Claude에 Ctrl+C를 보내 끝낸 뒤(안 끝나면 강제 종료) 여기서 이어 엽니다. 그 창에서 하던 입력은 사라질 수 있습니다.')] });
+        if (go) takeOver(true);
+        return;
+      }
+      paneNote.textContent = b.noCli ? tr('PC에서 claude 명령을 찾지 못했습니다.') : b.dead ? tr('PC에서 Claude가 바로 끝났습니다') + (b.output ? ': ' + b.output.split('\n').slice(-3).join(' / ') : '') : e.message;
       return;
     }
     toast(tr('PC에서 tmux로 다시 열었습니다 ({n})', { n: r.name }));
-    setTimeout(findPane, 2500); // the CLI starts in the pane
+    if (r.pane) usePane({ id: r.pane, name: r.name }); else setTimeout(findPane, 1500);
   };
   const usePane = (c, p) => {
     pane = c.id; input.disabled = false; sendBtn.disabled = false; screenBtn.disabled = false;

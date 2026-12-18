@@ -142,25 +142,59 @@ tmux list-panes -a -F '#{pane_id}<:>#{pane_current_command}<:>#{pane_current_pat
 // same conversation open twice writes one transcript from two places). The PC keeps it: "tmux
 // attach -t <name>" there shows it. (FW_PC_CLAUDE on the server: the CLI to run, for tests.)
 const SESSION_ID_OK = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-async function takeOver({ host, id, cwd } = {}) {
+async function takeOver({ host, id, cwd, stop } = {}) {
   if (!SESSION_ID_OK.test(String(id || ''))) throw new HttpError(400, 'bad session id');
   if (!cwd || !String(cwd).startsWith('/')) throw new HttpError(400, 'cwd: an absolute path');
   const name = 'fw-' + id.slice(0, 8);
-  // ssh-runs: tmux claude (SERVER_COMMANDS; remote-test checks)
-  const r = await Remote.sshExec(host, `command -v tmux >/dev/null 2>&1 || exit 4
-C="\${FW_PC_CLAUDE:-$(command -v claude 2>/dev/null || echo "$HOME/.local/bin/claude")}"
-[ -x "$C" ] || exit 9
+  // Run through the user's login shell (nvm, asdf and ~/.local/bin are set up there, not in a
+  // plain ssh command). Before it, the CLI already running this conversation on the PC (found by
+  // the id on its command line, or by its folder: then maybe another conversation, the user
+  // decides) is reported, and stopped only when asked (Ctrl+C, then TERM). After it, the pane is
+  // checked to be alive two seconds later: a "--resume" that fails says why instead of "ok".
+  // ssh-runs: tmux claude pgrep tr readlink kill sleep cut sed tail printf pwd (SERVER_COMMANDS; remote-test checks)
+  const r = await Remote.sshExec(host, `# fw-takeover
+command -v tmux >/dev/null 2>&1 || exit 4
 cd -- ${shq(cwd)} 2>/dev/null || exit 3
-tmux has-session -t ${shq(name)} 2>/dev/null && exit 10
-tmux new-session -d -s ${shq(name)} -c ${shq(cwd)} "$C --resume ${id}" || exit 5
-tmux list-panes -t ${shq(name)} -F '@@P<:>#{pane_id}'`, 30000);
+REAL=$(pwd -P)
+if tmux has-session -t ${shq(name)} 2>/dev/null; then tmux list-panes -t ${shq(name)} -F '@@P<:>#{pane_id}'; exit 10; fi
+SH="\${SHELL:-/bin/sh}"
+if [ -n "$FW_PC_CLAUDE" ]; then RUN="exec \\"$FW_PC_CLAUDE\\" --resume ${id}"
+else "$SH" -lic 'command -v claude' </dev/null >/dev/null 2>&1 || exit 9; RUN="exec claude --resume ${id}"; fi
+found=""
+for p in $(pgrep -f claude 2>/dev/null); do
+  [ -r /proc/$p/cmdline ] || continue
+  c=$(tr '\\0' ' ' < /proc/$p/cmdline)
+  case "$c" in *fw-takeover*) continue;; esac
+  w=$(readlink /proc/$p/cwd 2>/dev/null)
+  case "$c" in *${id}*) why=id;; *) [ "$w" = "$REAL" ] || continue; why=folder;; esac
+  found="$found $p"; printf '@@R<:>%s<:>%s<:>%s\\n' "$p" "$why" "$c" | cut -c1-240
+done
+if [ -n "$found" ]; then
+  [ "${stop ? '1' : '0'}" = 1 ] || exit 12
+  kill -INT $found 2>/dev/null; sleep 1; kill -INT $found 2>/dev/null
+  for i in 1 2 3 4 5; do alive=""; for p in $found; do kill -0 $p 2>/dev/null && alive="$alive $p"; done; [ -z "$alive" ] && break; sleep 1; done
+  [ -n "$alive" ] && kill -TERM $alive 2>/dev/null && sleep 1
+fi
+tmux new-session -d -s ${shq(name)} -c ${shq(cwd)} || exit 5
+tmux set-option -t ${shq(name)} remain-on-exit on >/dev/null
+tmux respawn-pane -k -t ${shq(name)} "\\"$SH\\" -lic '$RUN'" || exit 5
+sleep 2
+if [ "$(tmux display -p -t ${shq(name)} '#{pane_dead}')" = 1 ]; then tmux capture-pane -p -S -60 -t ${shq(name)} | grep -v '^ *$' | grep -v '^Pane is dead' | tail -n 8 | sed 's/^/@@D<:>/'; tmux kill-session -t ${shq(name)}; exit 11; fi
+tmux set-option -t ${shq(name)} remain-on-exit off >/dev/null
+tmux list-panes -t ${shq(name)} -F '@@P<:>#{pane_id}'`, 60000);
+  const lines = (r.out || '').split('\n');
+  const pane = (lines.find((l) => l.startsWith('@@P<:>')) || '').slice(6) || null;
   if (r.code === 4) throw new HttpError(409, 'no tmux on the PC', { noTmux: true });
-  if (r.code === 9) throw new HttpError(409, 'the claude command was not found on the PC', { noCli: true });
+  if (r.code === 9) throw new HttpError(409, 'the claude command was not found on the PC (also not in a login shell)', { noCli: true });
   if (r.code === 3) throw new HttpError(404, 'the session folder is not on the PC: ' + cwd);
-  if (r.code === 10) throw new HttpError(409, 'a tmux session ' + name + ' is there already', { exists: true, name });
+  if (r.code === 10) throw new HttpError(409, 'a tmux session ' + name + ' is there already', { exists: true, name, pane });
+  if (r.code === 12) {
+    const running = lines.filter((l) => l.startsWith('@@R<:>')).map((l) => { const f = l.split('<:>'); return { pid: Number(f[1]), why: f[2], cmd: f[3] }; });
+    throw new HttpError(409, 'the CLI is running on the PC: ' + running.map((x) => x.pid).join(', '), { running });
+  }
+  if (r.code === 11) throw new HttpError(502, 'Claude did not stay up in tmux on the PC', { dead: true, output: lines.filter((l) => l.startsWith('@@D<:>')).map((l) => l.slice(6)).join('\n') });
   if (r.code !== 0) throw new HttpError(502, 'tmux could not start it: ' + (r.err || r.out).slice(0, 300));
-  const m = /@@P<:>(%\d+)/.exec(r.out || '');
-  return { ok: true, name, pane: m ? m[1] : null };
+  return { ok: true, name, pane };
 }
 
 function paneOk(pane) { if (!PANE_OK.test(String(pane || ''))) throw new HttpError(400, 'bad tmux pane: ' + pane); }
