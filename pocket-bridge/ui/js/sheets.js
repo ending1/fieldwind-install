@@ -144,29 +144,31 @@ function placeSheet() {
   sh.style.bottom = Math.round(window.innerHeight - r.top + 8) + 'px';
   sh.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - 348, r.right - 340))) + 'px';
 }
+// A sheet's parts without the empty ones (a null or false spread into replaceChildren would show as text).
+const sheetParts = (parts) => parts.filter((x) => x != null && x !== false);
 function renderSheet() {
   const el = $('#sheet');
-  if (sheetKind === 'model') el.replaceChildren(...modelSheet());
-  else if (sheetKind === 'mode') el.replaceChildren(...modeSheet());
-  else if (sheetKind === 'usage') el.replaceChildren(...usageSheet());
-  else if (sheetKind === 'mcp') el.replaceChildren(...mcpSheet());
-  else if (sheetKind === 'account') el.replaceChildren(...accountSheet());
-  else if (sheetKind === 'outline') el.replaceChildren(...outlineSheet());
-  else if (sheetKind === 'edmore') el.replaceChildren(...edMoreSheet());
-  else if (sheetKind === 'hits') el.replaceChildren(...hitsSheet());
-  else if (sheetKind === 'attach') el.replaceChildren(...attachSheet());
-  else if (sheetKind === 'update') el.replaceChildren(...updateSheet());
-  else if (sheetKind === 'lspinfo') el.replaceChildren(...lspInfoSheet());
-  else if (sheetKind === 'changes') el.replaceChildren(...changesSheet());
-  else if (sheetKind === 'doctor') el.replaceChildren(...doctorSheet());
-  else if (sheetKind === 'confirm') el.replaceChildren(...confirmSheet());
-  else if (sheetKind === 'lang') el.replaceChildren(...langSheet());
-  else if (sheetKind === 'sessmenu') el.replaceChildren(...sessMenuSheet());
-  else if (sheetKind === 'fx') el.replaceChildren(...fxSheet());
-  else if (sheetKind === 'handoff') el.replaceChildren(...handoffSheet());
-  else if (sheetKind === 'debug') el.replaceChildren(...debugSheet());
-  else if (sheetKind === 'dbgstart') el.replaceChildren(...dbgStartSheet());
-  else if (sheetKind === 'dbgsnap') el.replaceChildren(...dbgSnapSheet());
+  if (sheetKind === 'model') el.replaceChildren(...sheetParts(modelSheet()));
+  else if (sheetKind === 'mode') el.replaceChildren(...sheetParts(modeSheet()));
+  else if (sheetKind === 'usage') el.replaceChildren(...sheetParts(usageSheet()));
+  else if (sheetKind === 'mcp') el.replaceChildren(...sheetParts(mcpSheet()));
+  else if (sheetKind === 'account') el.replaceChildren(...sheetParts(accountSheet()));
+  else if (sheetKind === 'outline') el.replaceChildren(...sheetParts(outlineSheet()));
+  else if (sheetKind === 'edmore') el.replaceChildren(...sheetParts(edMoreSheet()));
+  else if (sheetKind === 'hits') el.replaceChildren(...sheetParts(hitsSheet()));
+  else if (sheetKind === 'attach') el.replaceChildren(...sheetParts(attachSheet()));
+  else if (sheetKind === 'update') el.replaceChildren(...sheetParts(updateSheet()));
+  else if (sheetKind === 'lspinfo') el.replaceChildren(...sheetParts(lspInfoSheet()));
+  else if (sheetKind === 'changes') el.replaceChildren(...sheetParts(changesSheet()));
+  else if (sheetKind === 'doctor') el.replaceChildren(...sheetParts(doctorSheet()));
+  else if (sheetKind === 'confirm') el.replaceChildren(...sheetParts(confirmSheet()));
+  else if (sheetKind === 'lang') el.replaceChildren(...sheetParts(langSheet()));
+  else if (sheetKind === 'sessmenu') el.replaceChildren(...sheetParts(sessMenuSheet()));
+  else if (sheetKind === 'fx') el.replaceChildren(...sheetParts(fxSheet()));
+  else if (sheetKind === 'handoff') el.replaceChildren(...sheetParts(handoffSheet()));
+  else if (sheetKind === 'debug') el.replaceChildren(...sheetParts(debugSheet()));
+  else if (sheetKind === 'dbgstart') el.replaceChildren(...sheetParts(dbgStartSheet()));
+  else if (sheetKind === 'dbgsnap') el.replaceChildren(...sheetParts(dbgSnapSheet()));
   else if (sheetKind === 'dbconns') el.replaceChildren(...dbConnsSheet().filter((x) => x != null && x !== false));
   else if (sheetKind === 'dbedit') el.replaceChildren(...dbEditSheet().filter((x) => x != null && x !== false));
   else if (sheetKind === 'dbpw') el.replaceChildren(...dbPwSheet().filter((x) => x != null && x !== false));
@@ -979,7 +981,7 @@ function loginSteps(l) {
       h('div', { class: 'login-step' }, h('span', { class: 'num' }, '2'), h('div', { class: 'grow' }, tr('화면에 나온 코드를 복사해 아래에 붙여 넣습니다. 브라우저가 알아서 끝내면 이 화면이 저절로 바뀝니다.'))),
       h('div', { class: 'code-row' }, input, h('button', { class: 'btn small primary', onclick: loginSendCode }, tr('확인'))),
       h('div', { class: 'sheet-note' }, h('button', { class: 'btn small', onclick: loginCancel }, tr('취소')), '  ' + tr('10분 안에 마쳐야 합니다')),
-    ];
+    ].filter(Boolean); // spread into the sheet's children: a null there would show as the word "null"
   }
   const out = [];
   // A cancel needs no note: the person pressed it (or it was an earlier attempt).
