@@ -138,21 +138,35 @@ async function openPcTab(host, sess) {
       if (!yes) return;
     }
     let r;
-    try { r = await api('POST', '/api/pc/takeover', { host, id: sess.id, cwd: sess.cwd, stop: stop === 'stop', anyway: stop === 'anyway' }); }
+    try { r = await api('POST', '/api/pc/takeover', { host, id: sess.id, cwd: sess.cwd, stop: stop === 'stop', anyway: stop === 'anyway', stopAll: stop === 'stopAll' }); }
     catch (e) {
       const b = e.body || {};
       if (b.exists && b.pane) { toast(tr('PC에 이미 열어 둔 창({n})에 연결합니다', { n: b.name })); usePane({ id: b.pane, name: b.name }); return; }
       if (b.running && b.running.length) {
-        // the CLI still running this conversation on the PC (left open in a terminal): ended only on a yes,
-        // and only that one; one in the same folder may be another conversation: never ended from here
+        // the CLI still running this conversation on the PC (left open in a terminal): ended only on a yes.
+        // One in the same folder (started as plain "claude", "claude -c" or /resume: no id to see) may be
+        // another conversation: ended only when the user picks it; "likely" when it is the only one there
+        // and this conversation is the folder's latest
         const mine = b.running.filter((x) => x.why === 'id'); const near = b.running.filter((x) => x.why !== 'id');
-        const go = await askSheet({ title: tr('PC에서 Claude가 아직 실행 중입니다'), ok: mine.length ? tr('끝내고 다시 열기') : tr('끝내지 않고 다시 열기'), danger: Boolean(mine.length),
-          lines: [mine.length ? { text: tr('PC에서 이 대화를 쓰는 Claude가 실행 중입니다.'), warn: true } : null,
-            ...mine.slice(0, 3).map((x) => 'pid ' + x.pid + ' · ' + String(x.cmd || '').slice(0, 80)),
-            mine.length ? tr('"끝내고 다시 열기"를 누르면 그 Claude에 Ctrl+C를 보내 끝낸 뒤(안 끝나면 강제 종료) 여기서 이어 엽니다. 그 창에서 하던 입력은 사라질 수 있습니다.') : null,
-            near.length ? { text: tr('PC의 같은 폴더에서 다른 Claude도 실행 중입니다. 이 대화인지 알 수 없어 끝내지 않습니다. 이 대화라면 PC에서 먼저 끝내세요.'), warn: !mine.length } : null,
-            ...near.slice(0, 3).map((x) => 'pid ' + x.pid + ' · ' + String(x.cmd || '').slice(0, 80))] });
-        if (go) takeOver(mine.length ? 'stop' : 'anyway');
+        const list = (xs) => xs.slice(0, 3).map((x) => 'pid ' + x.pid + ' · ' + String(x.cmd || '').slice(0, 80));
+        const ctrlC = tr('끝낼 때는 그 Claude에 Ctrl+C를 보내고(안 끝나면 강제 종료) 여기서 이어 엽니다. 그 창에서 하던 입력은 사라질 수 있습니다.');
+        let go;
+        if (mine.length) {
+          go = await askSheet({ title: tr('PC에서 Claude가 아직 실행 중입니다'), ok: tr('끝내고 다시 열기'), danger: true,
+            lines: [{ text: tr('PC에서 이 대화를 쓰는 Claude가 실행 중입니다.'), warn: true }, ...list(mine), ctrlC,
+              near.length ? tr('같은 폴더의 다른 Claude는 이 대화인지 알 수 없어 그대로 둡니다.') : null, ...list(near)] });
+          if (go) takeOver('stop');
+        } else {
+          const likely = Boolean(b.likely);
+          go = await askSheet({ title: tr('PC에서 Claude가 아직 실행 중입니다'),
+            ok: likely ? tr('끝내고 다시 열기') : tr('끝내지 않고 다시 열기'), danger: likely,
+            alt: likely ? tr('끝내지 않고 열기') : tr('그것도 끝내고 열기'), altDanger: !likely,
+            lines: [{ text: likely ? tr('PC의 같은 폴더에서 Claude 하나가 실행 중입니다. 이 폴더의 가장 최근 대화가 이 대화라서, 이 대화일 가능성이 높습니다.')
+              : tr('PC의 같은 폴더에서 다른 Claude가 실행 중입니다. 이 대화인지 알 수 없습니다.'), warn: true }, ...list(near),
+              tr('끝내지 않고 열면 같은 대화가 두 곳에서 열려 기록이 꼬일 수 있습니다. 끝내면 같은 폴더의 다른 대화였더라도 그 Claude가 끝납니다.'), ctrlC] });
+          if (go === 'alt') takeOver(likely ? 'anyway' : 'stopAll');
+          else if (go) takeOver(likely ? 'stopAll' : 'anyway');
+        }
         return;
       }
       paneNote.textContent = b.noCli ? tr('PC에서 claude 명령을 찾지 못했습니다.') : b.dead ? tr('PC에서 Claude가 바로 끝났습니다') + (b.output ? ': ' + b.output.split('\n').slice(-3).join(' / ') : '') : e.message;

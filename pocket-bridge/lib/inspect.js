@@ -126,7 +126,7 @@ async function fillMain(args) {
     console.log('다음 할 일: fw-doc으로 사본을 다시 읽어 확인하고, 무엇을 어디에 넣었는지와 못 찾은 칸을 표로 알려 주세요.');
     console.log('  도장·서명 자리는 사용자가 직접 해야 한다고 분명히 말하고, 한컴 앱에서 한 번 열어 보라고 하세요');
     console.log('  (폰에 한컴 앱이 없으면 파일 카드의 [공유]로 다른 기기에 보내거나, Play 스토어의 무료 "한컴오피스 Viewer").');
-    if (what !== '-') console.log('  채울 내용 파일(' + path.basename(what) + ')에는 이름·연락처 같은 값이 들어 있습니다. 보고 끝에 "채울 내용을 적어 둔 ' + path.basename(what) + ' 파일(개인정보)을 지울까요?"라고 쉬운 말로 묻고, 좋다고 하면 직접 지우세요(사용자에게 지우라고 떠넘기지 마세요. 다음에는 사본과 같은 폴더에 만드세요).');
+    if (what !== '-') console.log('  채울 내용 파일(' + path.basename(what) + ')에는 이름·연락처 같은 값이 들어 있습니다. 보고 끝에 "채울 내용을 적어 둔 ' + path.basename(what) + ' 파일(개인정보)을 지울까요? 지우면 되살릴 수 없습니다(양식 사본은 그대로 둡니다). 좋다고 하시면 “파일을 지우려고 합니다” 확인이 한 번 뜹니다."라고 쉬운 말로 묻고, 좋다고 하면 그 파일 하나만 옵션 없이 rm ' + path.basename(what) + ' 로 직접 지우세요(사용자에게 지우라고 떠넘기지 마세요. 다음에는 사본과 같은 폴더에 만드세요).');
   }
   else console.log('nothing filled: no copy written');
   if (r.report.missing.length) {

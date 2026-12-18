@@ -417,6 +417,9 @@ function easyBashSummary(c, i) {
       if (run && /(^|\/)get-pip\.py$/.test(run[2])) return tr('인터넷에서 받은 "pip(부품 설치 도구) 설치 프로그램"을 실행하려고 합니다. 이 컴퓨터에 바로 설치됩니다. 출처를 모르거나 꼭 필요한지 모르겠으면 거부하세요: {f}', { f: run[2].slice(0, 80) });
       if (run && run[2].startsWith('/') && !(cwd && run[2].startsWith(cwd + '/'))) return tr('작업 폴더 밖의 프로그램을 실행하려고 합니다 (방금 인터넷에서 받은 파일일 수 있습니다). 무엇인지 모르면 거부하세요: {f}', { f: run[2].slice(0, 80) });
       if (run) return tr('만든 프로그램을 시험 실행하려고 합니다: {f}', { f: baseNm(run[2]) });
+      // one file by name, no options or wildcards (e.g. a form's content file, after the user said yes)
+      const rm1 = /^\s*rm\s+(['"]?)([^\s'"*?;&|<>$`-][^\s'"*?;&|<>$`]*)\1\s*$/.exec(c);
+      if (rm1) return tr('파일을 지우려고 합니다: {f} (지우면 되살릴 수 없습니다)', { f: baseNm(rm1[2]) });
       if (/^\s*(mkdir|cp|mv|ls|cat|head|tail|touch|wc)\b/.test(c)) return tr('파일·폴더를 살펴보거나 정리하려고 합니다');
       const d = String(i.description || '');
       return tr('명령을 실행하려고 합니다') + (/[가-힣]/.test(d) ? ': ' + d : '');

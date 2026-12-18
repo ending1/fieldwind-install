@@ -1811,6 +1811,14 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "올리기를 취소했습니다. 서버의 파일은 그대로입니다.": "The upload was canceled. The server's files are as they were.",
  "끝내지 않고 다시 열기": "Reopen without ending it",
  "PC의 같은 폴더에서 다른 Claude도 실행 중입니다. 이 대화인지 알 수 없어 끝내지 않습니다. 이 대화라면 PC에서 먼저 끝내세요.": "Another Claude is running in the same folder on the PC. It cannot be told whether it is this conversation, so it is not ended. If it is, end it on the PC first.",
- "서버에 연결해 올리는 중 ({b} MB)": "Connecting to the server and uploading ({b} MB)"
+ "서버에 연결해 올리는 중 ({b} MB)": "Connecting to the server and uploading ({b} MB)",
+ "파일을 지우려고 합니다: {f} (지우면 되살릴 수 없습니다)": "Wants to delete a file: {f} (it cannot be brought back)",
+ "끝낼 때는 그 Claude에 Ctrl+C를 보내고(안 끝나면 강제 종료) 여기서 이어 엽니다. 그 창에서 하던 입력은 사라질 수 있습니다.": "Ending it sends that Claude Ctrl+C (forced if it does not end), then reopens the conversation here. Anything being typed in that window may be lost.",
+ "같은 폴더의 다른 Claude는 이 대화인지 알 수 없어 그대로 둡니다.": "The other Claude in the same folder may be another conversation, so it is left running.",
+ "끝내지 않고 열기": "Open without ending it",
+ "그것도 끝내고 열기": "End it too and open",
+ "PC의 같은 폴더에서 Claude 하나가 실행 중입니다. 이 폴더의 가장 최근 대화가 이 대화라서, 이 대화일 가능성이 높습니다.": "One Claude is running in the same folder on the PC. This is the folder's latest conversation, so it is most likely this one.",
+ "PC의 같은 폴더에서 다른 Claude가 실행 중입니다. 이 대화인지 알 수 없습니다.": "Another Claude is running in the same folder on the PC. It cannot be told whether it is this conversation.",
+ "끝내지 않고 열면 같은 대화가 두 곳에서 열려 기록이 꼬일 수 있습니다. 끝내면 같은 폴더의 다른 대화였더라도 그 Claude가 끝납니다.": "Opening without ending it may leave the same conversation open in two places and tangle its history. Ending it ends that Claude even if it was another conversation in the same folder."
 }/*END*/);
 translateStatic();

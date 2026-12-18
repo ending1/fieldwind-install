@@ -766,14 +766,17 @@ async function uploadRun({ host, local, locals, base, rdir, allowBeside, gapOk, 
   const puts = items.filter((it) => !reuse.has(it));
   // (a dropped line: the upload is started again for a few seconds; a put writes the temp from the start)
   const canceled = () => new HttpError(409, 'the upload was canceled; the server files were not changed', { canceled: true, uploadFailed: true, restored: true });
+  // what is really sent: temps already up from an asked-about try are not put again (the bar reaches the end)
+  const sendTotal = puts.reduce((n, it) => n + it.size, 0);
   if (job) {
-    job.total = total; job.phase = 'upload';
+    job.total = sendTotal; job.phase = 'upload';
     // How far it is, counted here without logging in to the server again (an audited server logs
     // every login): what the local sftp process has read so far (/proc/<pid>/io, Linux and Android).
     // Elsewhere nothing is counted (no listing every few seconds).
-    if (total > 2 * 1024 * 1024) job.timer = setInterval(() => {
+    // (what sftp has read runs ahead of what the server got by its buffers, a few MB at most)
+    if (sendTotal > 2 * 1024 * 1024) job.timer = setInterval(() => {
       const pid = job.proc && job.proc.pid; if (!pid) return;
-      try { const m = /^rchar:\s*(\d+)/m.exec(fs.readFileSync('/proc/' + pid + '/io', 'utf8')); if (m) job.sent = Math.min(total, Number(m[1])); } catch { /* gone, or no /proc here */ }
+      try { const m = /^rchar:\s*(\d+)/m.exec(fs.readFileSync('/proc/' + pid + '/io', 'utf8')); if (m) job.sent = Math.min(sendTotal, Number(m[1])); } catch { /* gone, or no /proc here */ }
     }, 2000);
   }
   const putAll = () => { if (job && job.canceled) throw canceled(); return sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], transferMs(total), job ? (p) => { job.proc = p; } : undefined); };
@@ -784,7 +787,7 @@ async function uploadRun({ host, local, locals, base, rdir, allowBeside, gapOk, 
     if (isNet(e)) throw await droppedBefore(e, 'upload');
     await dropTemps(); throw new HttpError(e.status === 403 ? 403 : 502, 'the upload did not finish: ' + e.message, { uploadFailed: true, restored: true, perm: e.status === 403 });
   }
-  if (job) { clearInterval(job.timer); job.sent = total; if (job.canceled) { await dropTemps(); throw canceled(); } job.phase = 'verify'; }
+  if (job) { clearInterval(job.timer); job.sent = sendTotal; if (job.canceled) { await dropTemps(); throw canceled(); } job.phase = 'verify'; }
   let netErr = null;
   let bad = await (async () => {
     let now;
