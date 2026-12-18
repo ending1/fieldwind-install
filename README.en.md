@@ -179,7 +179,7 @@ First **end that conversation on the phone** (conversation menu ⋯ > End sessio
 ## FAQ
 
 - **It stopped halfway** → run the same command again and it continues. The log is `~/pocket-install.log` in Termux.
-- **I want to add tools later** → run the same command again and pick the numbers you want.
+- **I want to add tools later** → pick them under **Developer tools** in the app menu, or run the same command again and pick the numbers you want. A first install asks only what the phone is for (documents and spreadsheets / making small tools / development) and then goes on without questions. Set them ahead with `POCKET_PURPOSE=office|make|dev` and `POCKET_TOOLS=...` before `bash`.
 - **I want to send photos or files** → **＋** left of the message box → Camera / Photo / File. Photos are shrunk and sent with the message (up to 8 at a time); other files are uploaded to `~/pocket-inbox` and their paths added.
 - **I want to update only the app and the bridge** → the app's left menu > **Update** (bridge first, then the app), or `pocket-bridge update` in Termux. Apt and developer tools are not installed again. This menu exists since app 0.5.0 and bridge 0.14.0 (on older versions, run the install command once more).
 - **Language** → the app follows the phone's language: Korean on a Korean phone, English on any other. Pick it yourself under Settings and tools > **Language · 언어** (Automatic, 한국어, English); notifications follow the same choice. The installer follows the phone's language too, or `FW_LANG=en` / `FW_LANG=ko` in front of `bash`. (Since app 0.11.0 and bridge 0.37.1)

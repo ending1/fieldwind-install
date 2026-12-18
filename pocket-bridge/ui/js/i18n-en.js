@@ -1820,6 +1820,7 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "PC의 같은 폴더에서 Claude 하나가 실행 중입니다. 이 폴더의 가장 최근 대화가 이 대화라서, 이 대화일 가능성이 높습니다.": "One Claude is running in the same folder on the PC. This is the folder's latest conversation, so it is most likely this one.",
  "PC의 같은 폴더에서 다른 Claude가 실행 중입니다. 이 대화인지 알 수 없습니다.": "Another Claude is running in the same folder on the PC. It cannot be told whether it is this conversation.",
  "끝내지 않고 열면 같은 대화가 두 곳에서 열려 기록이 꼬일 수 있습니다. 끝내면 같은 폴더의 다른 대화였더라도 그 Claude가 끝납니다.": "Opening without ending it may leave the same conversation open in two places and tangle its history. Ending it ends that Claude even if it was another conversation in the same folder.",
- "PC의 Claude가 {n}초 전까지 이 대화를 쓰고 있었습니다. 아직 작업 중이면 끝낼 때 하던 일이 중간에 끊깁니다.": "The Claude on the PC was writing this conversation {n} seconds ago. If it is still at work, ending it cuts off what it was doing."
+ "PC의 Claude가 {n}초 전까지 이 대화를 쓰고 있었습니다. 아직 작업 중이면 끝낼 때 하던 일이 중간에 끊깁니다.": "The Claude on the PC was writing this conversation {n} seconds ago. If it is still at work, ending it cuts off what it was doing.",
+ "설치할 때 고른 \"{p}\"로 시작합니다. 메뉴의 \"쓰는 목적\"에서 바꿀 수 있습니다.": "Starting with \"{p}\", chosen at install. You can change it under \"Purpose\" in the menu."
 }/*END*/);
 translateStatic();

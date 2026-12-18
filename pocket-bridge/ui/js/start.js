@@ -13,6 +13,13 @@ async function start() {
     setHeader(tr('브리지 연결 실패'), e.message); return;
   }
   $('#root-select').replaceChildren(...state.info.roots.map((r) => h('option', { value: r }, r)));
+  // The purpose chosen at install (install.sh, ~/.pocket-bridge/purpose) answers the first
+  // screen's "무엇을 하고 싶으세요?", so it is not asked twice. Changeable under 쓰는 목적.
+  const pp = state.info.purpose;
+  if (!easyAsked() && (pp === 'office' || pp === 'make' || pp === 'dev')) {
+    setEasy(pp !== 'dev', pp === 'office');
+    toast(tr('설치할 때 고른 "{p}"로 시작합니다. 메뉴의 "쓰는 목적"에서 바꿀 수 있습니다.', { p: tr(pp === 'office' ? '받은 문서·엑셀 처리하기' : pp === 'make' ? '나만의 도구 만들어 보기' : '개발') }));
+  }
   loadModels();
   fetchUsage();
   syncInspect();
