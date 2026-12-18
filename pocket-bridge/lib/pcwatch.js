@@ -19,7 +19,8 @@ const KEEP_ITEMS = 2000;
 const IDLE_MS = 90 * 1000; // a watch nobody polls for this long is stopped
 const PANE_OK = /^%\d+$/;
 // The CLI's menus (approvals, questions) end with this line, or show a numbered pointer
-const WAITING_RE = 'Esc to cancel|^ *❯ [0-9]+\\.';
+// (the folder-trust question says "enter to confirm · esc to cancel" in lower case, with unnumbered choices)
+const WAITING_RE = '[Ee]sc to cancel|[Ee]nter to confirm|^ *❯ [0-9]+\\.';
 // The CLI's folder on the PC; a server's claudeDir setting can point elsewhere (tests, CLAUDE_CONFIG_DIR).
 const claudeDirSh = (dir) => (dir ? shq(dir) : '"${CLAUDE_CONFIG_DIR:-$HOME/.claude}"');
 const JSONL_OK = /^\/[^\n\0]*\/projects\/[^/\n\0]+\/[0-9a-f-]{36}\.jsonl$/;

@@ -1,10 +1,10 @@
 {
   "format": 2,
-  "bridge": "0.64.0",
+  "bridge": "0.64.1",
   "dir": "pocket-bridge",
   "app": { "versionCode": 30, "versionName": "0.14.2", "file": "FieldWind.apk", "sha256": "6a326800022ce706ccf796b2d334d75d84473bf424c043f3c9a61976369f8f80" },
   "files": {
-    "server.js": "e72370fffb9f5b869983dcf5acaff922c7f0fac75485579151006e25a7ccab74",
+    "server.js": "1dcf5e63ac1bfea7b5fec16e6ac44cef002f497f5a1201d69e581aae741b247b",
     "ctl.js": "4a113939eb7eaf2efc270a33b609335f7bf8a098e3f5d2e2fcf0d73663e5dc0d",
     "pocket-bridge.sh": "8d0171f0789863677c163cc1c499905d16612a546529762eb60db115a276f6d5",
     "lib/account.js": "12a074f38ab05bac37bc35da1602494d9034cd4f0af953a43c17db93cc942884",
@@ -34,7 +34,7 @@
     "lib/made.js": "b60f672e05ce4e10f83f65cfbc70b2c74497937ce141a82fc2f57337292a6104",
     "lib/models.js": "3df36768ecaf7799d1f4e1f30a88eb59058e1ae7138011768f1097a76647380e",
     "lib/native.js": "577d57c1270f176c23ba40d1a879fb8699f35406512a2da8ce8ddc3c1b559197",
-    "lib/pcwatch.js": "35bf53ec295c4c46d3a704a3d65a38360c6f9f3fa65b23ee602b125dd0cca3a6",
+    "lib/pcwatch.js": "16f260beb74e9d6d55fb9e5ff981bd152ac3cff77f245ee250aa694420f8b066",
     "lib/remote.js": "922850da57ddfa8b65b83f19b955e6152cbea8433d6f562a4f2825838fe79704",
     "lib/risk.js": "826a73428b92db1cc2e22590555d78beb8bee5bd4e039d5a1e156452469fd361",
     "lib/sql-drivers.js": "b21b4870b5a476e3c148f137be02bb54ae1906356d9bcf39d319d4252ce66676",
