@@ -142,7 +142,7 @@ tmux list-panes -a -F '#{pane_id}<:>#{pane_current_command}<:>#{pane_current_pat
 // same conversation open twice writes one transcript from two places). The PC keeps it: "tmux
 // attach -t <name>" there shows it. (FW_PC_CLAUDE on the server: the CLI to run, for tests.)
 const SESSION_ID_OK = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-async function takeOver({ host, id, cwd, stop } = {}) {
+async function takeOver({ host, id, cwd, stop, anyway } = {}) {
   if (!SESSION_ID_OK.test(String(id || ''))) throw new HttpError(400, 'bad session id');
   if (!cwd || !String(cwd).startsWith('/')) throw new HttpError(400, 'cwd: an absolute path');
   const name = 'fw-' + id.slice(0, 8);
@@ -161,25 +161,34 @@ SH="\${SHELL:-/bin/sh}"
 if [ -n "$FW_PC_CLAUDE" ]; then RUN="exec \\"$FW_PC_CLAUDE\\" --resume ${id}"
 else "$SH" -lic 'command -v claude' </dev/null >/dev/null 2>&1 || exit 9; RUN="exec claude --resume ${id}"; fi
 found=""
+# only the CLI itself (its program named claude, a version number, or node running claude), not a
+# tool that has the transcript open (this app's own tail of the .jsonl, less, an editor)
+byid=""; byfolder=""
 for p in $(pgrep -f claude 2>/dev/null); do
   [ -r /proc/$p/cmdline ] || continue
   c=$(tr '\\0' ' ' < /proc/$p/cmdline)
-  case "$c" in *fw-takeover*) continue;; esac
+  case "$c" in *fw-takeover*|*.jsonl*) continue;; esac
+  a0=$(tr '\\0' '\\n' < /proc/$p/cmdline | sed -n 1p); a0=\${a0##*/}
+  a1=$(tr '\\0' '\\n' < /proc/$p/cmdline | sed -n 2p)
+  case "$a0" in claude|[0-9]*.[0-9]*.[0-9]*) ;; node|nodejs) case "$a1" in *claude*) ;; *) continue;; esac;; *) continue;; esac
   w=$(readlink /proc/$p/cwd 2>/dev/null)
-  case "$c" in *${id}*) why=id;; *) [ "$w" = "$REAL" ] || continue; why=folder;; esac
-  found="$found $p"; printf '@@R<:>%s<:>%s<:>%s\\n' "$p" "$why" "$c" | cut -c1-240
+  case "$c" in *${id}*) why=id; byid="$byid $p";; *) [ "$w" = "$REAL" ] || continue; why=folder; byfolder="$byfolder $p";; esac
+  printf '@@R<:>%s<:>%s<:>%s\\n' "$p" "$why" "$c" | cut -c1-240
 done
-if [ -n "$found" ]; then
-  [ "${stop ? '1' : '0'}" = 1 ] || exit 12
-  kill -INT $found 2>/dev/null; sleep 1; kill -INT $found 2>/dev/null
-  for i in 1 2 3 4 5; do alive=""; for p in $found; do kill -0 $p 2>/dev/null && alive="$alive $p"; done; [ -z "$alive" ] && break; sleep 1; done
+# reported first; on "stop" only those running this very conversation are ended (Ctrl+C, then TERM);
+# one in the same folder may be another conversation: the user says to go on without it ("anyway")
+if [ -n "$byid$byfolder" ] && [ "${stop || anyway ? '1' : '0'}" != 1 ]; then exit 12; fi
+if [ -n "$byid" ] && [ "${stop ? '1' : '0'}" = 1 ]; then
+  kill -INT $byid 2>/dev/null; sleep 1; kill -INT $byid 2>/dev/null
+  for i in 1 2 3 4 5; do alive=""; for p in $byid; do kill -0 $p 2>/dev/null && alive="$alive $p"; done; [ -z "$alive" ] && break; sleep 1; done
   [ -n "$alive" ] && kill -TERM $alive 2>/dev/null && sleep 1
 fi
 tmux new-session -d -s ${shq(name)} -c ${shq(cwd)} || exit 5
 tmux set-option -t ${shq(name)} remain-on-exit on >/dev/null
 tmux respawn-pane -k -t ${shq(name)} "\\"$SH\\" -lic '$RUN'" || exit 5
-sleep 2
-if [ "$(tmux display -p -t ${shq(name)} '#{pane_dead}')" = 1 ]; then tmux capture-pane -p -S -60 -t ${shq(name)} | grep -v '^ *$' | grep -v '^Pane is dead' | tail -n 8 | sed 's/^/@@D<:>/'; tmux kill-session -t ${shq(name)}; exit 11; fi
+# alive two and four seconds later (a long conversation can take a moment to fail)
+dead=""; for t in 2 2; do sleep $t; [ "$(tmux display -p -t ${shq(name)} '#{pane_dead}')" = 1 ] && { dead=1; break; }; done
+if [ -n "$dead" ]; then tmux capture-pane -p -S -60 -t ${shq(name)} | grep -v '^ *$' | grep -v '^Pane is dead' | tail -n 8 | sed 's/^/@@D<:>/'; tmux kill-session -t ${shq(name)}; exit 11; fi
 tmux set-option -t ${shq(name)} remain-on-exit off >/dev/null
 tmux list-panes -t ${shq(name)} -F '@@P<:>#{pane_id}'`, 60000);
   const lines = (r.out || '').split('\n');

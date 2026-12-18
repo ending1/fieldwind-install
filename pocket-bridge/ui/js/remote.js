@@ -278,9 +278,10 @@ function uploadBar(jobId) {
     }
     const left = p.sent > 0 && p.phase === 'upload' ? Math.max(0, Math.round((p.total - p.sent) / (p.sent / p.ms) / 1000)) : null;
     el.firstChild.textContent = p.phase === 'upload'
-      ? tr('올리는 중 {a} / {b} MB', { a: mb(p.sent), b: mb(p.total) }) + (left != null ? ' · ' + tr('약 {m}분 남음', { m: Math.max(1, Math.round(left / 60)) }) : '')
+      ? (p.sent > 0 ? tr('올리는 중 {a} / {b} MB', { a: mb(p.sent), b: mb(p.total) }) + (left != null ? ' · ' + tr('약 {m}분 남음', { m: Math.max(1, Math.round(left / 60)) }) : '')
+        : tr('서버에 연결해 올리는 중 ({b} MB)', { b: mb(p.total) }))
       : p.phase === 'verify' ? tr('서버에서 내용 대조 중…') : p.phase === 'swap' ? tr('바꿔 넣는 중…') : tr('준비 중…');
-    el.lastChild.style.display = p.phase === 'swap' ? 'none' : '';
+    el.lastChild.style.display = p.phase === 'upload' || p.phase === 'prepare' ? '' : 'none'; // not while checking or putting in place (it would not stop at once)
   };
   const start = setTimeout(() => { if (!stopped) { tick(); timer = setInterval(tick, 3000); } }, 3000);
   return { stop: () => { stopped = true; clearTimeout(start); clearInterval(timer); if (el) el.remove(); } };

@@ -768,8 +768,13 @@ async function uploadRun({ host, local, locals, base, rdir, allowBeside, gapOk, 
   const canceled = () => new HttpError(409, 'the upload was canceled; the server files were not changed', { canceled: true, uploadFailed: true, restored: true });
   if (job) {
     job.total = total; job.phase = 'upload';
-    // a big one: the temps' sizes on the server every few seconds (one listing, no shell command)
-    if (total > 2 * 1024 * 1024) job.timer = setInterval(() => { listAll().then((m) => { job.sent = Math.min(total, puts.reduce((n, it) => n + ((at(m, it.d, '.' + it.name + '.fw-part') || {}).size || 0), 0)); }).catch(() => {}); }, 4000);
+    // How far it is, counted here without logging in to the server again (an audited server logs
+    // every login): what the local sftp process has read so far (/proc/<pid>/io, Linux and Android).
+    // Elsewhere nothing is counted (no listing every few seconds).
+    if (total > 2 * 1024 * 1024) job.timer = setInterval(() => {
+      const pid = job.proc && job.proc.pid; if (!pid) return;
+      try { const m = /^rchar:\s*(\d+)/m.exec(fs.readFileSync('/proc/' + pid + '/io', 'utf8')); if (m) job.sent = Math.min(total, Number(m[1])); } catch { /* gone, or no /proc here */ }
+    }, 2000);
   }
   const putAll = () => { if (job && job.canceled) throw canceled(); return sftp(h, [...mk.map((x) => ['-mkdir', R(x)]), ...puts.map((it) => ['put', L(it.local), R(it.temp)])], transferMs(total), job ? (p) => { job.proc = p; } : undefined); };
   try { await (total <= UPLOAD_RETRY_MAX ? withRetry(putAll) : putAll()); }

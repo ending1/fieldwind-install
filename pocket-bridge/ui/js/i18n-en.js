@@ -1808,6 +1808,9 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "서버에서 내용 대조 중…": "Checking the content on the server…",
  "바꿔 넣는 중…": "Putting it in place…",
  "준비 중…": "Getting ready…",
- "올리기를 취소했습니다. 서버의 파일은 그대로입니다.": "The upload was canceled. The server's files are as they were."
+ "올리기를 취소했습니다. 서버의 파일은 그대로입니다.": "The upload was canceled. The server's files are as they were.",
+ "끝내지 않고 다시 열기": "Reopen without ending it",
+ "PC의 같은 폴더에서 다른 Claude도 실행 중입니다. 이 대화인지 알 수 없어 끝내지 않습니다. 이 대화라면 PC에서 먼저 끝내세요.": "Another Claude is running in the same folder on the PC. It cannot be told whether it is this conversation, so it is not ended. If it is, end it on the PC first.",
+ "서버에 연결해 올리는 중 ({b} MB)": "Connecting to the server and uploading ({b} MB)"
 }/*END*/);
 translateStatic();
