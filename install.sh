@@ -607,7 +607,15 @@ ok "$(L 'FieldWind 앱이 Termux에 명령을 보낼 수 있게 허용' 'Let the
 export DEBIAN_FRONTEND=noninteractive
 # A run cut off in the middle of an upgrade leaves packages half-configured; finish them first.
 run "$(L '이전 설치 정리' 'Finish an earlier interrupted install')" dpkg --configure -a --force-confnew
-run "$(L '패키지 목록 갱신' 'Update the package lists')" pkg update -y -o Dpkg::Options::=--force-confnew
+# A fresh Termux picks a random package mirror on every pkg run, and a mirror in the middle of
+# a sync fails the update ("File has unexpected size … Mirror sync in progress?", seen on a
+# fresh LG V50). Unless a mirror was chosen (termux-change-repo), use the main one
+# (packages-cf.termux.dev, Cloudflare): the same every run.
+CHOSEN=$PREFIX/etc/termux/chosen_mirrors
+if [ ! -e "$CHOSEN" ] && [ ! -L "$CHOSEN" ] && [ -f "$PREFIX/etc/termux/mirrors/default" ]; then
+  ln -s "$PREFIX/etc/termux/mirrors/default" "$CHOSEN" && ok "$(L '패키지 서버: Termux 기본 서버로 고정' 'Package mirror: the Termux main mirror')"
+fi
+run "$(L '패키지 목록 갱신' 'Update the package lists')" bash -c 'pkg update -y -o Dpkg::Options::=--force-confnew || { echo "retrying once"; sleep 5; pkg update -y -o Dpkg::Options::=--force-confnew; }'
 run "$(L 'Termux 업데이트' 'Update Termux')" bash -c 'yes | pkg upgrade -y -o Dpkg::Options::=--force-confnew'
 if [ "$MODE" = native ]; then
   install_native
