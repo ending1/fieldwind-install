@@ -26,6 +26,7 @@ The videos are in Korean.
 ## Documents (PDF)
 
 - [FieldWind Introduction: How It Works, What Is Different, Use Cases](docs/FieldWind-intro-en.pdf) (15 pages): how it runs inside the phone, how it differs from the official Claude app, examples from real work, and why a phone is fast enough for development
+- Install in pictures, Korean: [INSTALL-PHOTOS.md](docs/INSTALL-PHOTOS.md) (17 phone screenshots, from the app download to sign-in, about 15 minutes)
 - Security notes for a company review, one page, Korean: [SECURITY.md](docs/SECURITY.md) (where data goes, what stays on the phone, what runs on servers, what the company decides)
 - [FieldWind User Guide](docs/FieldWind-user-guide-en.pdf) (52 pages): from installation through each screen, handing conversations to and from a PC, and troubleshooting, with screenshots
 - Korean: [FieldWind 소개](docs/FieldWind-intro.pdf) (13 pages), [FieldWind 사용자 가이드](docs/FieldWind-user-guide.pdf) (37 pages)
