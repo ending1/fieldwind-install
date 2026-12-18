@@ -148,7 +148,7 @@ async function refreshSessions() {
   if (!hs.q) $('#hist-cwd').replaceChildren(
     h('button', { class: 'hist-scope' + (all ? ' on' : ''), onclick: pick(true) }, tr('모든 폴더')),
     h('button', { class: 'hist-scope' + (all ? '' : ' on'), onclick: pick(false), title: cwd }, tr('이 폴더')),
-    all ? null : h('span', { class: 'hist-scope-path' }, cwd));
+    ...(all ? [] : [h('span', { class: 'hist-scope-path' }, cwd)])); // (a null child shows as "null")
   let liveIds = new Set();
   try {
     const { sessions } = await api('GET', '/api/sessions');
