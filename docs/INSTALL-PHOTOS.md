@@ -8,7 +8,11 @@
 
 ## 1. FieldWind 앱 받기
 
-휴대폰 브라우저로 `github.com/ending1/fieldwind-install` 을 열고 **FieldWind.apk** → 내려받기 단추를 누릅니다.
+휴대폰 브라우저로 아래 주소를 엽니다. 열자마자 **FieldWind.apk** 를 내려받습니다.
+
+`https://github.com/ending1/fieldwind-install/raw/main/FieldWind.apk`
+
+(주소를 치기 어려우면 도와주는 분께 이 주소를 메신저로 받아 누르세요. 저장소 첫 화면 `github.com/ending1/fieldwind-install` 에서 **FieldWind.apk** 를 누르고 내려받기(⬇) 단추를 눌러도 됩니다.)
 
 **"파일이 위험할 수 있습니다"** 가 나오면 **[계속 다운로드]**. 앱 가게 밖에서 받는 파일이면 늘 나오는 말입니다.
 
@@ -18,7 +22,7 @@
 
 <img src="img/install/02-edge-blocked.jpg" width="220"> <img src="img/install/03-allow-edge.jpg" width="220">
 
-**"앱 검사 권장됨"**(Google Play 프로텍트)이 나오면 **[검사 없이 설치]** 를 누릅니다. ([앱 검사]를 눌러 Google 검사를 받은 뒤 설치해도 됩니다.) 그다음 **[설치]**.
+**"앱 검사 권장됨"**(Google Play 프로텍트)이 나오면 **[앱 검사]** 를 누르세요. Google이 앱을 검사한 뒤 설치를 이어 갑니다. (사진은 [검사 없이 설치]를 누른 경우입니다. 회사 규정에 따라 고르세요.) 그다음 **[설치]**.
 
 <img src="img/install/04-play-protect.jpg" width="220"> <img src="img/install/05-install-fieldwind.jpg" width="300">
 
@@ -26,7 +30,7 @@
 
 FieldWind 앱을 열면 설치 도우미가 나옵니다.
 
-1. **무엇에 쓰실 건가요?**: 모르겠으면 그대로 두세요(받은 문서·엑셀 처리). 엑셀·워드·PDF 도구까지 같이 설치됩니다.
+1. **무엇에 쓰실 건가요?**: 처음에는 **받은 문서·엑셀 처리** 가 골라져 있습니다. 문서 요약·답신·엑셀이 목적이면 그대로 두세요(엑셀·워드·PDF 도구까지 같이 설치됩니다). 작은 프로그램을 만들어 보려면 **나만의 작은 도구 만들기**, 개발자는 **개발** 을 고르세요. 나중에 앱 메뉴의 **쓰는 목적** 에서 바꿀 수 있습니다.
 2. **[Termux 내려받아 설치]**: 이번에는 FieldWind가 앱을 설치하므로 **FieldWind의 앱 설치 허용** 을 한 번 더 켜고 뒤로 옵니다. Termux 설치 창에서 **[설치]**.
 
 <img src="img/install/07-allow-fieldwind.jpg" width="220"> <img src="img/install/06-setup-termux.jpg" width="220">
@@ -45,7 +49,8 @@ Termux(검은 화면)가 열리고 `$` 표시가 나올 때까지 기다립니�
 
 ## 4. FieldWind로 돌아와 기다리기
 
-FieldWind 앱으로 돌아오면 **4. 진행 상황** 에 쉬운 말로 보입니다(예: "3/6단계: Claude Code 설치, 68 / 382 MB"). 휴대폰을 끄지 말고 기다리세요.
+FieldWind 앱으로 돌아오면 **4. 진행 상황** 에 쉬운 말로 보입니다(예: "3/6단계: Claude Code 설치, 68 / 382 MB").
+기다리는 동안 **화면이 꺼지거나 다른 앱을 써도 설치는 계속됩니다**(설치 중에는 Termux가 휴대폰이 잠들지 않게 잡아 둡니다). 다만 **Termux를 닫거나**(알림의 Exit) **휴대폰 전원을 끄지는** 마세요.
 멈추면 **[다시 하기]** 가 나옵니다. 누르면 멈춘 곳부터 이어서 합니다(다시 붙여 넣지 않아도 됩니다).
 
 <img src="img/install/11-progress.jpg" width="220">

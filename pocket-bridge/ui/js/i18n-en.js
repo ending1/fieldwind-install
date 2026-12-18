@@ -1821,6 +1821,10 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "PC의 같은 폴더에서 다른 Claude가 실행 중입니다. 이 대화인지 알 수 없습니다.": "Another Claude is running in the same folder on the PC. It cannot be told whether it is this conversation.",
  "끝내지 않고 열면 같은 대화가 두 곳에서 열려 기록이 꼬일 수 있습니다. 끝내면 같은 폴더의 다른 대화였더라도 그 Claude가 끝납니다.": "Opening without ending it may leave the same conversation open in two places and tangle its history. Ending it ends that Claude even if it was another conversation in the same folder.",
  "PC의 Claude가 {n}초 전까지 이 대화를 쓰고 있었습니다. 아직 작업 중이면 끝낼 때 하던 일이 중간에 끊깁니다.": "The Claude on the PC was writing this conversation {n} seconds ago. If it is still at work, ending it cuts off what it was doing.",
- "설치할 때 고른 \"{p}\"로 시작합니다. 메뉴의 \"쓰는 목적\"에서 바꿀 수 있습니다.": "Starting with \"{p}\", chosen at install. You can change it under \"Purpose\" in the menu."
+ "설치할 때 고른 \"{p}\"로 시작합니다. 메뉴의 \"쓰는 목적\"에서 바꿀 수 있습니다.": "Starting with \"{p}\", chosen at install. You can change it under \"Purpose\" in the menu.",
+ "서버 지문을 저장했습니다": "Saved the server's fingerprint",
+ "처음 접속하는 서버": "Server seen for the first time",
+ "이 휴대폰이 처음 보는 서버입니다. 아래 지문이 서버 담당자가 알려 준 것과 같은지 확인하세요. 같으면 저장하고, 다음부터는 지문이 바뀌면 접속을 막습니다.": "This phone has not connected to this server before. Check that the fingerprint below matches the one the server's admin gave you. If it does, save it; from then on a changed fingerprint blocks the connection.",
+ "서버에서 확인하는 명령: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (종류가 ECDSA·RSA면 그 이름의 파일)": "To check on the server: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (for ECDSA or RSA, the file with that name)"
 }/*END*/);
 translateStatic();

@@ -187,11 +187,72 @@ async function login({ host, pass, jumpPass } = {}) {
   const h = findHost(host);
   if (!pass && !jumpPass) throw new HttpError(400, 'password needed');
   PASSWORDS.set(h.name, { pass: pass ? String(pass) : '', jump: jumpPass ? String(jumpPass) : '' });
-  try { await sftp(h, [['pwd']]); } catch (e) { PASSWORDS.delete(h.name); throw e; }
+  // (a server seen for the first time: the password stays while the user checks its key, so
+  // the action goes on after [저장하고 접속] without asking for it again)
+  try { await sftp(h, [['pwd']]); } catch (e) { if (!(e.extra && e.extra.hostKeyNew)) PASSWORDS.delete(h.name); throw e; }
   return { ok: true };
 }
 
 function logout({ host } = {}) { return { ok: true, had: PASSWORDS.delete(host) }; }
+
+// ---------------------------------------------------------------- host key, first time
+// A server (or its jump host) not in known_hosts: one sftp connection that records its keys in a
+// scratch file (sftp only, so nothing runs on the server; a "pwd" if the login goes through),
+// then the keys not known yet with their SHA256 fingerprints. Nothing is saved until
+// hostKeyAccept. A host already known with another key is never added (that is the "changed"
+// warning, and a second line would hide it).
+const PROBES = new Map(); // id -> { lines, at }
+const PROBE_MS = 10 * 60 * 1000;
+const knownHostsFile = () => path.join(sshDir(), 'known_hosts');
+async function isKnown(line) {
+  for (const n of line.split(/\s+/)[0].split(',')) if ((await run('ssh-keygen', ['-F', n, '-f', knownHostsFile()], null, 15000)).code === 0) return true;
+  return false;
+}
+async function hostKeyProbe({ host } = {}) {
+  const h0 = findHost(host);
+  for (const [id, p] of PROBES) if (Date.now() - p.at > PROBE_MS) PROBES.delete(id);
+  fs.mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  const dir = fs.mkdtempSync(path.join(stateDir(), 'kh-'));
+  const kh = path.join(dir, 'known_hosts');
+  let err = null; let lines = []; const keys = [];
+  try {
+    try { await sftp({ ...h0, khProbe: kh }, [['pwd']], 30000); } catch (e) { err = e; }
+    try { lines = fs.readFileSync(kh, 'utf8').split('\n').filter((l) => l.trim() && !l.startsWith('#')); } catch { /* none came */ }
+    const fresh = [];
+    for (const l of lines) if (!(await isKnown(l))) fresh.push(l);
+    lines = fresh;
+    for (const l of lines) {
+      fs.writeFileSync(kh, l + '\n');
+      const r = await run('ssh-keygen', ['-l', '-E', 'sha256', '-f', kh], null, 15000);
+      const m = /^(\d+)\s+(\S+)\s+(\S+)\s+\((\S+)\)/.exec(r.out.toString().trim());
+      keys.push({ host: m ? m[3] : l.split(/\s+/)[0], type: m ? m[4] : l.split(/\s+/)[1], bits: m ? Number(m[1]) : 0, fp: m ? m[2] : '?' });
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  if (!lines.length) {
+    // all known already (another tab saved them): nothing to ask; or the key never came
+    if (err && !(err.extra && err.extra.hostKeyNew)) throw err;
+    if (err) throw new HttpError(502, "could not read the server's host key: " + err.message, { network: true });
+    return { id: null, keys: [] };
+  }
+  const id = crypto.randomBytes(12).toString('hex');
+  PROBES.set(id, { name: h0.name, lines, at: Date.now() });
+  return { id, keys };
+}
+async function hostKeyAccept({ id } = {}) {
+  const p = typeof id === 'string' && PROBES.get(id);
+  if (!p || Date.now() - p.at > PROBE_MS) throw new HttpError(410, 'the key check is over (10 minutes): connect again');
+  PROBES.delete(id);
+  const add = [];
+  for (const l of p.lines) if (!(await isKnown(l))) add.push(l);
+  if (add.length) {
+    fs.mkdirSync(sshDir(), { recursive: true, mode: 0o700 });
+    const f = knownHostsFile();
+    let lead = '';
+    try { const s = fs.readFileSync(f, 'utf8'); if (s && !s.endsWith('\n')) lead = '\n'; } catch { /* new file */ }
+    fs.appendFileSync(f, lead + add.join('\n') + '\n', { mode: 0o600 });
+  }
+  return { ok: true, added: add.length };
+}
 
 // ---------------------------------------------------------------- key
 
@@ -262,11 +323,16 @@ const shq = (x) => "'" + String(x).replace(/'/g, "'\\''") + "'";
 // The options shared by the connection and its jump hop: test ssh folder, password or batch, old servers.
 function baseArgs(h) {
   const a = [];
+  // The host key check (hostKeyProbe) only: the keys go to a scratch file, nothing to the real
+  // known_hosts. First (ssh keeps the first value of an option), so it wins over the ones below.
+  if (h.khProbe) a.push('-o', 'UserKnownHostsFile=' + h.khProbe, '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'HashKnownHosts=no', '-o', 'UpdateHostKeys=no');
   if (process.env.POCKET_SSH_DIR) { const d = sshDir(); a.push('-F', fs.existsSync(path.join(d, 'config')) ? path.join(d, 'config') : '/dev/null', '-o', 'UserKnownHostsFile=' + path.join(d, 'known_hosts'), '-o', 'IdentitiesOnly=yes'); for (const k of ['id_ed25519', 'id_ecdsa', 'id_rsa']) if (fs.existsSync(path.join(d, k))) a.push('-i', path.join(d, k)); }
   const pw = PASSWORDS.has(h.name);
   // With a password: no BatchMode (it turns off askpass); one try, so a wrong one fails fast.
   a.push(...(pw ? ['-o', 'NumberOfPasswordPrompts=1', '-o', 'PreferredAuthentications=keyboard-interactive,password,publickey'] : ['-o', 'BatchMode=yes']));
-  a.push('-o', 'ConnectTimeout=15', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4');
+  // A server seen for the first time is not trusted silently: the connection stops (hostKeyNew)
+  // and the app shows the key's fingerprint; it is saved only when the user says so (hostKeyAccept).
+  a.push('-o', 'ConnectTimeout=15', '-o', 'StrictHostKeyChecking=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4');
   if (h.legacy) for (const o of LEGACY_OPTS) a.push('-o', o);
   return a;
 }
@@ -296,6 +362,14 @@ function decodeOut(h, buf) {
   try { const t = Legacy.decodeEucKr(buf, true); setPrefs({ name: h.name, encoding: 'euc-kr' }); h.encoding = 'euc-kr'; return t; } catch { return buf.toString('utf8'); }
 }
 
+// Host key trouble, read from all of ssh's words (the warning box is longer than the last lines,
+// and sftp ends with "Connection closed", which would read as a dropped line).
+function hostKeyError(all, msg) {
+  if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key for \S+ has changed/i.test(all)) return new HttpError(502, msg, { hostKey: true });
+  if (/No \S+ host key is known for|Host key verification failed/i.test(all)) return new HttpError(502, msg, { hostKeyNew: true });
+  return null;
+}
+
 async function sftp(h, lines, ms = RUN_MS, onProc) {
   const adir = askpassRun(h);
   const env = adir ? { SSH_ASKPASS: askpassFile(), SSH_ASKPASS_REQUIRE: 'force', DISPLAY: process.env.DISPLAY || ':0', FW_ASKPASS_DIR: adir } : null;
@@ -306,6 +380,7 @@ async function sftp(h, lines, ms = RUN_MS, onProc) {
   if (r.code) {
     const msg = (r.err || out).split('\n').filter((l) => l && !/^sftp>/.test(l)).slice(-4).join('\n').trim() || 'sftp failed';
     const all = r.err + '\n' + out;
+    const hk = hostKeyError(r.err, msg); if (hk) throw hk;
     if (/password has expired|expired password|password change required|must change (your )?password|change your password|new password|Password change|암호.*만료|비밀번호.*만료/i.test(all)) throw new HttpError(401, msg, { auth: true, expired: true, password: PASSWORDS.has(h.name) });
     // .profile / .bashrc printing something breaks the sftp channel
     if (/Received message too long|Received unexpected|Outbound message too long|message too long/i.test(all)) throw new HttpError(502, msg, { profileNoise: true });
@@ -319,7 +394,6 @@ async function sftp(h, lines, ms = RUN_MS, onProc) {
     if (/No space left|Disk quota|quota exceeded/i.test(all)) throw new HttpError(507, msg, { diskFull: true });
     // SSH_FX_FAILURE: often a full disk, but also other refusals: "may be" only
     if (/Couldn't write to remote file|write remote .*: Failure|: Failure$/im.test(all)) throw new HttpError(507, msg, { diskFull: true, maybe: true });
-    if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(msg)) throw new HttpError(502, msg, { hostKey: true });
     if (/No such file|not found/i.test(msg)) throw new HttpError(404, msg);
     throw new HttpError(500, msg);
   }
@@ -335,9 +409,9 @@ function askEnv(h) {
 }
 function sshFail(h, r) {
   const msg = String(r.err || '').split('\n').filter(Boolean).slice(-4).join('\n').trim() || 'ssh failed';
+  const hk = hostKeyError(String(r.err || ''), msg); if (hk) return hk;
   if (/Permission denied \(|Too many authentication|Authentication failed/i.test(msg)) return new HttpError(401, msg, { auth: true, password: PASSWORDS.has(h.name) });
   if (/no matching (host key|key exchange|cipher)|no mutual signature/i.test(msg)) return new HttpError(502, msg, { legacy: true });
-  if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(msg)) return new HttpError(502, msg, { hostKey: true });
   if (/Could not resolve|Connection (refused|timed out|closed)|closed by remote host|Network is unreachable|timed out|Broken pipe|Connection reset/i.test(msg)) return new HttpError(502, msg, { network: true });
   return null; // the script's own exit code: the caller decides
 }
@@ -1002,4 +1076,4 @@ async function removeBackups({ host, names } = {}) {
   return { ok: true, removed: names.length };
 }
 
-module.exports = { RETRY, SERVER_COMMANDS, SSH_CALL_SITES, transferMs, uploadProgress, uploadCancel, sshExec, sshSpawn, shq, upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };
+module.exports = { RETRY, SERVER_COMMANDS, SSH_CALL_SITES, transferMs, uploadProgress, uploadCancel, sshExec, sshSpawn, shq, upload, backups, removeBackups, hosts, addHost, removeHost, setPrefs, login, logout, hostKeyProbe, hostKeyAccept, makeKey, ls, get, push, info, parseLs, cacheDir, configHosts, q, batch, R, L, sshArgs };

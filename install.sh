@@ -613,7 +613,7 @@ run "$(L '이전 설치 정리' 'Finish an earlier interrupted install')" dpkg -
 # (packages-cf.termux.dev, Cloudflare): the same every run.
 CHOSEN=$PREFIX/etc/termux/chosen_mirrors
 if [ ! -e "$CHOSEN" ] && [ ! -L "$CHOSEN" ] && [ -f "$PREFIX/etc/termux/mirrors/default" ]; then
-  ln -s "$PREFIX/etc/termux/mirrors/default" "$CHOSEN" && ok "$(L '패키지 서버: Termux 기본 서버로 고정' 'Package mirror: the Termux main mirror')"
+  ln -s "$PREFIX/etc/termux/mirrors/default" "$CHOSEN" && ok "$(L '패키지 서버: Termux 기본 서버로 고정 (다른 서버로 바꾸려면: termux-change-repo)' 'Package mirror: the Termux main mirror (to change it: termux-change-repo)')"
 fi
 run "$(L '패키지 목록 갱신' 'Update the package lists')" bash -c 'pkg update -y -o Dpkg::Options::=--force-confnew || { echo "retrying once"; sleep 5; pkg update -y -o Dpkg::Options::=--force-confnew; }'
 run "$(L 'Termux 업데이트' 'Update Termux')" bash -c 'yes | pkg upgrade -y -o Dpkg::Options::=--force-confnew'

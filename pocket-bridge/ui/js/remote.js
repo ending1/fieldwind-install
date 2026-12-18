@@ -84,7 +84,10 @@ function rmPasswordSheet(host, retry, expired) {
     const b = { host, pass: pass ? pass.value : '', jumpPass: jpass ? jpass.value : '' };
     if (pass) pass.value = ''; if (jpass) jpass.value = '';
     try { await api('POST', '/api/remote/login', b); closeSheet(); toast(tr('접속했습니다 (비밀번호는 브리지가 켜져 있는 동안만 기억)')); if (retry) retry(); }
-    catch (e) { if (e.body && e.body.expired) { rmPasswordSheet(host, retry, true); return; } toast(e.body && e.body.auth ? tr('비밀번호가 맞지 않습니다') : e.message); }
+    catch (e) {
+      if (e.body && e.body.expired) { rmPasswordSheet(host, retry, true); return; }
+      if (e.body && e.body.hostKeyNew) { closeSheet(); rmHostKeySheet(host, retry); return; } // (the password is kept meanwhile)
+      toast(e.body && e.body.auth ? tr('비밀번호가 맞지 않습니다') : e.message); }
   };
   for (const i of [pass, jpass]) if (i) i.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('서버 비밀번호'), h('span', { class: 'muted' }, host)),
@@ -125,7 +128,26 @@ async function rmKeySheet(hostName) {
   openSheet('fx');
 }
 
+// A server (or its jump host) seen for the first time: its key's fingerprint, saved only when the
+// user says it is the right one; then the same action again.
+async function rmHostKeySheet(host, retry) {
+  let r;
+  try { r = await api('POST', '/api/remote/hostkey-probe', { host }); } catch (e) { if (e.body && e.body.hostKeyNew) toast(e.message); else rmError(e, host, retry); return; }
+  if (!r.id) { if (retry) retry(); return; } // saved meanwhile
+  const save = async () => {
+    try { await api('POST', '/api/remote/hostkey-accept', { id: r.id }); closeSheet(); toast(tr('서버 지문을 저장했습니다')); if (retry) retry(); }
+    catch (e) { toast(e.message); }
+  };
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('처음 접속하는 서버'), h('span', { class: 'muted' }, host)),
+    h('div', { class: 'sheet-note' }, tr('이 휴대폰이 처음 보는 서버입니다. 아래 지문이 서버 담당자가 알려 준 것과 같은지 확인하세요. 같으면 저장하고, 다음부터는 지문이 바뀌면 접속을 막습니다.')),
+    ...r.keys.map((k) => h('div', { class: 'rm-hostkey' }, h('div', { class: 'main' }, k.host + '  ' + k.type), h('pre', { class: 'rm-pub mono' }, k.fp))),
+    h('div', { class: 'sheet-note muted' }, tr('서버에서 확인하는 명령: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (종류가 ECDSA·RSA면 그 이름의 파일)')),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: save }, tr('저장하고 접속')))];
+  openSheet('fx');
+}
+
 function rmError(e, host, retry) {
+  if (e.body && e.body.hostKeyNew) { rmHostKeySheet(host, retry); return; }
   if (e.body && e.body.profileNoise) { toast(tr('서버의 로그인 스크립트(.profile, .bashrc)가 글자를 출력해 sftp가 깨졌습니다. 그 출력(echo, stty 등)을 [ -t 0 ] 조건 안에 넣어 달라고 서버 담당자에게 요청하세요') + ': ' + e.message); return; }
   if (e.body && e.body.auth) {
     const x = (rmHostsCache || []).find((y) => y.name === host);

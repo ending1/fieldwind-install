@@ -55,7 +55,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.66.1';
+const VERSION = '0.67.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1282,6 +1282,8 @@ async function handle(req, res) {
       case 'POST prefs': return sendJson(res, 200, Remote.setPrefs(await readJson(req)));
       case 'POST login': return sendJson(res, 200, await Remote.login(await readJson(req)));
       case 'POST logout': return sendJson(res, 200, Remote.logout(await readJson(req)));
+      case 'POST hostkey-probe': return sendJson(res, 200, await Remote.hostKeyProbe(await readJson(req)));
+      case 'POST hostkey-accept': return sendJson(res, 200, await Remote.hostKeyAccept(await readJson(req)));
       case 'POST upload': {
         const b = await readJson(req);
         const locals = [];
