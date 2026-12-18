@@ -135,6 +135,33 @@ tmux list-panes -a -F '#{pane_id}<:>#{pane_current_command}<:>#{pane_current_pat
   return { host, tmux: true, server: true, panes: claude, others: all.filter((p) => !CLI_CMD.test(p.cmd)).slice(0, 20), match: match.length === 1 ? match[0].id : null, matches: match.length };
 }
 
+// A session started outside tmux (a plain terminal, an IDE) cannot be typed into: it is opened
+// again on the PC inside tmux with "claude --resume <id>", in its own folder, and that pane is
+// typed into from then on. The app asks the user first to end the CLI in the PC's terminal (the
+// same conversation open twice writes one transcript from two places). The PC keeps it: "tmux
+// attach -t <name>" there shows it. (FW_PC_CLAUDE on the server: the CLI to run, for tests.)
+const SESSION_ID_OK = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+async function takeOver({ host, id, cwd } = {}) {
+  if (!SESSION_ID_OK.test(String(id || ''))) throw new HttpError(400, 'bad session id');
+  if (!cwd || !String(cwd).startsWith('/')) throw new HttpError(400, 'cwd: an absolute path');
+  const name = 'fw-' + id.slice(0, 8);
+  // ssh-runs: tmux claude (SERVER_COMMANDS; remote-test checks)
+  const r = await Remote.sshExec(host, `command -v tmux >/dev/null 2>&1 || exit 4
+C="\${FW_PC_CLAUDE:-$(command -v claude 2>/dev/null || echo "$HOME/.local/bin/claude")}"
+[ -x "$C" ] || exit 9
+cd -- ${shq(cwd)} 2>/dev/null || exit 3
+tmux has-session -t ${shq(name)} 2>/dev/null && exit 10
+tmux new-session -d -s ${shq(name)} -c ${shq(cwd)} "$C --resume ${id}" || exit 5
+tmux list-panes -t ${shq(name)} -F '@@P<:>#{pane_id}'`, 30000);
+  if (r.code === 4) throw new HttpError(409, 'no tmux on the PC', { noTmux: true });
+  if (r.code === 9) throw new HttpError(409, 'the claude command was not found on the PC', { noCli: true });
+  if (r.code === 3) throw new HttpError(404, 'the session folder is not on the PC: ' + cwd);
+  if (r.code === 10) throw new HttpError(409, 'a tmux session ' + name + ' is there already', { exists: true, name });
+  if (r.code !== 0) throw new HttpError(502, 'tmux could not start it: ' + (r.err || r.out).slice(0, 300));
+  const m = /@@P<:>(%\d+)/.exec(r.out || '');
+  return { ok: true, name, pane: m ? m[1] : null };
+}
+
 function paneOk(pane) { if (!PANE_OK.test(String(pane || ''))) throw new HttpError(400, 'bad tmux pane: ' + pane); }
 
 // The pane's visible screen, and whether the CLI is asking something there (a menu: approvals,
@@ -225,4 +252,4 @@ async function screen({ host, pane, lines = 40 } = {}) {
   return { text, ...readMenu(i >= 0 ? r.out.slice(i + 5) : r.out) };
 }
 
-module.exports = { sessions, watch, poll, unwatch, panes, type, key, screen, KEYS, _watches: WATCHES, _readMenu: readMenu };
+module.exports = { sessions, watch, poll, unwatch, panes, type, key, screen, takeOver, KEYS, _watches: WATCHES, _readMenu: readMenu };

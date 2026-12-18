@@ -116,15 +116,34 @@ async function openPcTab(host, sess) {
     pane = null; input.disabled = true; sendBtn.disabled = true; screenBtn.disabled = true;
     let p;
     try { p = await api('GET', '/api/pc/panes?' + q({ host, cwd: sess.cwd || '' })); } catch (e) { paneNote.textContent = e.message; return; }
-    if (!p.tmux) { paneNote.textContent = tr('이 PC에 tmux가 없어 보기만 됩니다. PC에서 tmux 안에 claude를 실행하면 여기서 이어서 입력할 수 있습니다.'); return; }
+    if (!p.tmux) { paneNote.textContent = tr('이 PC에 tmux가 없어 보기만 됩니다. PC에서 tmux 안에 claude를 실행하면 여기서 이어서 입력할 수 있습니다. (Windows에서 바로 실행한 Claude Code는 보기만 됩니다. WSL 안에서 실행하면 이어서 입력할 수 있습니다.)'); return; }
     if (!p.match) {
       const cands = [...(p.panes || []), ...(p.others || [])];
       paneNote.replaceChildren(document.createTextNode(p.matches > 1 ? tr('이 폴더에서 Claude를 실행 중인 tmux 창이 여럿입니다. 입력할 창을 고르세요.')
         : tr('이 세션의 폴더에서 Claude를 실행 중인 tmux 창을 찾지 못했습니다. 보기만 됩니다. 아래에 이 세션의 창이 있으면 고르세요. (PC에서 이 폴더로 가서 tmux 안에 claude --resume 해도 됩니다)')),
-        ...cands.slice(0, 8).map((c) => h('button', { class: 'btn small pc-pane-pick', onclick: () => usePane(c, p) }, c.name + ' · ' + c.cmd + ' · ' + fxShort(c.path))));
+        ...cands.slice(0, 8).map((c) => h('button', { class: 'btn small pc-pane-pick', onclick: () => usePane(c, p) }, c.name + ' · ' + c.cmd + ' · ' + fxShort(c.path))),
+        p.matches > 1 ? null : h('button', { class: 'btn small primary pc-pane-pick', onclick: () => takeOver() }, tr('폰에서 이어 쓰기 (PC에서 tmux로 다시 열기)')));
       return;
     }
     usePane(p.panes.find((x) => x.id === p.match) || { id: p.match }, p);
+  };
+  // a session started outside tmux: opened again on the PC inside tmux (claude --resume), then typed into
+  const takeOver = async () => {
+    if (!sess.cwd) { toast(tr('이 세션의 폴더를 알 수 없어 다시 열 수 없습니다')); return; }
+    const yes = await askSheet({ title: tr('PC에서 tmux로 다시 열까요?'), ok: tr('다시 열기'),
+      lines: [{ text: tr('먼저 PC 터미널에서 이 대화를 쓰는 Claude를 끝내세요(/exit 또는 창 닫기). 같은 대화를 두 곳에서 열면 기록이 꼬입니다.'), warn: true },
+        tr('확인을 누르면 PC의 {d} 폴더에서 tmux 안에 claude --resume으로 이 대화를 다시 엽니다. 그 뒤로는 여기서 입력할 수 있습니다.', { d: fxShort(sess.cwd) }),
+        tr('PC에서 다시 보려면 터미널에서 tmux attach -t fw-{id} 를 입력하세요.', { id: String(sess.id).slice(0, 8) })] });
+    if (!yes) return;
+    let r;
+    try { r = await api('POST', '/api/pc/takeover', { host, id: sess.id, cwd: sess.cwd }); }
+    catch (e) {
+      paneNote.textContent = e.body && e.body.noCli ? tr('PC에서 claude 명령을 찾지 못했습니다.') : e.body && e.body.exists ? tr('PC에 같은 이름의 tmux 세션({n})이 이미 있습니다. 아래 목록에서 고르세요.', { n: e.body.name }) : e.message;
+      if (e.body && e.body.exists) setTimeout(findPane, 500);
+      return;
+    }
+    toast(tr('PC에서 tmux로 다시 열었습니다 ({n})', { n: r.name }));
+    setTimeout(findPane, 2500); // the CLI starts in the pane
   };
   const usePane = (c, p) => {
     pane = c.id; input.disabled = false; sendBtn.disabled = false; screenBtn.disabled = false;
