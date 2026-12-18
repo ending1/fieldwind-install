@@ -594,7 +594,7 @@ const RETRY = { ms: 25000 }; // tests shorten it
 // until this list and those two texts are brought up to date.
 const SERVER_COMMANDS = {
   deploy: ['stat', 'sha256sum', 'shasum'], // owner names after a deploy; content check over 20 MB
-  pcView: ['ls', 'stat', 'head', 'cut', 'tail', 'tmux', 'grep', 'sleep', 'printf', 'pwd', 'claude', 'pgrep', 'tr', 'readlink', 'kill', 'sed'], // a PC session watched (pcwatch.js); taking one over into tmux: claude, and finding/stopping the CLI already running it (pgrep, tr, readlink, kill)
+  pcView: ['ls', 'stat', 'head', 'cut', 'tail', 'tmux', 'grep', 'sleep', 'printf', 'pwd', 'claude', 'pgrep', 'tr', 'readlink', 'kill', 'sed', 'date'], // a PC session watched (pcwatch.js); taking one over into tmux: claude, and finding/stopping the CLI already running it (pgrep, tr, readlink, kill; date: how long ago its transcript changed)
   keys: ['ssh-copy-id'], // run by the user in the terminal (not over the app's ssh)
 };
 const SSH_CALL_SITES = 11; // sshExec/sshSpawn calls in lib/*.js (remote-test checks)
@@ -665,12 +665,23 @@ function uploadCancel({ id } = {}) {
   try { if (j.proc && j.proc.exitCode === null) j.proc.kill('SIGTERM'); } catch { /* gone */ }
   return { ok: true };
 }
+// Folders made by a try that stopped at a question with its temps kept (no hard links, no backup in
+// the home): the try after the user's answer finds them there already, and still reports them made.
+const MADE_KEPT = new Map();
 async function upload(opts = {}) {
   const jobId = JOB_OK.test(String(opts.jobId || '')) ? opts.jobId : null;
   const job = jobId ? { total: 0, sent: 0, phase: 'prepare', started: Date.now(), canceled: false, proc: null } : null;
   if (job) UPLOADS.set(jobId, job);
-  try { return await uploadRun(opts, job); }
-  finally { if (job) { job.phase = 'done'; clearInterval(job.timer); setTimeout(() => UPLOADS.delete(jobId), 60000).unref?.(); } }
+  const key = String(opts.host) + '\n' + (String(opts.rdir || '').replace(/\/+$/, '') || '/');
+  try {
+    const r = await uploadRun(opts, job);
+    const kept = MADE_KEPT.get(key); MADE_KEPT.delete(key);
+    if (r && r.ok && kept && Date.now() - kept.at < 3600000) r.made = [...new Set([...kept.made, ...(r.made || [])])].sort((a, b) => a.length - b.length);
+    return r;
+  } catch (e) {
+    if (e && e.extra && e.extra.tempsKept && e.extra.made && e.extra.made.length) MADE_KEPT.set(key, { made: [...e.extra.made], at: Date.now() });
+    throw e;
+  } finally { if (job) { job.phase = 'done'; clearInterval(job.timer); setTimeout(() => UPLOADS.delete(jobId), 60000).unref?.(); } }
 }
 async function uploadRun({ host, local, locals, base, rdir, allowBeside, gapOk, changedOnly } = {}, job = null) {
   const h = findHost(host);
@@ -869,7 +880,7 @@ async function uploadRun({ host, local, locals, base, rdir, allowBeside, gapOk, 
     const left = await rollback(bakOf);
     if (left.length) throw notBack(left, e);
     const why = (e.message || '').split('\n').find((l) => /link/i.test(l)) || e.message;
-    return new HttpError(409, 'the server does not let this account hard-link the old file(s) (' + why.trim() + '); replacing them leaves a moment without the file', { linkRefused: true, reason: why.trim(), tempsKept: true, ...extra });
+    return new HttpError(409, 'the server does not let this account hard-link the old file(s) (' + why.trim() + '); replacing them leaves a moment without the file', { linkRefused: true, reason: why.trim(), tempsKept: true, made: mk, ...extra });
   };
   let gap = false;
   const lineDropped = async (e, bakOf) => {
@@ -903,7 +914,7 @@ async function uploadRun({ host, local, locals, base, rdir, allowBeside, gapOk, 
     const served = items.filter((it) => it.had && WEB_ROOT.test(it.d + '/') && !DEPLOY_DIR.test(it.d));
     if (served.length) { await dropTemps(); throw new HttpError(409, 'no backup could be made in the home and this folder is served by a web server: ' + served[0].d, { backupFailed: true }); }
     for (const it of items) if (it.had) it.besideBak = it.d + '/.' + it.name + '.fw-' + t + '.bak';
-    if (!allowBeside && !remembered) throw new HttpError(409, 'no backup in the home: ' + e.message, { backupFallback: items.filter((it) => it.had).map((it) => it.besideBak).slice(0, 5).join(', ') + (items.filter((it) => it.had).length > 5 ? ' …' : ''), reason: e.message, tempsKept: true });
+    if (!allowBeside && !remembered) throw new HttpError(409, 'no backup in the home: ' + e.message, { backupFallback: items.filter((it) => it.had).map((it) => it.besideBak).slice(0, 5).join(', ') + (items.filter((it) => it.had).length > 5 ? ' …' : ''), reason: e.message, tempsKept: true, made: mk });
     let done = false; let last = e;
     for (const how of ['link', 'move']) {
       const lines = how === 'link' ? swapLines((it) => it.besideBak, 'link') : moveLines((it) => it.besideBak);

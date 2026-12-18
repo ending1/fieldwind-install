@@ -151,7 +151,7 @@ async function takeOver({ host, id, cwd, stop, anyway, stopAll } = {}) {
   // the id on its command line, or by its folder: then maybe another conversation, the user
   // decides) is reported, and stopped only when asked (Ctrl+C, then TERM). After it, the pane is
   // checked to be alive two seconds later: a "--resume" that fails says why instead of "ok".
-  // ssh-runs: tmux claude pgrep tr readlink kill sleep cut sed tail printf pwd ls (SERVER_COMMANDS; remote-test checks)
+  // ssh-runs: tmux claude pgrep tr readlink kill sleep cut sed tail printf pwd ls stat date (SERVER_COMMANDS; remote-test checks)
   const r = await Remote.sshExec(host, `# fw-takeover
 command -v tmux >/dev/null 2>&1 || exit 4
 cd -- ${shq(cwd)} 2>/dev/null || exit 3
@@ -180,8 +180,11 @@ done
 # one alone in the folder, with this conversation the folder's latest transcript, is likely this one
 # (said as "likely"; the user decides, it is never ended without being asked)
 nf=$(set -- $byfolder; echo $#)
+JF=$(ls ${claudeDirSh()}/projects/*/${id}.jsonl 2>/dev/null | head -n 1)
+# how long ago this conversation's transcript last changed (seconds, by the PC's own clock):
+# a few seconds means the Claude there is still at work, and ending it cuts that turn
+if [ -n "$byid$byfolder" ] && [ -n "$JF" ]; then m=$(stat -c %Y "$JF" 2>/dev/null || stat -f %m "$JF" 2>/dev/null); n=$(date +%s); [ -n "$m" ] && printf '@@A<:>%s\\n' "$((n - m))"; fi
 if [ -z "$byid" ] && [ "$nf" = 1 ]; then
-  JF=$(ls ${claudeDirSh()}/projects/*/${id}.jsonl 2>/dev/null | head -n 1)
   [ -n "$JF" ] && [ "$(ls -t "\${JF%/*}"/*.jsonl 2>/dev/null | head -n 1)" = "$JF" ] && printf '@@L<:>1\\n'
 fi
 # reported first; on "stop" only those running this very conversation are ended (Ctrl+C, then TERM);
@@ -210,7 +213,7 @@ tmux list-panes -t ${shq(name)} -F '@@P<:>#{pane_id}'`, 60000);
   if (r.code === 10) throw new HttpError(409, 'a tmux session ' + name + ' is there already', { exists: true, name, pane });
   if (r.code === 12) {
     const running = lines.filter((l) => l.startsWith('@@R<:>')).map((l) => { const f = l.split('<:>'); return { pid: Number(f[1]), why: f[2], cmd: f[3] }; });
-    throw new HttpError(409, 'the CLI is running on the PC: ' + running.map((x) => x.pid).join(', '), { running, likely: lines.includes('@@L<:>1') });
+    throw new HttpError(409, 'the CLI is running on the PC: ' + running.map((x) => x.pid).join(', '), { running, likely: lines.includes('@@L<:>1'), lastChangeSec: (() => { const l = lines.find((x) => x.startsWith('@@A<:>')); const v = l ? Number(l.slice(6)) : NaN; return Number.isFinite(v) && v >= 0 ? v : null; })() });
   }
   if (r.code === 11) throw new HttpError(502, 'Claude did not stay up in tmux on the PC', { dead: true, output: lines.filter((l) => l.startsWith('@@D<:>')).map((l) => l.slice(6)).join('\n') });
   if (r.code !== 0) throw new HttpError(502, 'tmux could not start it: ' + (r.err || r.out).slice(0, 300));

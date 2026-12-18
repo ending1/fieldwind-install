@@ -150,10 +150,12 @@ async function openPcTab(host, sess) {
         const mine = b.running.filter((x) => x.why === 'id'); const near = b.running.filter((x) => x.why !== 'id');
         const list = (xs) => xs.slice(0, 3).map((x) => 'pid ' + x.pid + ' · ' + String(x.cmd || '').slice(0, 80));
         const ctrlC = tr('끝낼 때는 그 Claude에 Ctrl+C를 보내고(안 끝나면 강제 종료) 여기서 이어 엽니다. 그 창에서 하던 입력은 사라질 수 있습니다.');
+        // its transcript changed a moment ago: still at work there, ending it cuts that turn
+        const busy = b.lastChangeSec != null && b.lastChangeSec < 60 ? { text: tr('PC의 Claude가 {n}초 전까지 이 대화를 쓰고 있었습니다. 아직 작업 중이면 끝낼 때 하던 일이 중간에 끊깁니다.', { n: b.lastChangeSec }), warn: true } : null;
         let go;
         if (mine.length) {
           go = await askSheet({ title: tr('PC에서 Claude가 아직 실행 중입니다'), ok: tr('끝내고 다시 열기'), danger: true,
-            lines: [{ text: tr('PC에서 이 대화를 쓰는 Claude가 실행 중입니다.'), warn: true }, ...list(mine), ctrlC,
+            lines: [{ text: tr('PC에서 이 대화를 쓰는 Claude가 실행 중입니다.'), warn: true }, busy, ...list(mine), ctrlC,
               near.length ? tr('같은 폴더의 다른 Claude는 이 대화인지 알 수 없어 그대로 둡니다.') : null, ...list(near)] });
           if (go) takeOver('stop');
         } else {
@@ -162,7 +164,7 @@ async function openPcTab(host, sess) {
             ok: likely ? tr('끝내고 다시 열기') : tr('끝내지 않고 다시 열기'), danger: likely,
             alt: likely ? tr('끝내지 않고 열기') : tr('그것도 끝내고 열기'), altDanger: !likely,
             lines: [{ text: likely ? tr('PC의 같은 폴더에서 Claude 하나가 실행 중입니다. 이 폴더의 가장 최근 대화가 이 대화라서, 이 대화일 가능성이 높습니다.')
-              : tr('PC의 같은 폴더에서 다른 Claude가 실행 중입니다. 이 대화인지 알 수 없습니다.'), warn: true }, ...list(near),
+              : tr('PC의 같은 폴더에서 다른 Claude가 실행 중입니다. 이 대화인지 알 수 없습니다.'), warn: true }, likely ? busy : null, ...list(near),
               tr('끝내지 않고 열면 같은 대화가 두 곳에서 열려 기록이 꼬일 수 있습니다. 끝내면 같은 폴더의 다른 대화였더라도 그 Claude가 끝납니다.'), ctrlC] });
           if (go === 'alt') takeOver(likely ? 'anyway' : 'stopAll');
           else if (go) takeOver(likely ? 'stopAll' : 'anyway');
