@@ -1825,6 +1825,8 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "서버 지문을 저장했습니다": "Saved the server's fingerprint",
  "처음 접속하는 서버": "Server seen for the first time",
  "이 휴대폰이 처음 보는 서버입니다. 아래 지문이 서버 담당자가 알려 준 것과 같은지 확인하세요. 같으면 저장하고, 다음부터는 지문이 바뀌면 접속을 막습니다.": "This phone has not connected to this server before. Check that the fingerprint below matches the one the server's admin gave you. If it does, save it; from then on a changed fingerprint blocks the connection.",
- "서버에서 확인하는 명령: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (종류가 ECDSA·RSA면 그 이름의 파일)": "To check on the server: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (for ECDSA or RSA, the file with that name)"
+ "서버에서 확인하는 명령: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (종류가 ECDSA·RSA면 그 이름의 파일)": "To check on the server: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (for ECDSA or RSA, the file with that name)",
+ "모든 폴더": "All folders",
+ "지난 대화 없음": "No past conversations"
 }/*END*/);
 translateStatic();

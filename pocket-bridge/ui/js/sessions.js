@@ -142,7 +142,13 @@ async function refreshSessions() {
   const seq = ++refreshSeq; // drop answers that a newer refresh has overtaken
   const cwd = currentCwd();
   state.histCwd = cwd;
-  $('#hist-cwd').textContent = cwd;
+  // every folder (default, like the desktop app) or only the working folder
+  const all = load('fwHistAll') !== '0';
+  const pick = (v) => () => { store('fwHistAll', v ? '1' : '0'); refreshSessions(); };
+  if (!hs.q) $('#hist-cwd').replaceChildren(
+    h('button', { class: 'hist-scope' + (all ? ' on' : ''), onclick: pick(true) }, tr('모든 폴더')),
+    h('button', { class: 'hist-scope' + (all ? '' : ' on'), onclick: pick(false), title: cwd }, tr('이 폴더')),
+    all ? null : h('span', { class: 'hist-scope-path' }, cwd));
   let liveIds = new Set();
   try {
     const { sessions } = await api('GET', '/api/sessions');
@@ -162,20 +168,21 @@ async function refreshSessions() {
   } catch (e) { toast(e.message); }
   if (hs.q) { renderSearch(); return; }
   try {
-    const { sessions } = await api('GET', '/api/history?' + q({ cwd, limit: 40 }));
+    const { sessions } = await api('GET', '/api/history?' + (all ? q({ all: 1, limit: 60 }) : q({ cwd, limit: 40 })));
     if (seq !== refreshSeq) return;
     const past = sessions.filter((s) => !liveIds.has(s.id));
     handedOff.clear();
     for (const s of sessions) if (s.handedOff) handedOff.add(s.id);
     $('#hist-list').replaceChildren(...(past.length ? past.map((s) => {
       const more = h('button', { class: 'x', title: tr('대화 메뉴'), 'aria-label': tr('대화 메뉴'), onclick: (ev) => { ev.stopPropagation(); openSessMenu({ live: false, s }, more); } }, '⋯');
-      const row = h('div', { class: 'row' + (s.id === state.sessionId ? ' current' : ''), onclick: () => resumeSession(s.id) },
-        h('div', { class: 'grow' }, h('div', { class: 'main' }, s.name || s.preview || tr('(내용 없음)')), h('div', { class: 'sub' }, fmtAgo(s.mtime))),
+      // (from every folder: it goes on in its own folder)
+      const row = h('div', { class: 'row' + (s.id === state.sessionId ? ' current' : ''), onclick: () => resumeSession(s.id, false, all ? s.cwd || undefined : undefined) },
+        h('div', { class: 'grow' }, h('div', { class: 'main' }, s.name || s.preview || tr('(내용 없음)')), h('div', { class: 'sub' }, all && s.cwd ? baseName(s.cwd) + ' · ' + fmtAgo(s.mtime) : fmtAgo(s.mtime))),
         s.handedOff ? h('span', { class: 'badge-ho', title: fmtAgo(s.handedOff.at) + ' ' + tr('PC로 넘김') }, tr('PC로 넘김')) : null,
         more);
       longPress(row, () => openSessMenu({ live: false, s }, more));
       return row;
-    }) : [h('div', { class: 'empty-note' }, tr('이 폴더의 지난 대화 없음'))]));
+    }) : [h('div', { class: 'empty-note' }, all ? tr('지난 대화 없음') : tr('이 폴더의 지난 대화 없음'))]));
   } catch (e) { $('#hist-list').replaceChildren(h('div', { class: 'empty-note' }, e.message)); }
 }
 

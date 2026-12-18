@@ -55,7 +55,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.67.0';
+const VERSION = '0.68.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1210,6 +1210,8 @@ async function handle(req, res) {
   }
 
   if (method === 'GET' && url.pathname === '/api/history') {
+    const lim = Math.min(Number(url.searchParams.get('limit')) || 50, 200);
+    if (url.searchParams.get('all') === '1') return sendJson(res, 200, { cwd: null, sessions: await History.listHistory(null, lim) });
     const cwd = await safePath(url.searchParams.get('cwd') || CONFIG.defaultCwd);
     return sendJson(res, 200, { cwd, sessions: await History.listHistory(cwd, Math.min(Number(url.searchParams.get('limit')) || 50, 200)) });
   }

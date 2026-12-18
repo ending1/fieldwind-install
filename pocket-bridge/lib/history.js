@@ -16,28 +16,62 @@ const { tr } = require('./i18n');
 
 // ---------------------------------------------------------------- history (past sessions on disk)
 
+// cwd null = every folder (newest first, like the desktop app's list): each item then says
+// its folder, read from the transcript (the CLI's folder names lose characters).
 async function listHistory(cwd, limit) {
-  const dir = path.join(os.homedir(), '.claude', 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'));
-  let names;
-  try { names = await fsp.readdir(dir); } catch { return []; }
+  const root = path.join(os.homedir(), '.claude', 'projects');
+  let dirs;
+  try { dirs = cwd ? [cwd.replace(/[^A-Za-z0-9]/g, '-')] : await fsp.readdir(root); } catch { dirs = []; }
   const items = [];
-  for (const n of names) {
-    if (!n.endsWith('.jsonl')) continue;
-    const full = path.join(dir, n);
-    const st = await fsp.stat(full);
-    items.push({ id: n.slice(0, -6), mtime: st.mtimeMs, size: st.size, full });
+  for (const d of dirs) {
+    let names;
+    try { names = await fsp.readdir(path.join(root, d)); } catch { continue; }
+    for (const n of names) {
+      if (!n.endsWith('.jsonl') || !Changes.UUID_RE.test(n.slice(0, -6))) continue;
+      const full = path.join(root, d, n);
+      try { const st = await fsp.stat(full); if (st.isFile()) items.push({ id: n.slice(0, -6), mtime: st.mtimeMs, size: st.size, full }); } catch { /* gone */ }
+    }
   }
   items.sort((a, b) => b.mtime - a.mtime);
   const out = items.slice(0, limit);
   const sent = Handoff.readState().sent;
   for (const it of out) {
     if (sent[it.id]) it.handedOff = { to: sent[it.id].to, at: sent[it.id].at };
+    if (!cwd) it.cwd = await transcriptCwd(it.full);
     it.preview = await firstUserText(it.full);
-    it.name = convNames.get(it.id) || null;
+    it.name = convNames.get(it.id) || await customTitle(it.full, it.size);
     it.live = Server.sessions.has(it.id) && Server.sessions.get(it.id).status !== 'exited';
     delete it.full;
   }
   return out;
+}
+
+// The name given in the CLI (/rename, or the desktop app's title): the last "custom-title"
+// line, which the CLI writes again near the end as the conversation goes on (last 64 KB).
+async function customTitle(file, size) {
+  let fh;
+  try {
+    fh = await fsp.open(file, 'r');
+    const len = Math.min(size, 64 * 1024);
+    const buf = Buffer.alloc(len);
+    const { bytesRead } = await fh.read(buf, 0, len, size - len);
+    const all = [...buf.slice(0, bytesRead).toString('utf8').matchAll(/"type":"custom-title","customTitle":"((?:[^"\\]|\\.)*)"/g)];
+    if (all.length) return JSON.parse('"' + all[all.length - 1][1] + '"').slice(0, 100) || null;
+  } catch { /* unreadable */ } finally { if (fh) await fh.close(); }
+  return null;
+}
+
+// The folder a conversation ran in: the first "cwd" in its first 64 KB (null if none).
+async function transcriptCwd(file) {
+  let fh;
+  try {
+    fh = await fsp.open(file, 'r');
+    const buf = Buffer.alloc(64 * 1024);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    const m = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(buf.slice(0, bytesRead).toString('utf8'));
+    if (m) return JSON.parse('"' + m[1] + '"');
+  } catch { /* unreadable */ } finally { if (fh) await fh.close(); }
+  return null;
 }
 
 async function firstUserText(file) {
@@ -52,7 +86,8 @@ async function firstUserText(file) {
         if (m.type !== 'user' || !m.message) continue;
         const c = m.message.content;
         const t = typeof c === 'string' ? c : (Array.isArray(c) ? (c.find((x) => x.type === 'text') || {}).text : '');
-        if (t) return t.slice(0, 200);
+        // (not the CLI's own lines: a slash command's tags, the summary a continued session starts with)
+        if (t && !/^\s*</.test(t) && !/^This session is being continued from a previous conversation/.test(t)) return t.slice(0, 200);
       } catch {
         // A first message with photos is one line far longer than this read; its text
         // comes after the image data, so show a marker instead of nothing.
