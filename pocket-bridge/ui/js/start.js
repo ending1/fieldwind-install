@@ -376,6 +376,7 @@ $('#btn-search').onclick = search;
 $('#search-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
 $('#btn-close').onclick = closeViewer;
 $('#btn-edit').onclick = toggleEdit;
+$('#btn-md').onclick = () => { const t = activeTab(); if (t && t.mdToggle) t.mdToggle(); };
 $('#btn-open').onclick = () => { const t = activeTab(); if (t) openExternal(t.path); };
 $('#btn-save').onclick = () => saveTab(activeTab());
 $('#btn-attach').onclick = () => { const t = activeTab(); if (t) insertText(t.path + ' '); };

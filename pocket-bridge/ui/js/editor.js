@@ -209,6 +209,8 @@ function renderBar() {
   $('#ed-keys').classList.toggle('hidden', !(text && t.editing && t.ed.key && edKeysWanted()));
   if (text) {
     $('#btn-edit').textContent = t.editing ? tr('보기') : tr('편집');
+    $('#btn-md').classList.toggle('hidden', !t.mdDraw || t.editing || Boolean(t.showingDiff));
+    $('#btn-md').textContent = t.mdOn ? tr('원문 보기') : tr('서식 보기');
     $('#btn-save').disabled = !t.dirty;
     for (const id of ['#btn-undo', '#btn-redo']) $(id).classList.toggle('hidden', !t.editing);
     $('#btn-undo').disabled = !t.ed.canUndo(); $('#btn-redo').disabled = !t.ed.canRedo();
@@ -278,7 +280,7 @@ async function openFile(p, size, line, col) {
   const existing = tabFor(p);
   if (existing) {
     showViewer(); activateTab(existing);
-    if (line) { if (existing.ed) { if (existing.showingDiff) toggleDiff(existing); existing.ed.jumpTo(line, col); } else existing.goto = [line, col]; }
+    if (line) { if (existing.mdDraw) { existing.mdOn = false; existing.mdDraw(); } if (existing.ed) { if (existing.showingDiff) toggleDiff(existing); existing.ed.jumpTo(line, col); } else existing.goto = [line, col]; }
     return;
   }
   const t = newTab(p, 'loading');
@@ -342,6 +344,7 @@ async function loadTab(t, size) {
     t.ed = make({ parent: host, doc: text, path: f.path, readOnly: true, wrap: t.wrap, complete: completePref(), onChange: () => onEdited(t),
       lsp: CM && LSP_FILE_RE.test(f.path) ? makeLsp(t) : null, ...(CM ? debugEditorOpts(t, f.path) : {}) });
     debugTabReady(t);
+    if (MD_FILE.test(f.path)) mdFileView(t, host);
     if (t.goto && t.ed.jumpTo) { const [ln, col] = t.goto; requestAnimationFrame(() => t.ed.jumpTo(ln, col)); }
     t.goto = null;
     if (t.legacy) setNote(t, { kind: 'info', text: t.legacy === 'EUC-KR' ? tr('EUC-KR 파일입니다. 편집해서 저장해도 EUC-KR 그대로 저장합니다.') : tr('{enc} 파일입니다. 저장하면 글자가 깨질 수 있어 여기서는 읽기만 됩니다.', { enc: t.legacy }) });
@@ -353,6 +356,25 @@ async function loadTab(t, size) {
     show(h('div', { class: 'note' }, tr('읽기 실패') + ': ' + e.message));
     renderBar();
   }
+}
+
+// Markdown files open formatted (headings, lists, tables, as in the chat), with a button for
+// the plain text; editing, comparing and a jump to a line show the plain text. The choice
+// is kept for the next .md file (pocketMdView).
+const MD_FILE = /\.(md|markdown)$/i;
+function mdFileView(t, host) {
+  const view = h('div', { class: 'md-file' });
+  t.mdOn = load('pocketMdView') !== 'text' && !t.goto && !t.editing;
+  t.mdDraw = () => {
+    const on = t.mdOn && !t.editing && !t.showingDiff;
+    if (on) view.replaceChildren(renderMarkdown(t.ed.getText()));
+    view.classList.toggle('hidden', !on);
+    if (!t.showingDiff) host.classList.toggle('hidden', on); // (the compare view hides it itself)
+    if (t.id === state.activeTab) renderBar(); // the bar's 원문 보기 / 서식 보기 (#btn-md)
+  };
+  t.mdToggle = () => { t.mdOn = !t.mdOn; store('pocketMdView', t.mdOn ? null : 'text'); t.mdDraw(); };
+  host.after(view); // the editor stays first: the compare view hides and shows t.el.firstChild
+  t.mdDraw();
 }
 
 // Hangul documents: the bridge pulls out the text; shown read only (search works), the phone's app for the real look.
@@ -396,6 +418,7 @@ function toggleEdit() {
   t.editing = !t.editing;
   t.ed.setReadOnly(!t.editing);
   if (t.editing) lspStart(t);
+  if (t.mdDraw) t.mdDraw(); // a markdown file: editing shows the plain text, back to formatted after
   if (t.editing && t.ed.view) t.ed.view.focus();
   renderBar();
 }
@@ -408,6 +431,7 @@ function takeDisk(t, d) {
   t.content = text; t.hash = d.hash; t.mtime = d.mtime;
   t.ed.setText(text); t.dirty = false; t.disk = null;
   t.ed.restorePos(pos);
+  if (t.mdDraw) t.mdDraw(); // Claude changed the markdown file: the formatted view too
   renderTabs();
 }
 
@@ -509,6 +533,7 @@ function showDiff(t, original, modified, title, opts = {}) {
   const destroy = t.diff.destroy;
   t.diff.destroy = () => { destroy(); wrapEl.remove(); };
   t.showingDiff = true;
+  if (t.mdDraw) t.mdDraw(); // a formatted markdown file steps aside for the compare view
   renderBar();
 }
 
@@ -516,7 +541,7 @@ function toggleDiff(t) {
   if (!t) return;
   if (t.showingDiff) {
     if (t.diff) { t.diff.destroy(); t.diff = null; }
-    t.showingDiff = false; t.el.firstChild.classList.remove('hidden'); renderBar(); return;
+    t.showingDiff = false; t.el.firstChild.classList.remove('hidden'); if (t.mdDraw) t.mdDraw(); renderBar(); return;
   }
   if (t.dirty) showDiff(t, t.content, t.ed.getText(), tr('저장된 내용 → 내 편집'));
   else if (t.prev != null) showDiff(t, t.prev, t.content, tr('이전 → 지금'));

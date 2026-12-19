@@ -143,6 +143,14 @@ body.drawer-open #drawer { transform: none; }
 .md-table th { background: var(--panel); font-weight: 600; white-space: nowrap; }
 .md-table tr:last-child td { border-bottom: 0; }
 .md-table .md-center { text-align: center; } .md-table .md-right { text-align: right; }
+/* a .md file in the viewer, formatted (editor.js mdFileView) */
+.md-file { padding: 14px 16px 60px; line-height: 1.6; font-size: 15px; max-width: 860px; overflow-wrap: anywhere; }
+.md-file.hidden { display: none; }
+.md-file p { margin: 0 0 10px; }
+.md-file pre { background: var(--code); padding: 10px 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
+.md-file code { font-family: var(--mono); font-size: 0.92em; }
+.md-file :not(pre) > code { background: var(--code); padding: 1px 5px; border-radius: 5px; }
+.md-file a { color: var(--accent); }
 .msg a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; word-break: break-all; }
 .msg pre { background: var(--code); padding: 10px; border-radius: 10px; overflow-x: auto; margin: 6px 0; white-space: pre; border: 1px solid var(--line); }
 .msg :not(pre) > code { background: var(--code); padding: 1px 5px; border-radius: 5px; }

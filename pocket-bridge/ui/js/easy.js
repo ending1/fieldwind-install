@@ -176,6 +176,45 @@ async function officeReceive(paths, text) {
   autosize();
 }
 
+// A document Claude made, back from another app (signed in Hancom or Polaris and shared again):
+// asks whether to go on in the conversation that made it. Yes: the file goes beside the original
+// as "…_수정본" (lib/roundtrip.js; the original stays), that conversation opens and the request is
+// filled in (sent by the user). Resolves true when it took the share.
+async function roundTripCheck(payload) {
+  let r;
+  try { r = await api('POST', '/api/roundtrip/match', { paths: payload.paths.slice(0, 20) }); } catch { return false; }
+  const ms = (r && r.matches) || [];
+  if (!ms.length) return false;
+  const conv = ms[0].conv; const folder = ms[0].folder;
+  const name = (p) => p.split('/').pop();
+  const where = conv ? (conv.name || conv.preview || '').slice(0, 60) : '';
+  const yes = await askSheet({
+    title: tr('다른 앱에서 고친 문서 같습니다'),
+    lines: [...ms.map((m) => tr('{a} → FieldWind에서 만든 {b}의 새 판', { a: name(m.incoming), b: name(m.original) })),
+      conv ? tr('그 문서를 만든 대화: {w} · {f} · {ago}', { w: where || tr('(이름 없음)'), f: fxShort(folder), ago: fmtAgo(conv.mtime) })
+        : tr('그 문서가 있는 폴더: {f} (대화 기록은 없어 새 대화로 엽니다)', { f: fxShort(folder) }),
+      tr('원래 파일은 그대로 두고, 받은 파일을 그 옆에 "_수정본"으로 둡니다.')],
+    cancel: tr('새 작업으로'), ok: conv ? tr('그 대화에서 이어 하기') : tr('그 폴더에서 이어 하기'),
+  });
+  if (yes !== true) return false; // 새 작업으로, or closed: the usual way
+  const taken = [];
+  for (const m of ms) {
+    try { taken.push(await api('POST', '/api/roundtrip/take', { incoming: m.incoming, original: m.original })); }
+    catch (e) { toast(tr('파일을 옮기지 못했습니다') + ': ' + e.message); }
+  }
+  if (!taken.length) return false;
+  if (conv) await resumeSession(conv.id, false, conv.cwd); else startNew(folder);
+  const others = payload.paths.filter((p) => !ms.some((m) => m.incoming === p));
+  const i = $('#input');
+  i.value = [(payload.text || '').trim(),
+    tr('다른 앱에서 고친 문서가 돌아와서 원래 파일 옆에 두었습니다:') + '\n' + taken.map((x) => tr('- {new} (원래 파일: {orig})', { new: x.path, orig: x.original })).join('\n'),
+    tr('무엇이 바뀌었는지(서명·도장·고친 곳) 짧게 알려 주고, 이 파일로 다음에 할 일(PDF 만들기, 보내기 등)을 물어봐 줘.'),
+    others.length ? tr('함께 받은 파일:') + '\n' + others.join('\n') : ''].filter(Boolean).join('\n\n');
+  autosize(); i.focus();
+  toast(tr('보내기(➤)를 누르면 Claude가 이어서 합니다'));
+  return true;
+}
+
 async function easyStart(c) {
   const base = (state.info && state.info.defaultCwd) || currentCwd();
   const d = new Date(); const stamp = String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');

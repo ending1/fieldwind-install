@@ -1831,6 +1831,23 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "앱 검사를 켜면 {n}분 동안 Claude가 fw-inspect 명령으로 이 앱 화면을 보고 누를 수 있습니다. 승인 카드는 누르지 못하게 막지만 완전한 차단은 아니니, 화면 확인이 필요한 작업에서만 켜세요.\n\n켤까요?": "With app inspection on, for {n} minutes Claude can see and tap this app's screen with the fw-inspect command. Approval cards are guarded against taps, but not completely, so turn it on only for work that needs a look at the screen.\n\nTurn it on?",
  "{n}분 동안 Claude가 이 앱 화면을 조작할 수 있습니다": "For {n} minutes Claude can use this app's screen",
  "앱 검사를 켰습니다. {n}분 뒤 저절로 꺼집니다.": "App inspection is on. It turns itself off in {n} minutes.",
- "처음 접속하는 서버라 지문 확인을 기다립니다": "A server seen for the first time: waiting for its fingerprint to be checked"
+ "처음 접속하는 서버라 지문 확인을 기다립니다": "A server seen for the first time: waiting for its fingerprint to be checked",
+ "원문 보기": "Plain text",
+ "서식 보기": "Formatted",
+ "다른 앱에서 고친 문서 같습니다": "Looks like a document edited in another app",
+ "{a} → FieldWind에서 만든 {b}의 새 판": "{a} → a new version of {b}, made in FieldWind",
+ "그 문서를 만든 대화: {w} · {f} · {ago}": "The conversation that made it: {w} · {f} · {ago}",
+ "(이름 없음)": "(no name)",
+ "그 문서가 있는 폴더: {f} (대화 기록은 없어 새 대화로 엽니다)": "Its folder: {f} (no conversation found, so a new one opens there)",
+ "원래 파일은 그대로 두고, 받은 파일을 그 옆에 \"_수정본\"으로 둡니다.": "The original stays as it is; the received file goes beside it as \"_수정본\" (edited).",
+ "새 작업으로": "As new work",
+ "그 대화에서 이어 하기": "Continue in that conversation",
+ "그 폴더에서 이어 하기": "Continue in that folder",
+ "파일을 옮기지 못했습니다": "Could not place the file",
+ "다른 앱에서 고친 문서가 돌아와서 원래 파일 옆에 두었습니다:": "A document edited in another app came back; I put it beside the original:",
+ "- {new} (원래 파일: {orig})": "- {new} (original: {orig})",
+ "무엇이 바뀌었는지(서명·도장·고친 곳) 짧게 알려 주고, 이 파일로 다음에 할 일(PDF 만들기, 보내기 등)을 물어봐 줘.": "Tell me briefly what changed (signature, stamp, edits), then ask what to do next with this file (make a PDF, send it, ...).",
+ "함께 받은 파일:": "Also received:",
+ "보내기(➤)를 누르면 Claude가 이어서 합니다": "Tap send (➤) and Claude takes it from there"
 }/*END*/);
 translateStatic();

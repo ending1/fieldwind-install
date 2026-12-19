@@ -11,6 +11,15 @@ window.pocketOnShared = function (payload) {
   // mode the bridge keeps them in its own inbox: Claude gets the real path, or it cannot open them
   const inbox = state.info && state.info.inbox;
   if (inbox && inbox !== '/root/pocket-inbox') payload.paths = (payload.paths || []).map((p) => (p === '/root/pocket-inbox' || p.startsWith('/root/pocket-inbox/') ? inbox + p.slice('/root/pocket-inbox'.length) : p));
+  // a document Claude made coming back from another app (signed in Hancom...): go on where it was made
+  if (typeof roundTripCheck === 'function' && payload.paths && payload.paths.length) {
+    roundTripCheck(payload).then((done) => { if (!done) sharedDefault(payload); });
+    return;
+  }
+  sharedDefault(payload);
+};
+
+function sharedDefault(payload) {
   // office work: a document shared from KakaoTalk or mail starts in its own 문서/ folder with the
   // office rules (copies, formats, no personal data out), unless a 문서/ session is open already
   if (typeof officeOn === 'function' && officeOn() && payload.paths && payload.paths.length && !/\/(문서|documents)\//.test(String(state.sessionCwd || ''))) { officeReceive(payload.paths, payload.text); return; }

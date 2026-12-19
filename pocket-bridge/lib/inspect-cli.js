@@ -33,7 +33,7 @@ inspection) on in the app; it turns itself off after an hour (30 minutes with ap
 approval cards (the 허용/거부 buttons): those are the user's decisions.`;
 
 const OFF = 'App inspection is off. Ask the user to turn it on in the FieldWind app: '
-  + '설정과 도구 > 앱 검사 허용 (Settings and tools > App inspection). It turns itself off after 30 minutes.';
+  + '설정과 도구 > 앱 검사 허용 (Settings and tools > App inspection). It turns itself off after an hour (30 minutes with app 0.15.1 and older).';
 
 function fail(msg, code = 1) { process.stderr.write(msg + '\n'); process.exit(code); }
 

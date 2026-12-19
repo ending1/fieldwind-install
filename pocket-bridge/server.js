@@ -37,6 +37,7 @@ const Vcs = require('./lib/vcs');
 const Guard = require('./lib/guard');
 const View = require('./lib/view');
 const Made = require('./lib/made');
+const RoundTrip = require('./lib/roundtrip');
 const Remote = require('./lib/remote');
 const Build = require('./lib/build');
 const History = require('./lib/history');
@@ -55,7 +56,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.69.1';
+const VERSION = '0.70.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1087,6 +1088,9 @@ async function handle(req, res) {
   if (method === 'GET' && url.pathname === '/api/commands') return sendJson(res, 200, { commands: COMMANDS });
   if (method === 'GET' && url.pathname === '/api/control-requests') return sendJson(res, 200, controlSummary());
   if (method === 'GET' && url.pathname === '/api/claude-made') return sendJson(res, 200, Made.isMade(await safePath(url.searchParams.get('path'))));
+  // a document back from another app (lib/roundtrip.js): which made file and conversation, then the copy beside it
+  if (method === 'POST' && url.pathname === '/api/roundtrip/match') return sendJson(res, 200, await RoundTrip.match(await readJson(req)));
+  if (method === 'POST' && url.pathname === '/api/roundtrip/take') return sendJson(res, 200, await RoundTrip.take(await readJson(req)));
   if (method === 'GET' && url.pathname === '/api/claude-made/recent') return sendJson(res, 200, { files: Made.recent(Number(url.searchParams.get('limit')) || 100).filter((f) => inRoots(f.path)) });
   if (method === 'POST' && url.pathname === '/api/view') return sendJson(res, 200, await View.viewUrl((await readJson(req)).path));
   // Claude Code's own files for /memory, /permissions, /hooks, /agents (opened in the editor).
