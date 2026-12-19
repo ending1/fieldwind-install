@@ -127,6 +127,34 @@ function saveNames() {
   fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(convNames), null, 1), { mode: 0o600 });
   fs.renameSync(tmp, NAMES_FILE);
 }
+// The permission mode each conversation last ran with (id -> mode), so reopening a past one
+// later goes on in that mode, not in the app's default. The newest MODES_MAX are kept.
+const MODES_FILE = path.join(CONFIG.stateDir, 'modes.json');
+const MODES_MAX = 300;
+const convModes = new Map();
+try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(MODES_FILE, 'utf8')))) if (typeof v === 'string') convModes.set(k, v); } catch { /* none yet */ }
+let modesTimer = null;
+function rememberMode(id, mode) {
+  if (!id || !mode || convModes.get(id) === mode) return;
+  convModes.delete(id); convModes.set(id, mode); // newest last
+  while (convModes.size > MODES_MAX) convModes.delete(convModes.keys().next().value);
+  saveModesSoon();
+}
+function forgetMode(id) { if (convModes.delete(id)) saveModesSoon(); }
+function saveModesNow() {
+  if (modesTimer) { clearTimeout(modesTimer); modesTimer = null; }
+  try {
+    const tmp = MODES_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(convModes)), { mode: 0o600 });
+    fs.renameSync(tmp, MODES_FILE);
+  } catch { /* next change tries again */ }
+}
+function saveModesSoon() {
+  if (modesTimer) return;
+  modesTimer = setTimeout(saveModesNow, 300);
+  modesTimer.unref();
+}
+process.on('exit', () => { if (modesTimer) saveModesNow(); }); // a change just before the bridge stops
 function cleanName(v) {
   if (v == null) return '';
   if (typeof v !== 'string') throw new HttpError(400, 'name must be a string');
@@ -304,6 +332,9 @@ module.exports.authorized = authorized;
 module.exports.checkImages = checkImages;
 module.exports.cleanName = cleanName;
 module.exports.convNames = convNames;
+module.exports.convModes = convModes;
+module.exports.rememberMode = rememberMode;
+module.exports.forgetMode = forgetMode;
 module.exports.inRoots = inRoots;
 module.exports.initRoots = initRoots;
 module.exports.issueTicket = issueTicket;

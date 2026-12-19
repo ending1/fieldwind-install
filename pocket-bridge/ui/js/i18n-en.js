@@ -1827,6 +1827,10 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "이 휴대폰이 처음 보는 서버입니다. 아래 지문이 서버 담당자가 알려 준 것과 같은지 확인하세요. 같으면 저장하고, 다음부터는 지문이 바뀌면 접속을 막습니다.": "This phone has not connected to this server before. Check that the fingerprint below matches the one the server's admin gave you. If it does, save it; from then on a changed fingerprint blocks the connection.",
  "서버에서 확인하는 명령: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (종류가 ECDSA·RSA면 그 이름의 파일)": "To check on the server: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub (for ECDSA or RSA, the file with that name)",
  "모든 폴더": "All folders",
- "지난 대화 없음": "No past conversations"
+ "지난 대화 없음": "No past conversations",
+ "앱 검사를 켜면 {n}분 동안 Claude가 fw-inspect 명령으로 이 앱 화면을 보고 누를 수 있습니다. 승인 카드는 누르지 못하게 막지만 완전한 차단은 아니니, 화면 확인이 필요한 작업에서만 켜세요.\n\n켤까요?": "With app inspection on, for {n} minutes Claude can see and tap this app's screen with the fw-inspect command. Approval cards are guarded against taps, but not completely, so turn it on only for work that needs a look at the screen.\n\nTurn it on?",
+ "{n}분 동안 Claude가 이 앱 화면을 조작할 수 있습니다": "For {n} minutes Claude can use this app's screen",
+ "앱 검사를 켰습니다. {n}분 뒤 저절로 꺼집니다.": "App inspection is on. It turns itself off in {n} minutes.",
+ "처음 접속하는 서버라 지문 확인을 기다립니다": "A server seen for the first time: waiting for its fingerprint to be checked"
 }/*END*/);
 translateStatic();

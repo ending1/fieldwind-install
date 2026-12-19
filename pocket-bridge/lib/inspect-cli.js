@@ -29,7 +29,7 @@ const HELP = `fw-inspect: look at and use the FieldWind app screen (no ADB neede
   --target <text>   the first screen whose address or title contains <text>
 
 Works only while the user has 설정과 도구 > 앱 검사 허용 (Settings and tools > App
-inspection) on in the app; it turns itself off after 30 minutes. Never tap the app's
+inspection) on in the app; it turns itself off after an hour (30 minutes with app 0.15.1 and older). Never tap the app's
 approval cards (the 허용/거부 buttons): those are the user's decisions.`;
 
 const OFF = 'App inspection is off. Ask the user to turn it on in the FieldWind app: '

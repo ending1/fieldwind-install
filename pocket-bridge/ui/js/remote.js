@@ -169,7 +169,7 @@ async function rmBrowse(host, dir) {
   t.el.replaceChildren(h('div', { class: 'sheet-note' }, tr('불러오는 중…')));
   let r;
   if (!rmHostsCache) { try { rmHostsCache = (await api('GET', '/api/remote/hosts')).hosts; } catch { /* later */ } }
-  try { r = await api('GET', '/api/remote/ls?' + q({ host, path: dir || '' })); } catch (e) { rmError(e, host, () => rmBrowse(host, dir)); t.el.replaceChildren(h('div', { class: 'sheet-note warn-text' }, e.message)); return; }
+  try { r = await api('GET', '/api/remote/ls?' + q({ host, path: dir || '' })); } catch (e) { rmError(e, host, () => rmBrowse(host, dir)); t.el.replaceChildren(h('div', { class: 'sheet-note warn-text' }, e.body && e.body.hostKeyNew ? tr('처음 접속하는 서버라 지문 확인을 기다립니다') : e.message)); return; }
   t.rmPath = r.path; store('pocketRmDir:' + host, r.path);
   const up = r.path.replace(/\/[^/]+\/?$/, '') || '/';
   const pathIn = h('input', { class: 'sheet-input mono', value: r.path, autocapitalize: 'off', spellcheck: 'false' });

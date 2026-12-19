@@ -23,7 +23,7 @@ const readline = require('readline');
 const {
   BRIDGE_IS_ROOT, CLAUDE_USER, asUser: runAsUser, CONFIG, CONTROL_TIMEOUT_MS, EFFORTS, HttpError, MODEL_RE,
   PERMISSION_MODES, ROOTS, TICKET_TTL_MS, TOKEN_FILE, USER_NOTE, authorized, checkImages,
-  NATIVE, cleanName, convNames, inRoots, initRoots, issueTicket, log, normMode, readJson, safePath, saveNames,
+  NATIVE, cleanName, convModes, convNames, forgetMode, inRoots, rememberMode, initRoots, issueTicket, log, normMode, readJson, safePath, saveNames,
   sendJson, serverProof, useTicket
 } = require('./lib/core');
 const Account = require('./lib/account');
@@ -55,7 +55,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.68.1';
+const VERSION = '0.69.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -276,6 +276,10 @@ class Session {
   }
 
   pushSettings() {
+    // Kept for a restart (live.json was written only at the end of a turn, so a bridge update
+    // right after changing the mode brought the old one back) and for reopening it later.
+    rememberMode(this.id, this.permissionMode);
+    saveLive();
     this.push({ kind: 'settings', model: this.model, resolvedModel: this.applied.model || this.info.model || null,
       effort: this.applied.effort || null, permissionMode: this.permissionMode });
   }
@@ -966,7 +970,11 @@ async function handle(req, res) {
       const live = [...sessions.values()].filter((x) => x.status !== 'exited').length;
       if (live >= CONFIG.maxLiveSessions) throw new HttpError(429, `too many live sessions (max ${CONFIG.maxLiveSessions}); close one first`);
       if (b.worktree != null && b.worktree !== true && !(typeof b.worktree === 'string' && /^[\w.-]{1,40}$/.test(b.worktree))) throw new HttpError(400, 'worktree: true or a name (letters, digits, . _ -)');
-      const s = new Session({ cwd, resume: b.resume, model: b.model, effort: b.effort, permissionMode: b.permissionMode, previous: existing || null, runAs: b.runAs || (existing && existing.runAs), worktree: b.resume ? null : b.worktree });
+      // A reopened conversation goes on in the mode it last had (what the app sends is its
+      // default); as root, skipping all checks cannot be taken over, so the app's choice then.
+      const kept = b.resume ? convModes.get(b.resume) : null;
+      const s = new Session({ cwd, resume: b.resume, model: b.model, effort: b.effort, permissionMode: (kept && PERMISSION_MODES.has(kept) && kept) || b.permissionMode, previous: existing || null, runAs: b.runAs || (existing && existing.runAs), worktree: b.resume ? null : b.worktree });
+      if (s.rootBypass && kept && b.permissionMode !== 'bypassPermissions') { s.permissionMode = b.permissionMode || CONFIG.permissionMode; s.rootBypass = false; }
       if (s.rootBypass) throw new HttpError(400, 'skipping all permission checks needs the normal user, not root');
       // Snapshot the earlier turns before the CLI starts appending new ones, so
       // history and live events never overlap.
@@ -1229,6 +1237,7 @@ async function handle(req, res) {
     const side = f.slice(0, -6);
     try { if ((await fsp.lstat(side)).isDirectory()) await Changes.toTrash(side); } catch { /* none */ }
     if (convNames.delete(id)) saveNames();
+    forgetMode(id);
     return sendJson(res, 200, { ok: true, trash });
   }
 
