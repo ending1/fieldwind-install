@@ -20,9 +20,13 @@ const MARKS = [
   /\s*-\s*(복사본|사본|copy)(\s*\(?\d{1,3}\)?)?$/i, /[_ ](복사본|사본|copy)\d{0,3}$/i,
   /_수정본\d{0,3}$/, /[_ ](수정|서명|날인|최종|final|signed|edited)\d{0,3}$/i,
 ];
+// A copy mark after the extension, as Android's 내 파일 shared it: "답신_작성_1.hwpx (1)".
+function cleanName(name) { return name.normalize('NFC').replace(/(\.[A-Za-z0-9]{1,5})\s*\(\d{1,3}\)$/, '$1'); }
+function extOf(name) { return path.extname(cleanName(name)); }
+
 function stemKey(name) {
   // the app's inbox puts the time in front: "20261219-105024-150-1-답신_작성_1.hwpx"
-  let s = name.normalize('NFC').replace(/^\d{8}-\d{6}(-\d{3})?(-\d{1,3})?-/, '');
+  let s = cleanName(name).replace(/^\d{8}-\d{6}(-\d{3})?(-\d{1,3})?-/, '');
   const dot = s.lastIndexOf('.');
   if (dot > 0) s = s.slice(0, dot);
   for (let changed = true; changed;) {
@@ -34,7 +38,7 @@ function stemKey(name) {
 // Formats an office app may save the same document as (a .hwpx signed in an app that saves .hwp).
 const FAMILY = [['hwp', 'hwpx'], ['doc', 'docx'], ['xls', 'xlsx'], ['ppt', 'pptx'], ['pdf']];
 function family(name) {
-  const ext = path.extname(name).slice(1).toLowerCase();
+  const ext = extOf(name).slice(1).toLowerCase();
   return (FAMILY.find((f) => f.includes(ext)) || [ext]).join(',');
 }
 
@@ -77,7 +81,7 @@ async function take({ incoming, original } = {}) {
   const dir = path.dirname(orig);
   const oname = path.basename(orig); const odot = oname.lastIndexOf('.');
   const stem = (odot > 0 ? oname.slice(0, odot) : oname).replace(/_수정본\d{0,3}$/, '');
-  const ext = path.extname(src);
+  const ext = extOf(src); // (not ".hwpx (1)")
   let dest = null;
   for (let n = 1; n < 100 && !dest; n++) {
     const cand = path.join(dir, `${stem}_수정본${n === 1 ? '' : n}${ext}`);
