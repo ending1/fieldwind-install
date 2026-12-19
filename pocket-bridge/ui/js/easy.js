@@ -186,7 +186,8 @@ async function roundTripCheck(payload) {
   const ms = (r && r.matches) || [];
   if (!ms.length) return false;
   const conv = ms[0].conv; const folder = ms[0].folder;
-  const name = (p) => p.split('/').pop();
+  // without the time the inbox puts in front ("20261219-105542-804-1-")
+  const name = (p) => p.split('/').pop().replace(/^\d{8}-\d{6}(-\d{3})?(-\d{1,3})?-/, '');
   const where = conv ? (conv.name || conv.preview || '').slice(0, 60) : '';
   const yes = await askSheet({
     title: tr('다른 앱에서 고친 문서 같습니다'),

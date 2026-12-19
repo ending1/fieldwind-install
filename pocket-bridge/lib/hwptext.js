@@ -340,6 +340,19 @@ const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').rep
 const labelKey = (s) => String(s).replace(/[\s:：]+/g, '');
 // Screen width of text: Korean, Chinese and full-width characters take two columns.
 const textWidth = (t) => { let w = 0; for (const ch of String(t)) w += ch.codePointAt(0) >= 0x1100 ? 2 : 1; return w; };
+// The form's own spacing: fw-doc shows a run of spaces as one, so Claude writes "1. 성 명 :" for
+// "1. 성       명 :" (seen on the phone with a 재활장비대여신청서, 2026-12-19). Any run of spaces
+// (also no-break and full-width ones) in `from` matches any run there. Returns { i, text } or null.
+const LOOSE_SP = '[ \\u00a0\\u3000]+';
+const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, (ch) => '\\' + ch);
+function findLoose(s, from, at) {
+  const re = new RegExp(from.split(/[  　]+/).map(reEsc).join(LOOSE_SP), 'g');
+  re.lastIndex = at;
+  const m = re.exec(s);
+  return m && m[0] ? { i: m.index, text: m[0] } : null;
+}
+// "1. 성 명 :" -> "1. 성 명 : 홍길동" written as "1. 성       명 : 홍길동": the label keeps the form's spaces.
+function keepLabel(from, found, to) { return found !== from && to.startsWith(from) ? found + to.slice(from.length) : to; }
 // A blank typed as spaces ("성  명 :          (서명)"): when the new text is wider than the old,
 // as many of the spaces right after it are taken out, so the rest of the line stays put
 // (at least one space is kept).
@@ -486,8 +499,9 @@ function replaceText(xml, pairs, rep) {
           let at = 0;
           for (let guard = 0; guard < 1000; guard++) {
             const joined = texts.map((x) => (x == null ? '\u0000' : x)).join('');
-            const i = joined.indexOf(from, at); if (i < 0) break;
-            const take = spacesToTake(joined, i + from.length, from, to); const mlen = from.length + take;
+            const hit = findLoose(joined, from, at); if (!hit) break;
+            const i = hit.i; const put = keepLabel(from, hit.text, to);
+            const take = spacesToTake(joined, i + hit.text.length, hit.text, put); const mlen = hit.text.length + take;
             if (take) rep.spaces[from] = (rep.spaces[from] || 0) + take;
             // which runs the match covers
             let pos = 0; let done = false; let first = true;
@@ -495,10 +509,10 @@ function replaceText(xml, pairs, rep) {
               const len = texts[s] == null ? 1 : texts[s].length; const a = pos; const b = pos + len; pos = b;
               if (texts[s] == null || b <= i || a >= i + mlen) continue;
               const lo = Math.max(i, a) - a; const hi = Math.min(i + mlen, b) - a;
-              texts[s] = texts[s].slice(0, lo) + (first ? to : '') + texts[s].slice(hi);
+              texts[s] = texts[s].slice(0, lo) + (first ? put : '') + texts[s].slice(hi);
               first = false; if (b >= i + mlen) done = true;
             }
-            rep.replaced[from] = (rep.replaced[from] || 0) + 1; changed = true; at = i + to.length;
+            rep.replaced[from] = (rep.replaced[from] || 0) + 1; changed = true; at = i + put.length;
           }
         }
         if (changed) {
@@ -754,11 +768,12 @@ function hwpReplace(recs, pairs, rep) {
       let at = 0;
       for (let guard = 0; guard < 1000; guard++) {
         const { s, at: pos } = paraPlain(p.units);
-        const k = s.indexOf(from, at); if (k < 0) break;
-        const take = spacesToTake(s, k + from.length, from, to);
+        const hit = findLoose(s, from, at); if (!hit) break;
+        const k = hit.i; const put = keepLabel(from, hit.text, to);
+        const take = spacesToTake(s, k + hit.text.length, hit.text, put);
         if (take) rep.spaces[from] = (rep.spaces[from] || 0) + take;
-        paraSplice(p, pos[k], pos[k + from.length + take - 1] + 1, valueUnits(to));
-        rep.replaced[from] = (rep.replaced[from] || 0) + 1; at = k + to.length;
+        paraSplice(p, pos[k], pos[k + hit.text.length + take - 1] + 1, valueUnits(put));
+        rep.replaced[from] = (rep.replaced[from] || 0) + 1; at = k + put.length;
       }
     }
     if (p.changed) edits.push(...paraEdits(recs, p));
