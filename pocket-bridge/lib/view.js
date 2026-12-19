@@ -78,7 +78,14 @@ async function handle(req, res) {
 
 function start() {
   const srv = http.createServer((req, res) => { handle(req, res).catch((e) => { try { res.writeHead(500); res.end(String(e.message)); } catch { /* sent */ } }); });
-  srv.on('error', (e) => log('view server:', e.message));
+  // A quick restart can find the old bridge still holding this port while it shuts down (seen
+  // 2026-12-19 after a restart from the app: "보기" stayed dead until the next restart), so try
+  // again for half a minute.
+  let tries = 0;
+  srv.on('error', (e) => {
+    log('view server:', e.message);
+    if (e.code === 'EADDRINUSE' && ++tries <= 30) setTimeout(() => srv.listen(PORT(), CONFIG.host), 1000).unref();
+  });
   srv.listen(PORT(), CONFIG.host, () => log('view server on', `http://${CONFIG.host}:${PORT()}`));
   return srv;
 }
