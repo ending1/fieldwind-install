@@ -220,6 +220,46 @@ tmux list-panes -t ${shq(name)} -F '@@P<:>#{pane_id}'`, 60000);
   return { ok: true, name, pane };
 }
 
+// ---------------------------------------------------------------- connection check
+// What the PC needs for the session view and a takeover, in one ssh login (이 대리 2026-12-19):
+// it answers at all (time), its system (a Windows shell cannot run this: "sh" is not there),
+// the claude command in a plain ssh command and in the login shell (nvm, asdf, ~/.local/bin are
+// set up there; a takeover starts it that way), its version, tmux (and a server running), and
+// the CLI's transcripts folder. The page turns these into lines with what to do.
+async function check({ host, dir } = {}) {
+  const D = claudeDirSh(dir);
+  const inner = 'printf "@@CL<:>%s\\n" "$(command -v claude)"; printf "@@CV<:>%s\\n" "$(claude --version 2>/dev/null | head -n 1)"';
+  const t0 = Date.now();
+  let r;
+  try {
+    // ssh-runs: uname printf claude tmux head grep (SERVER_COMMANDS; remote-test checks)
+    r = await Remote.sshExec(host, `printf '@@OS<:>%s\\n' "$(uname -s 2>/dev/null)"
+printf '@@SH<:>%s\\n' "\${SHELL:-}"
+printf '@@CP<:>%s\\n' "$(command -v claude 2>/dev/null)"
+if [ -n "$FW_PC_CLAUDE" ]; then printf '@@CL<:>%s\\n@@CV<:>test\\n' "$FW_PC_CLAUDE"
+else "\${SHELL:-/bin/sh}" -lic ${shq(inner)} </dev/null 2>/dev/null | grep '^@@C'; fi
+command -v tmux >/dev/null 2>&1 && printf '@@TM<:>%s\\n' "$(tmux -V 2>/dev/null)"
+tmux list-sessions >/dev/null 2>&1 && printf '@@TS<:>1\\n'
+if [ -d ${D}/projects ]; then set -- ${D}/projects/*/*.jsonl; n=$#; [ -e "$1" ] || n=0; printf '@@CD<:>%s<:>%s\\n' ${D} "$n"; else printf '@@CD<:>%s<:>-\\n' ${D}; fi
+true`, 60000);
+  } catch (e) {
+    if (e.status === 502 && /not recognized|CommandNotFound|is not recognized/i.test(e.message)) return { host, ms: Date.now() - t0, windows: true };
+    throw e;
+  }
+  const ms = Date.now() - t0;
+  const text = `${r.out || ''}\n${r.err || ''}`;
+  if (/not recognized as|CommandNotFoundException|'sh' is not/i.test(text) && !/@@OS<:>/.test(text)) return { host, ms, windows: true };
+  const v = {};
+  for (const l of String(r.out || '').split('\n')) { const m = /^@@(\w\w)<:>(.*)$/.exec(l); if (m && !(m[1] in v)) v[m[1]] = m[2].trim(); }
+  const [cdir, cn] = (v.CD || '').split('<:>');
+  return {
+    host, ms, windows: /MINGW|MSYS|CYGWIN|Windows/i.test(v.OS || ''), os: v.OS || null, shell: v.SH || null,
+    claude: { plain: v.CP || null, login: v.CL || null, version: v.CV || null },
+    tmux: { version: v.TM || null, server: v.TS === '1' },
+    transcripts: { dir: cdir || null, count: cn === '-' || cn == null ? null : Number(cn) },
+  };
+}
+
 function paneOk(pane) { if (!PANE_OK.test(String(pane || ''))) throw new HttpError(400, 'bad tmux pane: ' + pane); }
 
 // The pane's visible screen, and whether the CLI is asking something there (a menu: approvals,
@@ -310,4 +350,4 @@ async function screen({ host, pane, lines = 40 } = {}) {
   return { text, ...readMenu(i >= 0 ? r.out.slice(i + 5) : r.out) };
 }
 
-module.exports = { sessions, watch, poll, unwatch, panes, type, key, screen, takeOver, KEYS, _watches: WATCHES, _readMenu: readMenu };
+module.exports = { sessions, watch, poll, unwatch, panes, type, key, screen, takeOver, check, KEYS, _watches: WATCHES, _readMenu: readMenu };

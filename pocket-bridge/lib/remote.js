@@ -668,10 +668,10 @@ const RETRY = { ms: 25000 }; // tests shorten it
 // until this list and those two texts are brought up to date.
 const SERVER_COMMANDS = {
   deploy: ['stat', 'sha256sum', 'shasum'], // owner names after a deploy; content check over 20 MB
-  pcView: ['ls', 'stat', 'head', 'cut', 'tail', 'tmux', 'grep', 'sleep', 'printf', 'pwd', 'claude', 'pgrep', 'tr', 'readlink', 'kill', 'sed', 'date'], // a PC session watched (pcwatch.js); taking one over into tmux: claude, and finding/stopping the CLI already running it (pgrep, tr, readlink, kill; date: how long ago its transcript changed)
+  pcView: ['ls', 'stat', 'head', 'cut', 'tail', 'tmux', 'grep', 'sleep', 'printf', 'pwd', 'claude', 'pgrep', 'tr', 'readlink', 'kill', 'sed', 'date', 'uname'], // a PC session watched (pcwatch.js); taking one over into tmux: claude, and finding/stopping the CLI already running it (pgrep, tr, readlink, kill; date: how long ago its transcript changed); the connection check: uname (its system), claude --version
   keys: ['ssh-copy-id'], // run by the user in the terminal (not over the app's ssh)
 };
-const SSH_CALL_SITES = 11; // sshExec/sshSpawn calls in lib/*.js (remote-test checks)
+const SSH_CALL_SITES = 12; // sshExec/sshSpawn calls in lib/*.js (remote-test checks)
 const BIG_CHECK = 20 * 1024 * 1024; // up to this the uploaded copy is read back and compared
 
 // Server folder listings for a deploy: dir -> entries by name ([] for a folder not there).

@@ -30,9 +30,57 @@ async function openPcView() {
   sel.onchange = fill;
   fx.view = () => [h('div', { class: 'sheet-title' }, tr('PC 세션 실시간 보기')),
     h('div', { class: 'sheet-note' }, tr('PC에서 돌고 있는 Claude Code 세션을 여기서 따라 봅니다. PC에서 tmux 안에 실행 중이면 이어서 입력도 할 수 있습니다.')),
-    sel, list, h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('닫기')))];
+    sel, list, h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => pcCheck(sel.value, list) }, tr('연결 점검')), h('button', { class: 'btn', onclick: () => closeSheet() }, tr('닫기')))];
   openSheet('fx');
   fill();
+}
+
+// [연결 점검]: what the PC has for the view, typing and a takeover, line by line with what to do
+// (이 대리 2026-12-19). Bridge: lib/pcwatch.js check. Each line: ok | warn | bad, a text, a hint.
+async function pcCheck(host, list) {
+  list.replaceChildren(h('div', { class: 'sheet-note' }, tr('PC를 점검하는 중…')));
+  let r = null; let err = null;
+  try { r = await api('GET', '/api/pc/check?' + q({ host })); } catch (e) { err = e; }
+  const lines = pcCheckLines(r, err);
+  list.replaceChildren(h('div', { class: 'sheet-note' }, tr('PC 연결 점검: {host}', { host })), ...lines.map((l) => h('div', { class: 'opt-row' },
+    h('span', { class: 'check' }, l.ok === 'ok' ? '✓' : l.ok === 'warn' ? '!' : '✗'),
+    h('div', { class: 'grow' }, h('div', { class: 'main' + (l.ok === 'bad' ? ' warn-text' : '') }, l.text), l.hint ? h('div', { class: 'sub' }, l.hint) : null))));
+  if (err && !(err.body && err.body.noShell)) rmError(err, host, () => pcCheck(host, list));
+}
+
+// The check's answer as lines (pure: test/pcview-ui-test.js runs it without a page).
+function pcCheckLines(r, err) {
+  if (err) {
+    const b = err.body || {};
+    return [{ ok: 'bad', text: tr('PC에 접속하지 못했습니다: {m}', { m: err.message }),
+      hint: b.noShell ? tr('이 서버는 "서버에서 명령 실행 안 함"으로 설정되어 있어 점검할 수 없습니다.')
+        : b.auth ? tr('비밀번호나 SSH 키를 확인하세요. 키는 서버 설정에서 [키 등록]으로 넣습니다.')
+          : b.hostKeyNew || b.hostKey ? tr('서버 지문을 확인한 뒤 다시 점검하세요.')
+            : tr('PC가 켜져 있는지, 폰과 같은 네트워크(또는 VPN)인지, PC에서 SSH 서버(sshd)가 켜져 있는지 보세요.') }];
+  }
+  const out = [{ ok: 'ok', text: tr('PC에 접속했습니다 ({ms}ms)', { ms: r.ms }) }];
+  if (r.windows) {
+    out.push({ ok: 'bad', text: tr('Windows의 기본 셸로 접속됐습니다'), hint: tr('PC 세션 보기는 WSL 안의 Claude Code만 됩니다. WSL 안에서 SSH 서버를 켜고(sudo service ssh start) 그 포트로 서버를 추가하거나, Windows OpenSSH의 기본 셸을 WSL로 바꾸세요.') });
+    return out;
+  }
+  if (r.os) out.push({ ok: 'ok', text: tr('PC 종류: {os}', { os: r.os }) + (r.shell ? ' · ' + r.shell : '') });
+  const c = r.claude || {};
+  if (c.login) {
+    out.push({ ok: 'ok', text: tr('claude: {p}', { p: c.login }) + (c.version && c.version !== 'test' ? ' (' + c.version.replace(/\s*\(Claude Code\)\s*$/, '') + ')' : ''),
+      hint: !c.plain ? tr('로그인 셸에서만 보입니다(nvm 등). 넘겨받기는 로그인 셸로 실행하므로 괜찮습니다.') : null });
+  } else {
+    out.push({ ok: 'bad', text: tr('PC에서 claude 명령을 찾지 못했습니다'), hint: tr('PC 터미널에서 claude --version이 되는지 보세요. 보기는 되지만 넘겨받기(폰에서 이어 쓰기)는 안 됩니다.') });
+  }
+  const t = r.tmux || {};
+  out.push(t.version
+    ? { ok: 'ok', text: tr('{v}', { v: t.version }) + ' · ' + (t.server ? tr('켜져 있음') : tr('꺼져 있음')), hint: t.server ? null : tr('넘겨받을 때 새로 켭니다.') }
+    : { ok: 'warn', text: tr('tmux가 없습니다'), hint: tr('보기만 됩니다. 입력·넘겨받기에는 tmux가 필요합니다: sudo apt install tmux (Mac: brew install tmux)') });
+  const d = r.transcripts || {};
+  out.push(d.count == null
+    ? { ok: 'bad', text: tr('대화 기록 폴더가 없습니다: {d}', { d: d.dir || '~/.claude' }), hint: tr('이 계정으로 PC에서 Claude Code를 쓴 적이 없거나, 다른 계정으로 접속했습니다.') }
+    : d.count === 0 ? { ok: 'warn', text: tr('대화 기록이 아직 없습니다'), hint: tr('PC에서 claude로 한 번 대화하면 여기에 보입니다.') }
+      : { ok: 'ok', text: tr('대화 기록 {n}개', { n: d.count }) });
+  return out;
 }
 
 // The question when a takeover finds the CLI still running on the PC (409 running): what it says,
