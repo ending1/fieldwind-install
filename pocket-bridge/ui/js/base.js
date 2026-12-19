@@ -5,6 +5,22 @@
 // Android WebView (token comes from window.PocketNative) and in a phone browser
 // (token pasted once, kept in localStorage).
 
+// The DOM writes a null, undefined or false child as that word ("null" beside the drawer's
+// folder buttons in 0.68.0, on the sign-in sheet in 0.66.0): every screen leaves such
+// children out, so `cond ? h(...) : null` is safe anywhere.
+(function dropEmptyKids() {
+  const keep = (k) => k != null && k !== false;
+  for (const P of [Element.prototype, DocumentFragment.prototype]) {
+    for (const m of ['append', 'prepend', 'replaceChildren', 'before', 'after', 'replaceWith']) {
+      const orig = P[m];
+      if (typeof orig !== 'function' || orig.fwKeep) continue;
+      const f = function (...kids) { return orig.apply(this, kids.filter(keep)); };
+      f.fwKeep = true;
+      P[m] = f;
+    }
+  }
+})();
+
 const NATIVE = window.PocketNative || null;
 const $ = (s, el = document) => el.querySelector(s);
 // The tools screen exists only in the app (newer APKs); a browser or an older app hides the button.
