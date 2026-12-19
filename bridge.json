@@ -2,7 +2,7 @@
   "format": 2,
   "bridge": "0.71.0",
   "dir": "pocket-bridge",
-  "app": { "versionCode": 35, "versionName": "0.15.4", "file": "FieldWind.apk", "sha256": "29a16b6acf356598f05773b2fa2534a5cd55ed47ca58823bbaa129fbdfb33dd4" },
+  "app": { "versionCode": 36, "versionName": "0.15.5", "file": "FieldWind.apk", "sha256": "3aa9530ca4e15d84b3e15469af6300dd13395def755fc24e13e1f00a11d36056" },
   "files": {
     "server.js": "03e7e20f00d76b60e7123e5dda813aaae47c43e9881756396171894cd371f34a",
     "ctl.js": "4a113939eb7eaf2efc270a33b609335f7bf8a098e3f5d2e2fcf0d73663e5dc0d",
