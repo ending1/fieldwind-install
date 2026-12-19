@@ -13,6 +13,7 @@ async function start() {
     setHeader(tr('브리지 연결 실패'), e.message); return;
   }
   $('#root-select').replaceChildren(...state.info.roots.map((r) => h('option', { value: r }, r)));
+  renderBigCores(); // the cores the bridge got
   // The purpose chosen at install (install.sh, ~/.pocket-bridge/purpose) answers the first
   // screen's "무엇을 하고 싶으세요?", so it is not asked twice. Changeable under 쓰는 목적.
   const pp = state.info.purpose;
@@ -89,6 +90,11 @@ $('#btn-inspect').onclick = () => toggleInspect();
 // FieldWind 브라우저 (app 0.13.0 on): web pages in a window of their own, in PC or phone view.
 $('#btn-browser').hidden = !(NATIVE && NATIVE.openBrowser);
 $('#btn-browser').onclick = () => { closeOverlays(); NATIVE.openBrowser('', ''); };
+$('#btn-bigcores').onclick = () => {
+  const on = !NATIVE.bigCores(); NATIVE.setBigCores(on); renderBigCores();
+  toast(on ? tr('다음에 브리지를 켤 때부터 큰 코어를 씁니다. Termux 화면이 1~2초 보였다가 돌아옵니다. 지금 바꾸려면 브리지를 다시 시작하세요.')
+    : tr('다음에 브리지를 켤 때부터 작은 코어로 조용히 켭니다.'));
+};
 $('#btn-keepon').onclick = () => {
   keepOn.enabled = !keepOn.enabled;
   store('pocketKeepOn', keepOn.enabled ? '1' : '0');
@@ -402,6 +408,7 @@ $('#btn-tabs').onclick = () => { if (!state.tabs.length) return; showViewer(); a
 renderChips();
 renderKeepOn();
 renderInspect();
+renderBigCores();
 renderConfirmRow();
 start();
 

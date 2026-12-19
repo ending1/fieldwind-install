@@ -106,6 +106,18 @@ function renderKeepOn() {
 const nativeInspect = Boolean(NATIVE && NATIVE.setInspect && NATIVE.inspectState);
 function inspectMin() { return inspectNow().min || 30; } // older apps do not say
 function inspectNow() { try { return JSON.parse(NATIVE.inspectState() || '{}'); } catch { return {}; } }
+// 빠르게 실행 (app 0.15.3 on): the app starts the bridge with Termux on screen for a moment, so it
+// gets all the cores (Android keeps a background app on the small ones). The row says what the
+// running bridge got (/api/info cpus: "0-7").
+function cpuCount(list) { return String(list || '').split(',').reduce((n, r) => { const [a, b] = r.split('-').map(Number); return n + (Number.isInteger(a) ? (Number.isInteger(b) ? b - a + 1 : 1) : 0); }, 0); }
+function renderBigCores() {
+  const ok = Boolean(NATIVE && NATIVE.setBigCores && NATIVE.bigCores);
+  $('#btn-bigcores').hidden = !ok;
+  if (!ok) return;
+  $('#bigcores-switch').classList.toggle('on', Boolean(NATIVE.bigCores()));
+  const n = cpuCount(state.info && state.info.cpus);
+  $('#bigcores-mini').textContent = n ? tr('지금 코어 {n}개', { n }) : '';
+}
 function renderInspect() {
   $('#btn-inspect').hidden = !nativeInspect;
   if (!nativeInspect) return;

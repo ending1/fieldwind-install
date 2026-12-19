@@ -1848,6 +1848,10 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "- {new} (원래 파일: {orig})": "- {new} (original: {orig})",
  "무엇이 바뀌었는지(서명·도장·고친 곳) 짧게 알려 주고, 이 파일로 다음에 할 일(PDF 만들기, 보내기 등)을 물어봐 줘.": "Tell me briefly what changed (signature, stamp, edits), then ask what to do next with this file (make a PDF, send it, ...).",
  "함께 받은 파일:": "Also received:",
- "보내기(➤)를 누르면 Claude가 이어서 합니다": "Tap send (➤) and Claude takes it from there"
+ "보내기(➤)를 누르면 Claude가 이어서 합니다": "Tap send (➤) and Claude takes it from there",
+ "빠르게 실행 (큰 코어)": "Run fast (big cores)",
+ "지금 코어 {n}개": "now {n} cores",
+ "다음에 브리지를 켤 때부터 큰 코어를 씁니다. Termux 화면이 1~2초 보였다가 돌아옵니다. 지금 바꾸려면 브리지를 다시 시작하세요.": "From the next bridge start it uses the big cores. Termux shows for 1 to 2 seconds, then this app comes back. To change it now, restart the bridge.",
+ "다음에 브리지를 켤 때부터 작은 코어로 조용히 켭니다.": "From the next bridge start it starts quietly on the small cores."
 }/*END*/);
 translateStatic();

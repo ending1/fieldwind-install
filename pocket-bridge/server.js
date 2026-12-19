@@ -38,6 +38,8 @@ const Guard = require('./lib/guard');
 const View = require('./lib/view');
 const Made = require('./lib/made');
 const RoundTrip = require('./lib/roundtrip');
+// "0-7" all cores, "0-2" the small ones a background app gets on Android (null off Linux)
+function cpusAllowed() { try { return (fs.readFileSync('/proc/self/status', 'utf8').match(/Cpus_allowed_list:\s*(\S+)/) || [])[1] || null; } catch { return null; } }
 const Remote = require('./lib/remote');
 const Build = require('./lib/build');
 const History = require('./lib/history');
@@ -56,7 +58,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.70.3';
+const VERSION = '0.71.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -920,6 +922,7 @@ async function handle(req, res) {
     return sendJson(res, 200, {
       version: VERSION, claude: CLAUDE_VERSION, roots: ROOTS, defaultCwd: CONFIG.defaultCwd, inbox: CONFIG.inbox, home: require('os').homedir(), ext: Ext.load().length,
       permissionMode: CONFIG.permissionMode, idleMinutes: CONFIG.idleMinutes, node: process.version,
+      cpus: cpusAllowed(), // the cores this bridge (and Claude, builds, tests under it) may use: 빠르게 실행
       // choice: the phone, where a session may run as the normal user or as root.
       runAs: { choice: Boolean(CLAUDE_USER), user: CLAUDE_USER ? CLAUDE_USER.name : null, default: CLAUDE_USER ? CONFIG.runAs : (BRIDGE_IS_ROOT ? 'root' : 'user') },
       promptSuggestions: PREFS.promptSuggestions,
