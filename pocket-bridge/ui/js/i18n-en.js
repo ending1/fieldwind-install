@@ -1897,6 +1897,17 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "지난번 권한 모드로 바꿀까요?": "Switch to last time's permission mode?",
  "지금 모드 그대로": "Keep the current mode",
  "'{mode}'(으)로 바꾸기": "Switch to '{mode}'",
- "백업 위치 복사": "Copy backup location"
+ "백업 위치 복사": "Copy backup location",
+ "{name}이(가) 깨졌을 수 있습니다.": "{name} may be damaged.",
+ "파일 화면에서 이 파일을 길게 눌러 [이전 판]에서 저장 직전 판으로 되돌리세요.": "In Files, long-press this file and restore the version from just before saving in [Earlier versions].",
+ "브리지의 답을 받지 못해, {name}이(가) 바뀌었는지 알 수 없습니다.": "No answer came from the bridge, so it is not known whether {name} changed.",
+ "[이전 판]에서 저장 직전 판을 확인할 수 있습니다.": "The version from just before saving is in [Earlier versions].",
+ "자세히: {msg}": "Details: {msg}",
+ "저장됐는지 알 수 없습니다": "Not known whether it was saved",
+ "[이전 판] 열기": "Open [Earlier versions]",
+ "{name}: 바뀐 내용이 없습니다 (원래 파일과 같습니다)": "{name}: no changes (same as the original)",
+ "원래 파일에 저장해도 옛 파일은 백업해 두어, 나중에 파일을 길게 눌러 [이전 판]에서 되돌릴 수 있습니다.": "Saving over the original keeps the old file as a backup; later, long-press the file and restore it from [Earlier versions].",
+ "그 뒤 다른 곳(PC 등)에서 이 대화를 이어 썼습니다. 그곳에서 모드를 바꿨을 수 있습니다.": "This conversation was used elsewhere (a PC, say) since then. The mode may have been changed there.",
+ "잘 모르겠으면 [지금 모드 그대로]를 고르세요.": "If unsure, choose [Keep the current mode]."
 }/*END*/);
 translateStatic();

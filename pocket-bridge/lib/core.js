@@ -131,21 +131,34 @@ function saveNames() {
 // later goes on in that mode, not in the app's default. The newest MODES_MAX are kept.
 const MODES_FILE = path.join(CONFIG.stateDir, 'modes.json');
 const MODES_MAX = 300;
+// With each, when this phone last used the conversation (convModesAt, ms): a transcript written
+// after that was used elsewhere (the PC, after a handoff), where the mode may have changed, so the
+// kept one is offered, not taken (이 대리 2026-12-19). Old files: the plain { id: mode } map.
 const convModes = new Map();
-try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(MODES_FILE, 'utf8')))) if (typeof v === 'string') convModes.set(k, v); } catch { /* none yet */ }
+const convModesAt = new Map();
+try {
+  const j = JSON.parse(fs.readFileSync(MODES_FILE, 'utf8'));
+  const modes = j && typeof j.modes === 'object' ? j.modes : j;
+  for (const [k, v] of Object.entries(modes)) if (typeof v === 'string') convModes.set(k, v);
+  if (j && typeof j.at === 'object') for (const [k, t] of Object.entries(j.at)) if (convModes.has(k) && Number.isFinite(t)) convModesAt.set(k, t);
+} catch { /* none yet */ }
 let modesTimer = null;
 function rememberMode(id, mode) {
-  if (!id || !mode || convModes.get(id) === mode) return;
+  if (!id || !mode) return;
+  convModesAt.set(id, Date.now());
+  if (convModes.get(id) === mode) return saveModesSoon();
   convModes.delete(id); convModes.set(id, mode); // newest last
-  while (convModes.size > MODES_MAX) convModes.delete(convModes.keys().next().value);
+  while (convModes.size > MODES_MAX) { const k = convModes.keys().next().value; convModes.delete(k); convModesAt.delete(k); }
   saveModesSoon();
 }
-function forgetMode(id) { if (convModes.delete(id)) saveModesSoon(); }
+// The conversation was used here just now (its CLI ended): the time the kept mode is current to.
+function touchMode(id) { if (convModes.has(id)) { convModesAt.set(id, Date.now()); saveModesSoon(); } }
+function forgetMode(id) { convModesAt.delete(id); if (convModes.delete(id)) saveModesSoon(); }
 function saveModesNow() {
   if (modesTimer) { clearTimeout(modesTimer); modesTimer = null; }
   try {
     const tmp = MODES_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(convModes)), { mode: 0o600 });
+    fs.writeFileSync(tmp, JSON.stringify({ modes: Object.fromEntries(convModes), at: Object.fromEntries(convModesAt) }), { mode: 0o600 });
     fs.renameSync(tmp, MODES_FILE);
   } catch { /* next change tries again */ }
 }
@@ -335,6 +348,8 @@ module.exports.convNames = convNames;
 module.exports.convModes = convModes;
 module.exports.rememberMode = rememberMode;
 module.exports.forgetMode = forgetMode;
+module.exports.convModesAt = convModesAt;
+module.exports.touchMode = touchMode;
 module.exports.inRoots = inRoots;
 module.exports.initRoots = initRoots;
 module.exports.issueTicket = issueTicket;

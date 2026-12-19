@@ -23,7 +23,7 @@ const readline = require('readline');
 const {
   BRIDGE_IS_ROOT, CLAUDE_USER, asUser: runAsUser, CONFIG, CONTROL_TIMEOUT_MS, EFFORTS, HttpError, MODEL_RE,
   PERMISSION_MODES, ROOTS, TICKET_TTL_MS, TOKEN_FILE, USER_NOTE, authorized, checkImages,
-  NATIVE, cleanName, convModes, convNames, forgetMode, inRoots, rememberMode, initRoots, issueTicket, log, normMode, readJson, safePath, saveNames,
+  NATIVE, cleanName, convModes, convModesAt, convNames, forgetMode, touchMode, inRoots, rememberMode, initRoots, issueTicket, log, normMode, readJson, safePath, saveNames,
   sendJson, serverProof, useTicket
 } = require('./lib/core');
 const Account = require('./lib/account');
@@ -58,7 +58,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.73.0';
+const VERSION = '0.73.1';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -178,6 +178,7 @@ class Session {
     this.proc.on('exit', (code, signal) => {
       this.status = 'exited';
       this.exitCode = code;
+      touchMode(this.id); // the kept mode is current up to now (a later transcript write is elsewhere)
       // Android killing all of Termux kills the CLI a moment before the bridge: keep such a
       // session in live.json for a few seconds, so it is restored if the bridge dies too.
       if (signal && !this.closing && !shuttingDown) { this.killedAt = Date.now(); setTimeout(saveLive, LIVE_KEEP_KILLED_MS + 100).unref(); }
@@ -981,10 +982,18 @@ async function handle(req, res) {
       // not taken over silently: the session opens in the asked mode and the page offers the old one.
       let kept = b.resume ? convModes.get(b.resume) : null;
       if (kept && (!PERMISSION_MODES.has(kept) || kept === b.permissionMode)) kept = null;
-      const askFirst = kept === 'bypassPermissions' || kept === 'plan';
+      // used elsewhere since (the PC after a handoff: its transcript written after this phone last
+      // ran it), where the mode may have been changed: offered, not taken (이 대리 2026-12-19)
+      let elsewhere = false;
+      if (kept && convModesAt.get(b.resume)) {
+        const f = await History.findTranscript(b.resume).catch(() => null);
+        const st = f && await fsp.stat(f).catch(() => null);
+        elsewhere = !!st && st.mtimeMs > convModesAt.get(b.resume) + 5000;
+      }
+      const askFirst = elsewhere || kept === 'bypassPermissions' || kept === 'plan';
       const s = new Session({ cwd, resume: b.resume, model: b.model, effort: b.effort, permissionMode: (kept && !askFirst && kept) || b.permissionMode, previous: existing || null, runAs: b.runAs || (existing && existing.runAs), worktree: b.resume ? null : b.worktree });
       if (s.rootBypass && kept && b.permissionMode !== 'bypassPermissions') { s.permissionMode = b.permissionMode || CONFIG.permissionMode; s.rootBypass = false; }
-      if (kept) s.keptMode = { mode: kept, applied: s.permissionMode === kept, asked: b.permissionMode || null };
+      if (kept) s.keptMode = { mode: kept, applied: s.permissionMode === kept, asked: b.permissionMode || null, elsewhere };
       if (s.rootBypass) throw new HttpError(400, 'skipping all permission checks needs the normal user, not root');
       // Snapshot the earlier turns before the CLI starts appending new ones, so
       // history and live events never overlap.

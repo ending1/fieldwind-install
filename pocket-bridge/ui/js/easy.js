@@ -217,12 +217,19 @@ async function roundTripCheck(payload) {
 }
 
 // Saving over the original failed: say whether the original is as it was (lib/roundtrip.js swaps
-// the new file in at once, or puts the backup back), and where the backup is when it may not be.
-function saveFailed(e, name) {
-  const b = e.body || {};
-  if (b.intact !== false) { toast(tr('저장하지 못했습니다. 원래 파일은 그대로입니다') + ': ' + e.message); return; }
-  askSheet({ title: tr('저장하지 못했습니다'), lines: [{ text: tr('{name}이(가) 깨졌을 수 있습니다. 저장 직전 판이 백업에 있습니다.', { name }), warn: true }, b.backup ? fxShort(b.backup) : null, e.message],
-    cancel: tr('닫기'), ok: b.backup ? tr('백업 위치 복사') : tr('확인') }).then((go) => { if (go && b.backup) copyText(b.backup); });
+// the new file in at once, or puts the backup back, and says which: intact), and what to do when
+// it may not be. No answer from the bridge (the line cut, a 5xx without intact): not known, so
+// not "as it was" (박 부장 2026-12-19). The next step is [이전 판], not a path (정 주임).
+function saveFailed(e, name, orig) {
+  const b = e.body || null;
+  const known = b && (b.intact != null || (e.status >= 400 && e.status < 500));
+  if (known && b.intact !== false) { toast(tr('저장하지 못했습니다. 원래 파일은 그대로입니다') + ': ' + e.message); return; }
+  const lines = known
+    ? [{ text: tr('{name}이(가) 깨졌을 수 있습니다.', { name }), warn: true }, tr('파일 화면에서 이 파일을 길게 눌러 [이전 판]에서 저장 직전 판으로 되돌리세요.')]
+    : [tr('브리지의 답을 받지 못해, {name}이(가) 바뀌었는지 알 수 없습니다.', { name }), tr('[이전 판]에서 저장 직전 판을 확인할 수 있습니다.')];
+  lines.push(tr('자세히: {msg}', { msg: e.message }));
+  askSheet({ title: known ? tr('저장하지 못했습니다') : tr('저장됐는지 알 수 없습니다'), lines, cancel: tr('닫기'), ok: orig ? tr('[이전 판] 열기') : tr('확인') })
+    .then((go) => { if (go && orig) fxVersions(orig); });
 }
 
 // [되돌리기] / [이전 판]: a backup back over its file; the file as it was goes to the backups too.
@@ -244,13 +251,13 @@ async function editedBack(p) {
   try { r = await api('POST', '/api/roundtrip/edited', { incoming: p.incoming, original: p.original, known: p.known || [] }); }
   catch (e) { toast(tr('고친 파일을 확인하지 못했습니다') + ': ' + e.message); return; }
   const name = r.original.split('/').pop();
-  if (r.same) { toast(tr('{name}: 원래 파일과 같습니다', { name })); return; }
+  if (r.same) { toast(tr('{name}: 바뀐 내용이 없습니다 (원래 파일과 같습니다)', { name })); return; }
   const lines = [tr('{name}을(를) 다른 앱에서 고쳐 저장했습니다.', { name }), fxShort(r.folder)];
   if (r.gone) lines.push({ text: tr('원래 파일이 없어졌습니다. 그 폴더에 "_수정본"으로 둡니다.'), warn: true });
   if (r.changed) lines.push({ text: tr('그 사이 원래 파일도 바뀌었습니다(Claude가 고쳤을 수 있음). 덮어쓰면 그 내용이 사라집니다.'), warn: true });
   if (r.signed) lines.push({ text: tr('서명·도장 같은 그림이 새로 들어가거나 바뀐 것 같습니다.'), warn: true });
   else if (r.unchecked) lines.push(tr('이 파일은 서명·도장이 들어갔는지 확인하지 못했습니다. 저장 전에 직접 확인하세요.'));
-  if (!r.gone) lines.push(tr('원래 파일에 저장해도 옛 파일은 백업해 두어 [되돌리기]로 되돌릴 수 있습니다.'));
+  if (!r.gone) lines.push(tr('원래 파일에 저장해도 옛 파일은 백업해 두어, 나중에 파일을 길게 눌러 [이전 판]에서 되돌릴 수 있습니다.'));
   const ans = await askSheet({
     title: tr('고친 내용을 저장할까요?'), lines,
     cancel: tr('저장 안 함'), alt: r.gone ? null : tr('"_수정본"으로 따로'), ok: r.gone ? tr('"_수정본"으로 저장') : tr('원래 파일에 저장'),
@@ -265,10 +272,10 @@ async function editedBack(p) {
   const body = { incoming: r.incoming, original: r.original, how, known: p.known || [] };
   try { saved = await api('POST', '/api/roundtrip/save', body); }
   catch (e) {
-    if (!(e.body && e.body.changed)) { saveFailed(e, name); return; }
+    if (!(e.body && e.body.changed)) { saveFailed(e, name, r.original); return; }
     const force = await askSheet({ title: tr('원래 파일이 그 사이 바뀌었습니다'), lines: [tr('덮어쓰면 그 사이 바뀐 내용이 사라집니다(백업에는 남습니다).')], cancel: tr('"_수정본"으로 따로'), ok: tr('그래도 덮어쓰기'), danger: true });
     try { saved = await api('POST', '/api/roundtrip/save', { ...body, how: force === true ? 'replace' : 'copy', force: force === true }); }
-    catch (e2) { saveFailed(e2, name); return; }
+    catch (e2) { saveFailed(e2, name, r.original); return; }
   }
   if (saved.how === 'replace') fxVersionsSoon();
   const conv = r.conv;

@@ -151,23 +151,40 @@ const SIGNABLE = /\.(hwp|hwpx|docx?|xlsx?|pptx?|odt|ods|odp|pdf)$/i;
 // The file put in place without a moment where it is half written: the new data goes to a hidden
 // file in the same folder first, then a rename swaps it in (the name, folder and mode stay). Where
 // the folder refuses the rename (some phone storage), it is written in place, and if that fails
-// the backup is put back. Either way an error says whether the original is as it was.
-async function putInPlace(from, orig, backup) {
-  const st = await fsp.stat(orig);
+// the backup is put back. Either way an error says whether the original is as it was (intact).
+// io: the file calls (a test makes them fail).
+const TMP_RE = /^\.(.+)\.fw-(\d+)-(\d+)\.tmp$/;
+async function putInPlace(from, orig, backup, io = fsp) {
+  const st = await io.stat(orig);
+  await dropLeftTemps(path.dirname(orig), path.basename(orig));
   const tmp = path.join(path.dirname(orig), `.${path.basename(orig)}.fw-${process.pid}-${Date.now()}.tmp`);
   try {
-    await fsp.copyFile(from, tmp, fs.constants.COPYFILE_EXCL);
-    await fsp.chmod(tmp, st.mode & 0o7777).catch(() => {});
-    await fsp.rename(tmp, orig);
+    await io.copyFile(from, tmp, fs.constants.COPYFILE_EXCL);
+    await io.chmod(tmp, st.mode & 0o7777).catch(() => {});
+    await io.rename(tmp, orig);
     return;
   } catch (e) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
+    await io.rm(tmp, { force: true }).catch(() => {});
     if (e.code === 'ENOSPC' || e.code === 'EDQUOT') throw new HttpError(507, 'not enough space; the original is as it was', { intact: true, backup });
   }
-  try { await fsp.copyFile(from, orig); } catch (e) {
+  try { await io.copyFile(from, orig); } catch (e) {
     let restored = false;
-    try { await fsp.copyFile(backup, orig); restored = true; } catch { /* reported below */ }
+    try { await io.copyFile(backup, orig); restored = true; } catch { /* reported below */ }
     throw new HttpError(500, (restored ? 'could not save (the original was put back from the backup): ' : 'could not save, and the original may be broken; its backup: ' + backup + ': ') + e.message, { intact: restored, backup });
+  }
+}
+
+// Hidden temp files of this file left by a bridge that died while saving (박 부장 2026-12-19):
+// another process's, or this one's older than a minute, are removed.
+async function dropLeftTemps(dir, base) {
+  for (const n of await fsp.readdir(dir).catch(() => [])) {
+    const m = TMP_RE.exec(n);
+    if (!m || m[1] !== base) continue;
+    const pid = Number(m[2]);
+    let alive = pid === process.pid;
+    if (!alive) try { process.kill(pid, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; }
+    if (alive && Date.now() - Number(m[3]) < 60000) continue;
+    await fsp.rm(path.join(dir, n), { force: true }).catch(() => {});
   }
 }
 
@@ -284,4 +301,4 @@ async function versions({ path: p } = {}) {
   return { path: orig, keep: BACKUP_PER_FILE, versions: all.filter((b) => b.original === orig).map(({ backup, at, size, why }) => ({ backup, at, size, why })) };
 }
 
-module.exports = { match, take, stemKey, edited, save, undo, versions, pictures, newPictures };
+module.exports = { match, take, stemKey, edited, save, undo, versions, pictures, newPictures, _internal: { putInPlace, dropLeftTemps } };
