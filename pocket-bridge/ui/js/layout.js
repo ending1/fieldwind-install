@@ -35,6 +35,7 @@ function openDrawer(open = true) {
   if (isWide()) { setPane('left', open); return; }
   document.body.classList.toggle('drawer-open', open);
   if (open) { document.body.classList.remove('files-open'); onPaneOpened('left'); }
+  if (open && typeof setFootOpen === 'function') setFootOpen(false); // opens on the session list
   updateScrim();
 }
 function openFiles(open = true) {

@@ -1933,6 +1933,7 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "이 계정으로 PC에서 Claude Code를 쓴 적이 없거나, 다른 계정으로 접속했습니다.": "Claude Code has not been used on the PC with this account, or another account logged in.",
  "대화 기록이 아직 없습니다": "No conversations yet",
  "PC에서 claude로 한 번 대화하면 여기에 보입니다.": "They show here after one conversation with claude on the PC.",
- "대화 기록 {n}개": "{n} conversations"
+ "대화 기록 {n}개": "{n} conversations",
+ "대화 목록으로": "Back to conversations"
 }/*END*/);
 translateStatic();

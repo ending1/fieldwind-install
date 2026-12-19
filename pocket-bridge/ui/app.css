@@ -86,6 +86,14 @@ body.drawer-open #drawer { transform: none; }
 .foot-icon { width: 20px; text-align: center; color: var(--muted); }
 .foot-more { display: none; }
 .drawer-foot.open .foot-more { display: block; max-height: 45vh; overflow-y: auto; }
+/* open: the settings are the drawer (the session list, new and search step aside) */
+#drawer.settings .drawer-scroll, #drawer.settings #btn-new, #drawer.settings .hist-search { display: none; }
+#drawer.settings .drawer-foot { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 0; }
+#drawer.settings .foot-toggle { flex: none; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; margin-bottom: 4px; }
+#drawer.settings .foot-more { flex: 1; max-height: none; }
+.foot-back { display: none; flex: 1 1 auto; text-align: right; }
+#drawer.settings .foot-back { display: inline; }
+#drawer.settings .foot-chev { transform: rotate(180deg); }
 .drawer-foot.open #foot-more-mini { display: none; }
 .foot-toggle .grow { flex: none; }
 #foot-more-mini { flex: 1 1 auto; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

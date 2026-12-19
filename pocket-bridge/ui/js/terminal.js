@@ -339,6 +339,7 @@ window.pocketBack = function () {
   if (sqlShown()) { closeDbView(); return true; }
   if (viewerShown()) { const t = activeTab(); if (t && t.showingDiff) toggleDiff(t); else closeViewer(); return true; }
   if (!isWide() && document.body.classList.contains('files-open')) { openFiles(false); return true; }
+  if ($('#drawer').classList.contains('settings')) { setFootOpen(false); return true; } // back to the session list
   if (!isWide() && document.body.classList.contains('drawer-open')) { openDrawer(false); return true; }
   return false;
 };

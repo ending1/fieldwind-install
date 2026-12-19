@@ -285,13 +285,14 @@ $('#btn-doctor').onclick = () => { closeOverlays(); openSheet('doctor', $('#btn-
 
 // The drawer's settings and tools fold under one row (open or closed is remembered).
 // Folded, the row says what needs a look: a new version, a warning, else the usage.
+// Open, they fill the drawer, so the drawer always opens on the session list (not remembered).
 function setFootOpen(open) {
   $('.drawer-foot').classList.toggle('open', open);
+  $('#drawer').classList.toggle('settings', open);
   $('#btn-foot-more').setAttribute('aria-expanded', String(open));
-  store('pocketFootOpen', open ? '1' : null);
 }
 $('#btn-foot-more').onclick = () => setFootOpen(!$('.drawer-foot').classList.contains('open'));
-setFootOpen(load('pocketFootOpen') === '1');
+setFootOpen(false);
 function footSummary() {
   const rows = [...$('#foot-more').querySelectorAll('.foot-row')].filter((r) => !r.hidden && (r.classList.contains('new') || r.classList.contains('warn')));
   const words = rows.map((r) => { const m = $('.muted', r); return (m && m.textContent.trim()) || $('.grow', r).textContent; });
