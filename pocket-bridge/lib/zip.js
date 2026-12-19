@@ -208,7 +208,7 @@ async function zipList(p) {
     return {
       path: real, count: entries.length, size: entries.reduce((s, e) => s + e.usize, 0),
       encrypted: entries.some((e) => e.flags & 1),
-      entries: entries.slice(0, 500).map((e) => ({ name: e.name, dir: e.dir, size: e.usize })),
+      entries: entries.slice(0, 500).map((e) => ({ name: e.name, dir: e.dir, size: e.usize, crc: e.crc })),
     };
   } finally { await fh.close(); }
 }

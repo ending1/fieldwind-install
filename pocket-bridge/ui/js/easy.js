@@ -216,6 +216,25 @@ async function roundTripCheck(payload) {
   return true;
 }
 
+// Saving over the original failed: say whether the original is as it was (lib/roundtrip.js swaps
+// the new file in at once, or puts the backup back), and where the backup is when it may not be.
+function saveFailed(e, name) {
+  const b = e.body || {};
+  if (b.intact !== false) { toast(tr('저장하지 못했습니다. 원래 파일은 그대로입니다') + ': ' + e.message); return; }
+  askSheet({ title: tr('저장하지 못했습니다'), lines: [{ text: tr('{name}이(가) 깨졌을 수 있습니다. 저장 직전 판이 백업에 있습니다.', { name }), warn: true }, b.backup ? fxShort(b.backup) : null, e.message],
+    cancel: tr('닫기'), ok: b.backup ? tr('백업 위치 복사') : tr('확인') }).then((go) => { if (go && b.backup) copyText(b.backup); });
+}
+
+// [되돌리기] / [이전 판]: a backup back over its file; the file as it was goes to the backups too.
+async function restoreVersion(backup, name) {
+  try {
+    const r = await api('POST', '/api/roundtrip/undo', { backup });
+    toast(r.backup ? tr('되돌렸습니다: {name} (되돌리기 전 판도 [이전 판]에 남겼습니다)', { name }) : tr('되돌렸습니다: {name}', { name }));
+    fxVersionsSoon();
+    return true;
+  } catch (e) { toast(tr('되돌리지 못했습니다') + ': ' + e.message); return false; }
+}
+
 // A file opened with [다른 앱에서 열기] and saved there (the app found its copy changed and put
 // it in the inbox): save it over the original (the old one backed up, [되돌리기]), keep it
 // beside as _수정본, or not at all. 김 과장 (2026-12-19): ask, do not overwrite silently; warn
@@ -229,7 +248,8 @@ async function editedBack(p) {
   const lines = [tr('{name}을(를) 다른 앱에서 고쳐 저장했습니다.', { name }), fxShort(r.folder)];
   if (r.gone) lines.push({ text: tr('원래 파일이 없어졌습니다. 그 폴더에 "_수정본"으로 둡니다.'), warn: true });
   if (r.changed) lines.push({ text: tr('그 사이 원래 파일도 바뀌었습니다(Claude가 고쳤을 수 있음). 덮어쓰면 그 내용이 사라집니다.'), warn: true });
-  if (r.signed) lines.push({ text: tr('서명·도장 같은 그림이 새로 들어간 것 같습니다.'), warn: true });
+  if (r.signed) lines.push({ text: tr('서명·도장 같은 그림이 새로 들어가거나 바뀐 것 같습니다.'), warn: true });
+  else if (r.unchecked) lines.push(tr('이 파일은 서명·도장이 들어갔는지 확인하지 못했습니다. 저장 전에 직접 확인하세요.'));
   if (!r.gone) lines.push(tr('원래 파일에 저장해도 옛 파일은 백업해 두어 [되돌리기]로 되돌릴 수 있습니다.'));
   const ans = await askSheet({
     title: tr('고친 내용을 저장할까요?'), lines,
@@ -245,22 +265,20 @@ async function editedBack(p) {
   const body = { incoming: r.incoming, original: r.original, how, known: p.known || [] };
   try { saved = await api('POST', '/api/roundtrip/save', body); }
   catch (e) {
-    if (!(e.body && e.body.changed)) { toast(tr('저장하지 못했습니다') + ': ' + e.message); return; }
+    if (!(e.body && e.body.changed)) { saveFailed(e, name); return; }
     const force = await askSheet({ title: tr('원래 파일이 그 사이 바뀌었습니다'), lines: [tr('덮어쓰면 그 사이 바뀐 내용이 사라집니다(백업에는 남습니다).')], cancel: tr('"_수정본"으로 따로'), ok: tr('그래도 덮어쓰기'), danger: true });
     try { saved = await api('POST', '/api/roundtrip/save', { ...body, how: force === true ? 'replace' : 'copy', force: force === true }); }
-    catch (e2) { toast(tr('저장하지 못했습니다') + ': ' + e2.message); return; }
+    catch (e2) { saveFailed(e2, name); return; }
   }
+  if (saved.how === 'replace') fxVersionsSoon();
   const conv = r.conv;
   const next = await askSheet({
     title: saved.how === 'replace' ? tr('원래 파일에 저장했습니다') : tr('"_수정본"으로 저장했습니다'),
-    lines: [fxShort(saved.path), conv ? tr('그 파일이 있는 폴더의 대화: {w} · {ago}', { w: (conv.name || tr('(이름 없음)')).slice(0, 60), ago: fmtAgo(conv.mtime) }) : null],
+    lines: [fxShort(saved.path), conv ? tr('그 파일이 있는 폴더의 대화: {w} · {ago}', { w: (conv.name || tr('(이름 없음)')).slice(0, 60), ago: fmtAgo(conv.mtime) }) : null,
+      saved.how === 'replace' ? tr('나중에도 파일 화면에서 이 파일을 길게 눌러 [이전 판]으로 되돌릴 수 있습니다.') : null],
     cancel: tr('닫기'), alt: saved.how === 'replace' ? tr('되돌리기') : null, ok: conv ? tr('그 대화에서 이어 하기') : tr('확인'),
   });
-  if (next === 'alt') {
-    try { await api('POST', '/api/roundtrip/undo', { backup: saved.backup }); toast(tr('되돌렸습니다: {name}', { name })); }
-    catch (e) { toast(tr('되돌리지 못했습니다') + ': ' + e.message); }
-    return;
-  }
+  if (next === 'alt') { await restoreVersion(saved.backup, name); return; }
   if (next !== true || !conv) return;
   if (conv.id !== state.sessionId) await resumeSession(conv.id, false, conv.cwd);
   const i = $('#input');

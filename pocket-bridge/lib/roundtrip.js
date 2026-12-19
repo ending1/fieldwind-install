@@ -103,19 +103,107 @@ async function besideCopy(src, orig) {
 // in a backup, [되돌리기]), keep it beside as _수정본, or drop it.
 
 const BACKUP_DIR = () => path.join(CONFIG.stateDir, 'edit-backup');
-const BACKUP_KEEP = 30;
+// Kept: the newest versions of each file, and a cap over all files (박 부장 2026-12-19: one
+// file saved many times must not push out every other file's backups).
+const BACKUP_PER_FILE = 10;
+const BACKUP_KEEP = 100;
 const sha = async (p) => crypto.createHash('sha256').update(await fsp.readFile(p)).digest('hex');
 const stamp = () => { const d = new Date(); const q = (n, w = 2) => String(n).padStart(w, '0'); return `${d.getFullYear()}${q(d.getMonth() + 1)}${q(d.getDate())}-${q(d.getHours())}${q(d.getMinutes())}${q(d.getSeconds())}-${q(d.getMilliseconds(), 3)}`; };
 
-// Pictures inside an office file (zip formats): a signature or stamp put in by hand shows up as
-// one more picture. Old .hwp (not a zip) and anything unreadable: null (unknown).
+// Pictures inside an office file, each as a fingerprint of its data: a signature or stamp put in
+// by hand is a picture that was not there before, one more or one swapped for another (a drawn
+// signature in place of an empty box keeps the count). Zip formats: BinData/, media/, Pictures/;
+// old .hwp, a compound file: its BinData streams. Other files and anything unreadable: null.
+const PIC_DOC = /\.(hwpx|docx|xlsx|pptx|odt|ods|odp)$/i;
+const PIC_MAX = 50 * 1024 * 1024; // an old .hwp is read whole
 async function pictures(p) {
-  if (!/\.(hwpx|docx|xlsx|pptx|odt|ods|odp)$/i.test(cleanName(p))) return null;
+  const name = cleanName(p);
   try {
-    const { zipList } = require('./zip');
-    const z = await zipList(p);
-    return z.entries.filter((e) => !e.dir && /(^|\/)(BinData|media|Pictures)\//i.test(e.name)).length;
-  } catch { return null; }
+    if (PIC_DOC.test(name)) {
+      const { zipList } = require('./zip');
+      const z = await zipList(p);
+      return z.entries.filter((e) => !e.dir && /(^|\/)(BinData|media|Pictures)\//i.test(e.name)).map((e) => `${e.crc}:${e.size}`);
+    }
+    if (/\.hwp$/i.test(name)) {
+      if ((await fsp.stat(p)).size > PIC_MAX) return null;
+      const { _internal: { cfbOpen } } = require('./hwptext');
+      const cfb = cfbOpen(await fsp.readFile(p));
+      return cfb.list().filter((n) => n.startsWith('/bindata/')).map((n) => cfb.get(n)).filter((b) => b && b.length)
+        .map((b) => crypto.createHash('sha1').update(b).digest('hex').slice(0, 16) + ':' + b.length);
+    }
+  } catch { /* unreadable: unknown */ }
+  return null;
+}
+
+// Pictures in b that are not in a (each picture of a matched once); null when either is unknown.
+function newPictures(a, b) {
+  if (!a || !b) return null;
+  const left = new Map();
+  for (const k of a) left.set(k, (left.get(k) || 0) + 1);
+  let n = 0;
+  for (const k of b) { const c = left.get(k) || 0; if (c) left.set(k, c - 1); else n++; }
+  return n;
+}
+
+// Documents a signature may be put in: the page says when the check could not be made for one.
+const SIGNABLE = /\.(hwp|hwpx|docx?|xlsx?|pptx?|odt|ods|odp|pdf)$/i;
+
+// The file put in place without a moment where it is half written: the new data goes to a hidden
+// file in the same folder first, then a rename swaps it in (the name, folder and mode stay). Where
+// the folder refuses the rename (some phone storage), it is written in place, and if that fails
+// the backup is put back. Either way an error says whether the original is as it was.
+async function putInPlace(from, orig, backup) {
+  const st = await fsp.stat(orig);
+  const tmp = path.join(path.dirname(orig), `.${path.basename(orig)}.fw-${process.pid}-${Date.now()}.tmp`);
+  try {
+    await fsp.copyFile(from, tmp, fs.constants.COPYFILE_EXCL);
+    await fsp.chmod(tmp, st.mode & 0o7777).catch(() => {});
+    await fsp.rename(tmp, orig);
+    return;
+  } catch (e) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    if (e.code === 'ENOSPC' || e.code === 'EDQUOT') throw new HttpError(507, 'not enough space; the original is as it was', { intact: true, backup });
+  }
+  try { await fsp.copyFile(from, orig); } catch (e) {
+    let restored = false;
+    try { await fsp.copyFile(backup, orig); restored = true; } catch { /* reported below */ }
+    throw new HttpError(500, (restored ? 'could not save (the original was put back from the backup): ' : 'could not save, and the original may be broken; its backup: ' + backup + ': ') + e.message, { intact: restored, backup });
+  }
+}
+
+// A copy of the file as it is now, in the backup folder (with what it is a backup of).
+async function backUp(orig, why) {
+  const dir = BACKUP_DIR();
+  await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+  const backup = path.join(dir, `${stamp()}-${path.basename(orig)}`);
+  await fsp.copyFile(orig, backup, fs.constants.COPYFILE_EXCL);
+  const size = (await fsp.stat(backup)).size;
+  await fsp.writeFile(backup + '.json', JSON.stringify({ original: orig, at: Date.now(), size, why }));
+  return backup;
+}
+
+// Every backup with what it is a backup of, newest first.
+async function backups() {
+  const dir = BACKUP_DIR();
+  const names = (await fsp.readdir(dir).catch(() => [])).filter((n) => !n.endsWith('.json')).sort().reverse();
+  const out = [];
+  for (const n of names) {
+    const b = path.join(dir, n);
+    let meta = null;
+    try { meta = JSON.parse(await fsp.readFile(b + '.json', 'utf8')); } catch { /* no record: an orphan, pruned */ }
+    out.push({ backup: b, original: meta && meta.original, at: meta ? meta.at : 0, size: meta && meta.size, why: meta && meta.why });
+  }
+  return out;
+}
+
+async function prune() {
+  const per = new Map();
+  let i = 0;
+  for (const b of await backups()) {
+    const k = (per.get(b.original) || 0) + 1; per.set(b.original, k);
+    if (b.original && k <= BACKUP_PER_FILE && ++i <= BACKUP_KEEP) continue;
+    await fsp.rm(b.backup, { force: true }); await fsp.rm(b.backup + '.json', { force: true });
+  }
 }
 
 // What the question needs: is the original as it was when opened (else saving over it would lose
@@ -138,7 +226,10 @@ async function edited({ incoming, original, known } = {}) {
     incoming: src, original: orig, folder, conv,
     gone: !now, same: now === newHash,
     changed: !!now && Array.isArray(known) && known.length > 0 && !known.includes(now),
-    pictures: { before: pa, after: pb }, signed: pa != null && pb != null && pb > pa,
+    pictures: { before: pa && pa.length, after: pb && pb.length, added: newPictures(pa, pb) },
+    signed: (newPictures(pa, pb) || 0) > 0,
+    // a document whose pictures could not be compared: the page says the signature was not checked
+    unchecked: !!now && SIGNABLE.test(cleanName(orig)) && newPictures(pa, pb) == null,
     made: !!Made.isMade(orig).made,
   };
 }
@@ -154,28 +245,43 @@ async function save({ incoming, original, how, known, force } = {}) {
   if (!os || !os.isFile()) throw new HttpError(404, 'the original is gone', { gone: true });
   const now = await sha(orig);
   if (!force && Array.isArray(known) && known.length && !known.includes(now)) throw new HttpError(409, 'the original changed since it was opened', { changed: true });
-  const dir = BACKUP_DIR();
-  await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-  const backup = path.join(dir, `${stamp()}-${path.basename(orig)}`);
-  await fsp.copyFile(orig, backup, fs.constants.COPYFILE_EXCL);
-  await fsp.writeFile(backup + '.json', JSON.stringify({ original: orig, at: Date.now() }));
-  await fsp.copyFile(src, orig); // in place: the file keeps its name, folder and mode
-  // only the newest backups are kept
-  const all = (await fsp.readdir(dir)).filter((n) => !n.endsWith('.json')).sort();
-  for (const n of all.slice(0, Math.max(0, all.length - BACKUP_KEEP))) { await fsp.rm(path.join(dir, n), { force: true }); await fsp.rm(path.join(dir, n + '.json'), { force: true }); }
+  const backup = await backUp(orig, 'save');
+  await putInPlace(src, orig, backup);
+  await prune();
   return { how: 'replace', path: orig, backup };
 }
 
-// [되돌리기]: the backup back over the original it came from (only a backup this made).
+// [되돌리기] and [이전 판]: a backup back over the file it came from (only a backup this made).
+// The file as it is now goes to the backup folder first, so whatever changed since (Claude may
+// have edited it after the save) can still be got back (박 부장 2026-12-19).
 async function undo({ backup } = {}) {
   const dir = BACKUP_DIR();
   const b = path.resolve(String(backup || ''));
   if (path.dirname(b) !== dir || b.endsWith('.json')) throw new HttpError(400, 'not an edit backup');
   let meta;
   try { meta = JSON.parse(await fsp.readFile(b + '.json', 'utf8')); } catch { throw new HttpError(404, 'that backup is gone'); }
-  const orig = await safePath(meta.original);
-  await fsp.copyFile(b, orig);
-  return { path: orig };
+  if (!(await fsp.stat(b).catch(() => null))) throw new HttpError(404, 'that backup is gone');
+  const orig = await safePath(meta.original, { mustExist: false });
+  const os = await fsp.stat(orig).catch(() => null);
+  if (os && !os.isFile()) throw new HttpError(409, 'not a file: ' + orig);
+  let current = null;
+  if (os && (await sha(orig)) !== (await sha(b))) current = await backUp(orig, 'undo');
+  if (os) await putInPlace(b, orig, current || b);
+  else await fsp.copyFile(b, orig); // the file was deleted meanwhile: it comes back
+  await prune();
+  return { path: orig, backup: current };
 }
 
-module.exports = { match, take, stemKey, edited, save, undo, pictures };
+// [이전 판]: the backups of one file, newest first; without a path, which files have any.
+async function versions({ path: p } = {}) {
+  const all = (await backups()).filter((b) => b.original);
+  if (!p) {
+    const files = {};
+    for (const b of all) files[b.original] = (files[b.original] || 0) + 1;
+    return { files };
+  }
+  const orig = await safePath(String(p), { mustExist: false });
+  return { path: orig, keep: BACKUP_PER_FILE, versions: all.filter((b) => b.original === orig).map(({ backup, at, size, why }) => ({ backup, at, size, why })) };
+}
+
+module.exports = { match, take, stemKey, edited, save, undo, versions, pictures, newPictures };

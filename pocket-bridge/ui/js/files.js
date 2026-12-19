@@ -25,6 +25,7 @@ async function openDir(p) {
       crumbs.append(' / ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); openDir(target); } }, seg));
     }
     fxShow(r); // the list, selection and menus: explorer.js
+    fxVersionsSoon(); // which files have [이전 판]
   } catch (e) { toast(tr('열기 실패') + ': ' + e.message); }
 }
 

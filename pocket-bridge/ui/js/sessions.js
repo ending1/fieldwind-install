@@ -33,7 +33,23 @@ async function resumeSession(id, quiet, cwd) {
     if (body.permissionMode === 'bypassPermissions' && (body.runAs || runAsNow()) === 'root') body.permissionMode = 'manual';
     const s = await api('POST', '/api/sessions', body);
     await connect(s.id);
+    noteKeptMode(s);
   } catch (e) { if (quiet) throw e; toast(tr('이어가기 실패') + ': ' + e.message); }
+}
+
+// The mode a reopened conversation had last time (server.js keptMode; the CLI's own --resume
+// would start in the default one): said when it is taken over; "skip all checks" and plan are
+// not taken over by themselves, the user is asked (이 대리 2026-12-19).
+async function noteKeptMode(s) {
+  const k = s && s.keptMode;
+  if (!k) return;
+  const old = modeInfo(k.mode).name;
+  if (k.applied) { toast(tr("지난번 권한 모드 '{mode}'(으)로 이어 갑니다", { mode: old })); return; }
+  if (k.mode === 'bypassPermissions' && runAsNow() === 'root') return;
+  const lines = [tr("이 대화의 지난번 권한: '{old}'. 지금 연 권한: '{now}'.", { old, now: modeInfo(s.permissionMode).name })];
+  if (k.mode === 'bypassPermissions') lines.push({ text: tr('모든 권한 허용은 하나도 묻지 않고 바로 실행합니다.'), warn: true });
+  const ok = await askSheet({ title: tr('지난번 권한 모드로 바꿀까요?'), lines, cancel: tr('지금 모드 그대로'), ok: tr("'{mode}'(으)로 바꾸기", { mode: old }), danger: k.mode === 'bypassPermissions' });
+  if (ok === true && state.sessionId === s.id) await applySetting({ permissionMode: k.mode });
 }
 
 function renameSheet(m, name) {

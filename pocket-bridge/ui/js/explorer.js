@@ -8,6 +8,7 @@ const fx = {
   sel: new Set(), selMode: false, // selected names
   clip: null, // { paths, move, from }
   view: null, // the sheet's content: () => nodes
+  versioned: {}, // files saved over from another app: path -> backups kept ([이전 판])
 };
 const FX_SORTS = [['name', '이름'], ['mtime', '수정한 날짜'], ['type', '유형'], ['size', '크기']];
 function fxPrefs() {
@@ -169,6 +170,7 @@ function fxItemMenu(e) {
     !isDir && !easyOn() ? (fx.cmpA && fx.cmpA !== full
       ? { label: tr("'{a}'와 비교", { a: baseName(fx.cmpA) }), sub: fxShort(fx.cmpA), fn: () => { const a = fx.cmpA; fx.cmpA = null; fxClearSel(); compareFiles(a, full); } }
       : { label: tr('비교할 파일로 고르기'), sub: tr('다른 파일을 길게 눌러 비교합니다 (운영본과 내 소스 등)'), fn: () => { fx.cmpA = full; fxClearSel(); toast(tr('비교할 다른 파일을 길게 눌러 "와 비교"를 고르세요')); } }) : null,
+    !isDir && fx.versioned[full] ? { label: tr('이전 판'), sub: tr('다른 앱에서 저장하기 전 판 {n}개. 골라서 되돌립니다', { n: fx.versioned[full] }), keep: true, fn: () => fxVersions(full) } : null,
     { label: tr('복제'), sub: tr('같은 폴더에 사본을 만듭니다'), fn: () => fxDuplicate([full]) },
     { label: tr('압축하기'), sub: tr('zip 파일로 묶습니다'), keep: true, fn: () => fxZip([full]) },
     /\.zip$/i.test(e.name) ? { label: tr('압축 풀기'), sub: tr('"{name}" 폴더에 풉니다', { name: fxFreeName(fxStem(e.name)) }), fn: () => fxUnzip(full) } : null,
@@ -567,6 +569,32 @@ function fxShare(paths) {
     h('div', { class: 'rename-box' }, input), skipBuild.el, skipGit.el,
     h('div', { class: 'sheet-btns' }, h('button', { class: 'btn', onclick: () => closeSheet() }, tr('취소')), h('button', { class: 'btn primary', onclick: go }, tr('공유')))];
   if (sheetKind === 'fx') renderSheet(); else openSheet('fx');
+}
+
+// [이전 판]: which files have backups from a save over them (lib/roundtrip.js), asked again when a
+// folder opens and after a save or a restore; the menu item shows only for those files.
+let fxVersionsTimer = null;
+function fxVersionsSoon() {
+  clearTimeout(fxVersionsTimer);
+  fxVersionsTimer = setTimeout(() => api('GET', '/api/roundtrip/versions').then((r) => { fx.versioned = r.files || {}; }).catch(() => {}), 300);
+}
+
+async function fxVersions(p) {
+  const name = baseName(p);
+  fx.view = () => [h('div', { class: 'sheet-title' }, tr('이전 판')), h('div', { class: 'sheet-note' }, tr('불러오는 중…'))];
+  if (sheetKind === 'fx') renderSheet(); else openSheet('fx');
+  let r;
+  try { r = await api('GET', '/api/roundtrip/versions?' + q({ path: p })); } catch (e) { toast(e.message); closeSheet(); return; }
+  const why = (w) => (w === 'undo' ? tr('되돌리기 전 판') : tr('다른 앱에서 저장하기 전 판'));
+  fx.view = () => [h('div', { class: 'sheet-title' }, h('span', { class: 'sess-menu-name' }, name), h('span', { class: 'muted' }, tr('이전 판'))),
+    h('div', { class: 'sheet-note' }, tr('누르면 그 판으로 되돌립니다. 지금 판도 여기에 남으니 다시 되돌릴 수 있습니다. 파일마다 최근 {n}개까지 둡니다.', { n: r.keep })),
+    ...(r.versions.length ? r.versions.map((v) => h('button', { class: 'opt-row', onclick: async () => {
+      const ok = await askSheet({ title: tr('이 판으로 되돌릴까요?'), lines: [name, new Date(v.at).toLocaleString() + ' · ' + why(v.why) + (v.size != null ? ' · ' + fxSize(v.size) : '')], cancel: tr('취소'), ok: tr('되돌리기') });
+      if (ok === true && await restoreVersion(v.backup, name)) await refreshDir();
+    } }, h('span', { class: 'check' }, ''), h('div', { class: 'grow' }, h('div', { class: 'main' }, new Date(v.at).toLocaleString() + ' (' + fmtAgo(v.at) + ')'),
+      h('div', { class: 'sub' }, why(v.why) + (v.size != null ? ' · ' + fxSize(v.size) : ''))))) : [h('div', { class: 'sheet-note' }, tr('이전 판이 없습니다'))]),
+    h('div', { class: 'sheet-btns' }, h('button', { class: 'btn primary', onclick: () => closeSheet() }, tr('닫기')))];
+  if (sheetKind === 'fx') renderSheet();
 }
 
 async function fxProps(p) {

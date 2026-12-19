@@ -1877,6 +1877,26 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "되돌렸습니다: {name}": "Undone: {name}",
  "다른 앱에서 이 파일을 고쳐 저장했습니다: {path}": "I edited and saved this file in another app: {path}",
  "고친 파일을 받지 못했습니다": "Could not receive the edited file",
- "{name}: 바뀐 내용이 없습니다(다른 앱에서 저장하지 않았습니다)": "{name}: no changes (not saved in the other app)"
+ "{name}: 바뀐 내용이 없습니다(다른 앱에서 저장하지 않았습니다)": "{name}: no changes (not saved in the other app)",
+ "저장하지 못했습니다. 원래 파일은 그대로입니다": "Could not save. The original file is unchanged",
+ "{name}이(가) 깨졌을 수 있습니다. 저장 직전 판이 백업에 있습니다.": "{name} may be damaged. The version from just before the save is in the backups.",
+ "되돌렸습니다: {name} (되돌리기 전 판도 [이전 판]에 남겼습니다)": "Restored: {name} (the version before the restore is kept in [Earlier versions] too)",
+ "서명·도장 같은 그림이 새로 들어가거나 바뀐 것 같습니다.": "A picture such as a signature or stamp seems to have been added or replaced.",
+ "이 파일은 서명·도장이 들어갔는지 확인하지 못했습니다. 저장 전에 직접 확인하세요.": "Could not check whether a signature or stamp was added to this file. Check it yourself before saving.",
+ "나중에도 파일 화면에서 이 파일을 길게 눌러 [이전 판]으로 되돌릴 수 있습니다.": "Later too, long-press this file in Files and choose [Earlier versions] to go back.",
+ "이전 판": "Earlier versions",
+ "다른 앱에서 저장하기 전 판 {n}개. 골라서 되돌립니다": "{n} versions from before saves in other apps. Pick one to go back to",
+ "되돌리기 전 판": "Before a restore",
+ "다른 앱에서 저장하기 전 판": "Before a save in another app",
+ "누르면 그 판으로 되돌립니다. 지금 판도 여기에 남으니 다시 되돌릴 수 있습니다. 파일마다 최근 {n}개까지 둡니다.": "Tap one to go back to it. The current version is kept here too, so you can go back again. Up to {n} recent versions are kept per file.",
+ "이 판으로 되돌릴까요?": "Go back to this version?",
+ "이전 판이 없습니다": "No earlier versions",
+ "지난번 권한 모드 '{mode}'(으)로 이어 갑니다": "Continuing in last time's permission mode '{mode}'",
+ "이 대화의 지난번 권한: '{old}'. 지금 연 권한: '{now}'.": "This conversation's permission last time: '{old}'. Opened now with: '{now}'.",
+ "모든 권한 허용은 하나도 묻지 않고 바로 실행합니다.": "Allow all runs everything without asking.",
+ "지난번 권한 모드로 바꿀까요?": "Switch to last time's permission mode?",
+ "지금 모드 그대로": "Keep the current mode",
+ "'{mode}'(으)로 바꾸기": "Switch to '{mode}'",
+ "백업 위치 복사": "Copy backup location"
 }/*END*/);
 translateStatic();

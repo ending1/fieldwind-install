@@ -58,7 +58,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.72.0';
+const VERSION = '0.73.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -976,9 +976,15 @@ async function handle(req, res) {
       if (b.worktree != null && b.worktree !== true && !(typeof b.worktree === 'string' && /^[\w.-]{1,40}$/.test(b.worktree))) throw new HttpError(400, 'worktree: true or a name (letters, digits, . _ -)');
       // A reopened conversation goes on in the mode it last had (what the app sends is its
       // default); as root, skipping all checks cannot be taken over, so the app's choice then.
-      const kept = b.resume ? convModes.get(b.resume) : null;
-      const s = new Session({ cwd, resume: b.resume, model: b.model, effort: b.effort, permissionMode: (kept && PERMISSION_MODES.has(kept) && kept) || b.permissionMode, previous: existing || null, runAs: b.runAs || (existing && existing.runAs), worktree: b.resume ? null : b.worktree });
+      // The CLI's own --resume starts in the default mode, so the page is told whenever the kept
+      // mode differs from what it asked for (이 대리 2026-12-19); "skip all checks" and plan are
+      // not taken over silently: the session opens in the asked mode and the page offers the old one.
+      let kept = b.resume ? convModes.get(b.resume) : null;
+      if (kept && (!PERMISSION_MODES.has(kept) || kept === b.permissionMode)) kept = null;
+      const askFirst = kept === 'bypassPermissions' || kept === 'plan';
+      const s = new Session({ cwd, resume: b.resume, model: b.model, effort: b.effort, permissionMode: (kept && !askFirst && kept) || b.permissionMode, previous: existing || null, runAs: b.runAs || (existing && existing.runAs), worktree: b.resume ? null : b.worktree });
       if (s.rootBypass && kept && b.permissionMode !== 'bypassPermissions') { s.permissionMode = b.permissionMode || CONFIG.permissionMode; s.rootBypass = false; }
+      if (kept) s.keptMode = { mode: kept, applied: s.permissionMode === kept, asked: b.permissionMode || null };
       if (s.rootBypass) throw new HttpError(400, 'skipping all permission checks needs the normal user, not root');
       // Snapshot the earlier turns before the CLI starts appending new ones, so
       // history and live events never overlap.
@@ -993,7 +999,7 @@ async function handle(req, res) {
       s.start();
       saveLive();
       log('session', s.id, s.resumed ? 'resumed' : 'started', 'in', cwd);
-      return sendJson(res, 201, s.summary());
+      return sendJson(res, 201, { ...s.summary(), keptMode: s.keptMode || null });
     }
 
     const s = getSession(parts[2]);
@@ -1098,6 +1104,7 @@ async function handle(req, res) {
   if (method === 'POST' && url.pathname === '/api/roundtrip/edited') return sendJson(res, 200, await RoundTrip.edited(await readJson(req)));
   if (method === 'POST' && url.pathname === '/api/roundtrip/save') return sendJson(res, 200, await RoundTrip.save(await readJson(req)));
   if (method === 'POST' && url.pathname === '/api/roundtrip/undo') return sendJson(res, 200, await RoundTrip.undo(await readJson(req)));
+  if (method === 'GET' && url.pathname === '/api/roundtrip/versions') return sendJson(res, 200, await RoundTrip.versions({ path: url.searchParams.get('path') || undefined }));
   if (method === 'GET' && url.pathname === '/api/claude-made/recent') return sendJson(res, 200, { files: Made.recent(Number(url.searchParams.get('limit')) || 100).filter((f) => inRoots(f.path)) });
   if (method === 'POST' && url.pathname === '/api/view') return sendJson(res, 200, await View.viewUrl((await readJson(req)).path));
   // Claude Code's own files for /memory, /permissions, /hooks, /agents (opened in the editor).
