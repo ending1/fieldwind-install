@@ -216,6 +216,60 @@ async function roundTripCheck(payload) {
   return true;
 }
 
+// A file opened with [다른 앱에서 열기] and saved there (the app found its copy changed and put
+// it in the inbox): save it over the original (the old one backed up, [되돌리기]), keep it
+// beside as _수정본, or not at all. 김 과장 (2026-12-19): ask, do not overwrite silently; warn
+// once more for a signed document; say so when nothing was saved.
+async function editedBack(p) {
+  let r;
+  try { r = await api('POST', '/api/roundtrip/edited', { incoming: p.incoming, original: p.original, known: p.known || [] }); }
+  catch (e) { toast(tr('고친 파일을 확인하지 못했습니다') + ': ' + e.message); return; }
+  const name = r.original.split('/').pop();
+  if (r.same) { toast(tr('{name}: 원래 파일과 같습니다', { name })); return; }
+  const lines = [tr('{name}을(를) 다른 앱에서 고쳐 저장했습니다.', { name }), fxShort(r.folder)];
+  if (r.gone) lines.push({ text: tr('원래 파일이 없어졌습니다. 그 폴더에 "_수정본"으로 둡니다.'), warn: true });
+  if (r.changed) lines.push({ text: tr('그 사이 원래 파일도 바뀌었습니다(Claude가 고쳤을 수 있음). 덮어쓰면 그 내용이 사라집니다.'), warn: true });
+  if (r.signed) lines.push({ text: tr('서명·도장 같은 그림이 새로 들어간 것 같습니다.'), warn: true });
+  if (!r.gone) lines.push(tr('원래 파일에 저장해도 옛 파일은 백업해 두어 [되돌리기]로 되돌릴 수 있습니다.'));
+  const ans = await askSheet({
+    title: tr('고친 내용을 저장할까요?'), lines,
+    cancel: tr('저장 안 함'), alt: r.gone ? null : tr('"_수정본"으로 따로'), ok: r.gone ? tr('"_수정본"으로 저장') : tr('원래 파일에 저장'),
+  });
+  if (ans === false) { toast(tr('저장하지 않았습니다. 받은 파일은 받은 파일 폴더에 있습니다')); return; }
+  let how = ans === true && !r.gone ? 'replace' : 'copy';
+  if (how === 'replace' && r.signed) {
+    const sure = await askSheet({ title: tr('서명된 문서로 덮어쓸까요?'), lines: [tr('{name}을(를) 서명·도장이 들어간 새 판으로 바꿉니다. 옛 파일은 백업에 남습니다.', { name })], cancel: tr('"_수정본"으로 따로'), ok: tr('덮어쓰기'), danger: true });
+    if (sure !== true) how = 'copy';
+  }
+  let saved;
+  const body = { incoming: r.incoming, original: r.original, how, known: p.known || [] };
+  try { saved = await api('POST', '/api/roundtrip/save', body); }
+  catch (e) {
+    if (!(e.body && e.body.changed)) { toast(tr('저장하지 못했습니다') + ': ' + e.message); return; }
+    const force = await askSheet({ title: tr('원래 파일이 그 사이 바뀌었습니다'), lines: [tr('덮어쓰면 그 사이 바뀐 내용이 사라집니다(백업에는 남습니다).')], cancel: tr('"_수정본"으로 따로'), ok: tr('그래도 덮어쓰기'), danger: true });
+    try { saved = await api('POST', '/api/roundtrip/save', { ...body, how: force === true ? 'replace' : 'copy', force: force === true }); }
+    catch (e2) { toast(tr('저장하지 못했습니다') + ': ' + e2.message); return; }
+  }
+  const conv = r.conv;
+  const next = await askSheet({
+    title: saved.how === 'replace' ? tr('원래 파일에 저장했습니다') : tr('"_수정본"으로 저장했습니다'),
+    lines: [fxShort(saved.path), conv ? tr('그 파일이 있는 폴더의 대화: {w} · {ago}', { w: (conv.name || tr('(이름 없음)')).slice(0, 60), ago: fmtAgo(conv.mtime) }) : null],
+    cancel: tr('닫기'), alt: saved.how === 'replace' ? tr('되돌리기') : null, ok: conv ? tr('그 대화에서 이어 하기') : tr('확인'),
+  });
+  if (next === 'alt') {
+    try { await api('POST', '/api/roundtrip/undo', { backup: saved.backup }); toast(tr('되돌렸습니다: {name}', { name })); }
+    catch (e) { toast(tr('되돌리지 못했습니다') + ': ' + e.message); }
+    return;
+  }
+  if (next !== true || !conv) return;
+  if (conv.id !== state.sessionId) await resumeSession(conv.id, false, conv.cwd);
+  const i = $('#input');
+  i.value = [tr('다른 앱에서 이 파일을 고쳐 저장했습니다: {path}', { path: saved.path }),
+    tr('무엇이 바뀌었는지(서명·도장·고친 곳) 짧게 알려 주고, 이 파일로 다음에 할 일(PDF 만들기, 보내기 등)을 물어봐 줘.')].join('\n\n');
+  autosize(); i.focus();
+  toast(tr('보내기(➤)를 누르면 Claude가 이어서 합니다'));
+}
+
 async function easyStart(c) {
   const base = (state.info && state.info.defaultCwd) || currentCwd();
   const d = new Date(); const stamp = String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(d.getHours()).padStart(2, '0') + String(d.getMinutes()).padStart(2, '0');

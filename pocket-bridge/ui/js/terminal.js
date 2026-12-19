@@ -19,6 +19,16 @@ window.pocketOnShared = function (payload) {
   sharedDefault(payload);
 };
 
+// Called by the Android app back from [다른 앱에서 열기]: the copy it handed out was saved there
+// (uploaded to the inbox: incoming), or not (nothing: none).
+window.pocketOnEdited = function (p) {
+  const inbox = state.info && state.info.inbox;
+  if (inbox && inbox !== '/root/pocket-inbox' && p.incoming && p.incoming.startsWith('/root/pocket-inbox/')) p.incoming = inbox + p.incoming.slice('/root/pocket-inbox'.length);
+  if (p.failed) { toast(tr('고친 파일을 받지 못했습니다') + ': ' + p.failed); return; }
+  if (p.none) { toast(tr('{name}: 바뀐 내용이 없습니다(다른 앱에서 저장하지 않았습니다)', { name: p.name || '' })); return; }
+  editedBack(p);
+};
+
 function sharedDefault(payload) {
   // office work: a document shared from KakaoTalk or mail starts in its own 문서/ folder with the
   // office rules (copies, formats, no personal data out), unless a 문서/ session is open already

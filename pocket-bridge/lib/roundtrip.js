@@ -5,6 +5,7 @@
 // with the new version beside the old one (never over it).
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -76,6 +77,10 @@ async function take({ incoming, original } = {}) {
   const src = await safePath(String(incoming || ''));
   const orig = await safePath(String(original || ''));
   if (!Made.isMade(orig).made) throw new HttpError(400, 'original is not a file Claude made');
+  return besideCopy(src, orig);
+}
+
+async function besideCopy(src, orig) {
   const st = await fsp.stat(src).catch(() => null);
   if (!st || !st.isFile()) throw new HttpError(404, 'the returned file is gone');
   const dir = path.dirname(orig);
@@ -92,4 +97,85 @@ async function take({ incoming, original } = {}) {
   return { path: dest, original: orig };
 }
 
-module.exports = { match, take, stemKey };
+// ---------------------------------------------------------------- edited in place
+// [다른 앱에서 열기] hands the other app a copy it may write. Back in FieldWind the app sees the
+// copy changed, puts it in the inbox and asks: save over the file it came from (the old one kept
+// in a backup, [되돌리기]), keep it beside as _수정본, or drop it.
+
+const BACKUP_DIR = () => path.join(CONFIG.stateDir, 'edit-backup');
+const BACKUP_KEEP = 30;
+const sha = async (p) => crypto.createHash('sha256').update(await fsp.readFile(p)).digest('hex');
+const stamp = () => { const d = new Date(); const q = (n, w = 2) => String(n).padStart(w, '0'); return `${d.getFullYear()}${q(d.getMonth() + 1)}${q(d.getDate())}-${q(d.getHours())}${q(d.getMinutes())}${q(d.getSeconds())}-${q(d.getMilliseconds(), 3)}`; };
+
+// Pictures inside an office file (zip formats): a signature or stamp put in by hand shows up as
+// one more picture. Old .hwp (not a zip) and anything unreadable: null (unknown).
+async function pictures(p) {
+  if (!/\.(hwpx|docx|xlsx|pptx|odt|ods|odp)$/i.test(cleanName(p))) return null;
+  try {
+    const { zipList } = require('./zip');
+    const z = await zipList(p);
+    return z.entries.filter((e) => !e.dir && /(^|\/)(BinData|media|Pictures)\//i.test(e.name)).length;
+  } catch { return null; }
+}
+
+// What the question needs: is the original as it was when opened (else saving over it would lose
+// what changed there since), did a picture come in (a signature), and the conversation to go on in.
+async function edited({ incoming, original, known } = {}) {
+  const src = await safePath(String(incoming || ''));
+  const orig = await safePath(String(original || ''), { mustExist: false });
+  const [ss, os] = await Promise.all([fsp.stat(src).catch(() => null), fsp.stat(orig).catch(() => null)]);
+  if (!ss || !ss.isFile()) throw new HttpError(404, 'the edited copy is gone');
+  const now = os && os.isFile() ? await sha(orig) : null;
+  const newHash = await sha(src);
+  const [pa, pb] = await Promise.all([os ? pictures(orig) : null, pictures(src)]);
+  const folder = path.dirname(orig);
+  let conv = null;
+  const history = await require('./history').listHistory(null, 200).catch(() => []);
+  const c = history.filter((s) => s.cwd && (folder === s.cwd || folder.startsWith(s.cwd.replace(/\/$/, '') + '/')))
+    .sort((a, b) => (b.cwd.length - a.cwd.length) || (b.mtime - a.mtime))[0];
+  if (c) conv = { id: c.id, cwd: c.cwd, name: convNames.get(c.id) || c.name || null, mtime: c.mtime, live: c.live };
+  return {
+    incoming: src, original: orig, folder, conv,
+    gone: !now, same: now === newHash,
+    changed: !!now && Array.isArray(known) && known.length > 0 && !known.includes(now),
+    pictures: { before: pa, after: pb }, signed: pa != null && pb != null && pb > pa,
+    made: !!Made.isMade(orig).made,
+  };
+}
+
+// how: "replace" (old one to the backup folder first) or "copy" (beside, as _수정본).
+// A replace is refused when the original changed since it was opened, unless force.
+async function save({ incoming, original, how, known, force } = {}) {
+  const src = await safePath(String(incoming || ''));
+  const orig = await safePath(String(original || ''));
+  if (how === 'copy') return { ...(await besideCopy(src, orig)), how: 'copy' };
+  if (how !== 'replace') throw new HttpError(400, 'how: replace or copy');
+  const os = await fsp.stat(orig).catch(() => null);
+  if (!os || !os.isFile()) throw new HttpError(404, 'the original is gone', { gone: true });
+  const now = await sha(orig);
+  if (!force && Array.isArray(known) && known.length && !known.includes(now)) throw new HttpError(409, 'the original changed since it was opened', { changed: true });
+  const dir = BACKUP_DIR();
+  await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+  const backup = path.join(dir, `${stamp()}-${path.basename(orig)}`);
+  await fsp.copyFile(orig, backup, fs.constants.COPYFILE_EXCL);
+  await fsp.writeFile(backup + '.json', JSON.stringify({ original: orig, at: Date.now() }));
+  await fsp.copyFile(src, orig); // in place: the file keeps its name, folder and mode
+  // only the newest backups are kept
+  const all = (await fsp.readdir(dir)).filter((n) => !n.endsWith('.json')).sort();
+  for (const n of all.slice(0, Math.max(0, all.length - BACKUP_KEEP))) { await fsp.rm(path.join(dir, n), { force: true }); await fsp.rm(path.join(dir, n + '.json'), { force: true }); }
+  return { how: 'replace', path: orig, backup };
+}
+
+// [되돌리기]: the backup back over the original it came from (only a backup this made).
+async function undo({ backup } = {}) {
+  const dir = BACKUP_DIR();
+  const b = path.resolve(String(backup || ''));
+  if (path.dirname(b) !== dir || b.endsWith('.json')) throw new HttpError(400, 'not an edit backup');
+  let meta;
+  try { meta = JSON.parse(await fsp.readFile(b + '.json', 'utf8')); } catch { throw new HttpError(404, 'that backup is gone'); }
+  const orig = await safePath(meta.original);
+  await fsp.copyFile(b, orig);
+  return { path: orig };
+}
+
+module.exports = { match, take, stemKey, edited, save, undo, pictures };
