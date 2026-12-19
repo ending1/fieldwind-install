@@ -1,10 +1,10 @@
 {
   "format": 2,
-  "bridge": "0.70.0",
+  "bridge": "0.70.1",
   "dir": "pocket-bridge",
   "app": { "versionCode": 33, "versionName": "0.15.2", "file": "FieldWind.apk", "sha256": "c170aa19fdb078d85d3a0a0542757fe526d7526c81fedf2f785e6069e54b503d" },
   "files": {
-    "server.js": "b0707bdd1a47400ffb5c17a8711f8b013a654c9e09efa6e6e24b230fb8e1099e",
+    "server.js": "222e09d4c5ee99ef10cc93fc674a3fab726be8a8d9103aad647e724cc005afa6",
     "ctl.js": "4a113939eb7eaf2efc270a33b609335f7bf8a098e3f5d2e2fcf0d73663e5dc0d",
     "pocket-bridge.sh": "8d0171f0789863677c163cc1c499905d16612a546529762eb60db115a276f6d5",
     "lib/account.js": "12a074f38ab05bac37bc35da1602494d9034cd4f0af953a43c17db93cc942884",
@@ -37,7 +37,7 @@
     "lib/pcwatch.js": "7e52f277748814132279c57f547ad60f9b3825b8b6fcce02cd4763f2115e65d3",
     "lib/remote.js": "2da49cb0be45eb6d0705dae522e87547cedc2915afb6d45fb5244108382f80af",
     "lib/risk.js": "826a73428b92db1cc2e22590555d78beb8bee5bd4e039d5a1e156452469fd361",
-    "lib/roundtrip.js": "ff4682a62d2a9478483e0906d3733847ada1b29a23c9fb76f782174f2deae083",
+    "lib/roundtrip.js": "47ca2604b252ba70a107cdb770d79aad6bc618dbb8be99967a9642eed99b2fd1",
     "lib/sql-drivers.js": "b21b4870b5a476e3c148f137be02bb54ae1906356d9bcf39d319d4252ce66676",
     "lib/sql-jdbc.js": "3c9e19aa24361af99e9dc96846112afd3e528490280c7a029a7446f93bbab5cb",
     "lib/sql.js": "af28742ad35cd09a5db2c38ea569259dae3c5f1ea7fb1f8e28c3581fedc4448b",

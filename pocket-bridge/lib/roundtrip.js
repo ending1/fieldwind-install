@@ -13,13 +13,16 @@ const Made = require('./made');
 
 // Marks other apps and Android add to a name, taken off the end one by one:
 // "(1)", " (2)", " - 복사본", "_copy", "-1" after a copy mark ... and our own "_수정본", "_수정본2".
+// "_1": what an app such as 덜누름워크 adds when it saves elsewhere (a made file of that exact
+// name ending in _1 is rare, and the user still answers the question).
 const MARKS = [
-  /\s*\(\d{1,3}\)$/, /\s*\[\d{1,3}\]$/,
+  /\s*\(\d{1,3}\)$/, /\s*\[\d{1,3}\]$/, /_\d{1,2}$/,
   /\s*-\s*(복사본|사본|copy)(\s*\(?\d{1,3}\)?)?$/i, /[_ ](복사본|사본|copy)\d{0,3}$/i,
   /_수정본\d{0,3}$/, /[_ ](수정|서명|날인|최종|final|signed|edited)\d{0,3}$/i,
 ];
 function stemKey(name) {
-  let s = name.normalize('NFC');
+  // the app's inbox puts the time in front: "20261219-105024-150-1-답신_작성_1.hwpx"
+  let s = name.normalize('NFC').replace(/^\d{8}-\d{6}(-\d{3})?(-\d{1,3})?-/, '');
   const dot = s.lastIndexOf('.');
   if (dot > 0) s = s.slice(0, dot);
   for (let changed = true; changed;) {
