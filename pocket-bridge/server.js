@@ -58,7 +58,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.74.1';
+const VERSION = '0.74.2';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1021,7 +1021,9 @@ async function handle(req, res) {
       res.write('retry: 2000\n\n');
       for (const e of s.events) if (e.seq > since) res.write(e.frame);
       s.clients.add(res);
-      const hb = setInterval(() => res.write(': ping\n\n'), 15000);
+      // a named event, not a comment: the page sees it and knows the stream is alive (a stream
+      // gone quiet while the app was away showed nothing new until the conversation was reopened)
+      const hb = setInterval(() => res.write('event: ping\ndata: 1\n\n'), 15000);
       req.on('close', () => { clearInterval(hb); s.clients.delete(res); });
       return;
     }

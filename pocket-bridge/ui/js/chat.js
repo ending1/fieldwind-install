@@ -746,7 +746,10 @@ async function openStream(id) {
     if (state.reconnectNoted) { sys(tr('다시 연결됨')); state.reconnectNoted = false; }
     if (back) checkBridgeVersion();
   };
+  state.streamAlive = Date.now();
+  es.addEventListener('ping', () => { state.streamAlive = Date.now(); });
   es.onmessage = (ev) => {
+    state.streamAlive = Date.now();
     try {
       const e = JSON.parse(ev.data);
       if (e.seq <= state.lastSeq) return;
@@ -764,6 +767,20 @@ async function openStream(id) {
   };
   state.es = es;
 }
+
+// A stream can die without an error (the app in the background, Android cutting its network):
+// the bridge sends a ping every 15 s, so 40 s of nothing means it is gone; open it again from the
+// last event seen. Coming back to the app checks at once. (2026-12-19: a turn Claude started on
+// its own, after a background job, showed only when the conversation was opened again.)
+function streamStale(ms) { return state.es && state.sessionId && Date.now() - (state.streamAlive || 0) > ms; }
+function reopenStream() {
+  const es = state.es; state.es = null; try { es.close(); } catch { /* closed */ }
+  clearTimeout(state.reconnectTimer); state.streamDropped = true;
+  openStream(state.sessionId);
+}
+// (not only while visible: the app's page has been seen saying "hidden" while on screen)
+setInterval(() => { if (streamStale(40000)) reopenStream(); }, 5000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && streamStale(20000)) reopenStream(); });
 
 let sending = false;
 async function send() {
