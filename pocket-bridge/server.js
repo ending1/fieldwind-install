@@ -58,7 +58,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.74.2';
+const VERSION = '0.74.3';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1019,6 +1019,9 @@ async function handle(req, res) {
       const since = Number(url.searchParams.get('since') || req.headers['last-event-id'] || 0);
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
       res.write('retry: 2000\n\n');
+      // the page was away so long that events after its last one were already dropped: say so
+      const first = s.events.length ? s.events[0].seq : s.seq + 1;
+      if (since > 0 && first > since + 1) res.write(`event: gap\ndata: ${JSON.stringify({ missed: first - since - 1 })}\n\n`);
       for (const e of s.events) if (e.seq > since) res.write(e.frame);
       s.clients.add(res);
       // a named event, not a comment: the page sees it and knows the stream is alive (a stream

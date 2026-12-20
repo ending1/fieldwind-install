@@ -1934,6 +1934,17 @@ Object.assign(I18N_EN, /*BEGIN*/{
  "대화 기록이 아직 없습니다": "No conversations yet",
  "PC에서 claude로 한 번 대화하면 여기에 보입니다.": "They show here after one conversation with claude on the PC.",
  "대화 기록 {n}개": "{n} conversations",
- "대화 목록으로": "Back to conversations"
+ "대화 목록으로": "Back to conversations",
+ "오래 떨어져 있던 사이의 진행 내용 일부({n}개)는 화면에 다시 받지 못했습니다. 무엇을 했는지는 Claude에게 물어보세요.": "Some progress from while you were away ({n} items) could not be fetched again. Ask Claude what it did.",
+ "원래 파일이 없어졌습니다. 그 폴더에 사본(이름 끝 \"_수정본\")으로 둡니다.": "The original file is gone. A copy (name ending in \"_수정본\") goes in that folder.",
+ "손(펜)으로 그린 서명은 알아채지 못합니다. 펜으로 서명했다면 저장 전에 직접 확인하세요.": "A signature drawn by hand (pen) is not detected. If you signed with a pen, check it yourself before saving.",
+ "사본으로 따로 저장": "Save as a copy",
+ "사본으로 저장": "Save as a copy",
+ "저장하지 않았습니다. 고친 파일은 첫 화면의 [📥 받은 파일]에 있습니다": "Not saved. The edited file is under [📥 Received files] on the start screen",
+ "저장하지 않았습니다. 고친 파일은 받은 파일 폴더(pocket-inbox)에 있습니다": "Not saved. The edited file is in the received files folder (pocket-inbox)",
+ "사본으로 따로 저장했습니다": "Saved as a copy",
+ "다음에 켤 때부터 작업이 빨라집니다. 켤 때 Termux 화면이 1~2초 보였다가 돌아옵니다. 돌아오지 않으면 최근 앱 목록에서 FieldWind를 누르세요.": "From the next start, work runs faster. Termux shows for 1-2 s at start, then you are back. If not, tap FieldWind in the recent apps.",
+ "다음에 켤 때부터 Termux 화면 없이 조용히 켭니다(작업은 조금 느려집니다).": "From the next start, it starts quietly without Termux showing (work is a little slower).",
+ "빠르게 실행": "Run fast"
 }/*END*/);
 translateStatic();

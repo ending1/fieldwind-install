@@ -227,7 +227,7 @@ function saveFailed(e, name, orig) {
   const lines = known
     ? [{ text: tr('{name}이(가) 깨졌을 수 있습니다.', { name }), warn: true }, tr('파일 화면에서 이 파일을 길게 눌러 [이전 판]에서 저장 직전 판으로 되돌리세요.')]
     : [tr('브리지의 답을 받지 못해, {name}이(가) 바뀌었는지 알 수 없습니다.', { name }), tr('[이전 판]에서 저장 직전 판을 확인할 수 있습니다.')];
-  lines.push(tr('자세히: {msg}', { msg: e.message }));
+  lines.push({ text: tr('자세히: {msg}', { msg: e.message }), small: true }); // for whoever helps; small and grey (정 주임)
   askSheet({ title: known ? tr('저장하지 못했습니다') : tr('저장됐는지 알 수 없습니다'), lines, cancel: tr('닫기'), ok: orig ? tr('[이전 판] 열기') : tr('확인') })
     .then((go) => { if (go && orig) fxVersions(orig); });
 }
@@ -253,34 +253,40 @@ async function editedBack(p) {
   const name = r.original.split('/').pop();
   if (r.same) { toast(tr('{name}: 바뀐 내용이 없습니다 (원래 파일과 같습니다)', { name })); return; }
   const lines = [tr('{name}을(를) 다른 앱에서 고쳐 저장했습니다.', { name }), fxShort(r.folder)];
-  if (r.gone) lines.push({ text: tr('원래 파일이 없어졌습니다. 그 폴더에 "_수정본"으로 둡니다.'), warn: true });
+  // "사본으로 따로 저장", not "_수정본" (정 주임: computer words); the copy's name still ends in _수정본
+  if (r.gone) lines.push({ text: tr('원래 파일이 없어졌습니다. 그 폴더에 사본(이름 끝 "_수정본")으로 둡니다.'), warn: true });
   if (r.changed) lines.push({ text: tr('그 사이 원래 파일도 바뀌었습니다(Claude가 고쳤을 수 있음). 덮어쓰면 그 내용이 사라집니다.'), warn: true });
   if (r.signed) lines.push({ text: tr('서명·도장 같은 그림이 새로 들어가거나 바뀐 것 같습니다.'), warn: true });
   else if (r.unchecked) lines.push(tr('이 파일은 서명·도장이 들어갔는지 확인하지 못했습니다. 저장 전에 직접 확인하세요.'));
+  // a pen-drawn signature is strokes, not a picture: no warning comes for it (김 과장 0.74.2)
+  else if (/\.(hwpx?|docx?|xlsx?|pptx?|odt|pdf)$/i.test(name)) lines.push(tr('손(펜)으로 그린 서명은 알아채지 못합니다. 펜으로 서명했다면 저장 전에 직접 확인하세요.'));
   if (!r.gone) lines.push(tr('원래 파일에 저장해도 옛 파일은 백업해 두어, 나중에 파일을 길게 눌러 [이전 판]에서 되돌릴 수 있습니다.'));
   const ans = await askSheet({
     title: tr('고친 내용을 저장할까요?'), lines,
-    cancel: tr('저장 안 함'), alt: r.gone ? null : tr('"_수정본"으로 따로'), ok: r.gone ? tr('"_수정본"으로 저장') : tr('원래 파일에 저장'),
+    cancel: tr('저장 안 함'), alt: r.gone ? null : tr('사본으로 따로 저장'), ok: r.gone ? tr('사본으로 저장') : tr('원래 파일에 저장'),
   });
-  if (ans === false) { toast(tr('저장하지 않았습니다. 받은 파일은 받은 파일 폴더에 있습니다')); return; }
+  // where to find it (정 주임): the office start screen has a button for that folder
+  if (ans === false) { toast(officeOn() ? tr('저장하지 않았습니다. 고친 파일은 첫 화면의 [📥 받은 파일]에 있습니다') : tr('저장하지 않았습니다. 고친 파일은 받은 파일 폴더(pocket-inbox)에 있습니다'), 6000); return; }
   let how = ans === true && !r.gone ? 'replace' : 'copy';
   if (how === 'replace' && r.signed) {
-    const sure = await askSheet({ title: tr('서명된 문서로 덮어쓸까요?'), lines: [tr('{name}을(를) 서명·도장이 들어간 새 판으로 바꿉니다. 옛 파일은 백업에 남습니다.', { name })], cancel: tr('"_수정본"으로 따로'), ok: tr('덮어쓰기'), danger: true });
+    const sure = await askSheet({ title: tr('서명된 문서로 덮어쓸까요?'), lines: [tr('{name}을(를) 서명·도장이 들어간 새 판으로 바꿉니다. 옛 파일은 백업에 남습니다.', { name })], cancel: tr('사본으로 따로 저장'), ok: tr('덮어쓰기'), danger: true });
     if (sure !== true) how = 'copy';
   }
   let saved;
-  const body = { incoming: r.incoming, original: r.original, how, known: p.known || [] };
+  // the sheet above already said the original changed meanwhile: choosing to save over it is the
+  // answer, not asked again (정 주임: the same question twice)
+  const body = { incoming: r.incoming, original: r.original, how, known: p.known || [], force: how === 'replace' && Boolean(r.changed) };
   try { saved = await api('POST', '/api/roundtrip/save', body); }
   catch (e) {
     if (!(e.body && e.body.changed)) { saveFailed(e, name, r.original); return; }
-    const force = await askSheet({ title: tr('원래 파일이 그 사이 바뀌었습니다'), lines: [tr('덮어쓰면 그 사이 바뀐 내용이 사라집니다(백업에는 남습니다).')], cancel: tr('"_수정본"으로 따로'), ok: tr('그래도 덮어쓰기'), danger: true });
+    const force = await askSheet({ title: tr('원래 파일이 그 사이 바뀌었습니다'), lines: [tr('덮어쓰면 그 사이 바뀐 내용이 사라집니다(백업에는 남습니다).')], cancel: tr('사본으로 따로 저장'), ok: tr('그래도 덮어쓰기'), danger: true });
     try { saved = await api('POST', '/api/roundtrip/save', { ...body, how: force === true ? 'replace' : 'copy', force: force === true }); }
     catch (e2) { saveFailed(e2, name, r.original); return; }
   }
   if (saved.how === 'replace') fxVersionsSoon();
   const conv = r.conv;
   const next = await askSheet({
-    title: saved.how === 'replace' ? tr('원래 파일에 저장했습니다') : tr('"_수정본"으로 저장했습니다'),
+    title: saved.how === 'replace' ? tr('원래 파일에 저장했습니다') : tr('사본으로 따로 저장했습니다'),
     lines: [fxShort(saved.path), conv ? tr('그 파일이 있는 폴더의 대화: {w} · {ago}', { w: (conv.name || tr('(이름 없음)')).slice(0, 60), ago: fmtAgo(conv.mtime) }) : null,
       saved.how === 'replace' ? tr('나중에도 파일 화면에서 이 파일을 길게 눌러 [이전 판]으로 되돌릴 수 있습니다.') : null],
     cancel: tr('닫기'), alt: saved.how === 'replace' ? tr('되돌리기') : null, ok: conv ? tr('그 대화에서 이어 하기') : tr('확인'),

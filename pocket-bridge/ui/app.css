@@ -542,6 +542,7 @@ body.wide .sym-row:hover { background: var(--panel2); }
 .ask-title { font-size: 18px; }
 .ask-line { font-size: 17px; line-height: 1.55; color: var(--fg, inherit); margin: 8px 0; overflow-wrap: anywhere; }
 .ask-line.warn { font-weight: 700; color: var(--warn); }
+.ask-line.small { font-size: 12px; color: var(--muted); }
 .ask-btns .btn { font-size: 17px; padding: 12px 18px; }
 .easy-hide { display: none !important; }
 .easy-only { display: none; } .easy-only.easy-show { display: inline-flex; }

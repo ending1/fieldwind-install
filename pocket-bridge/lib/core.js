@@ -24,7 +24,7 @@ const CONFIG = {
   maxUploadBytes: 25 * 1024 * 1024,
   // Shared files and chat attachments land here (the Android app uses /root/pocket-inbox).
   inbox: process.env.POCKET_INBOX || path.join(os.homedir(), 'pocket-inbox'),
-  maxEvents: 3000,
+  maxEvents: Number(process.env.POCKET_MAX_EVENTS) || 3000, // (a test makes it small)
   maxEventBytes: 8 * 1024 * 1024, // replay buffer per session
   maxClientBacklog: 4 * 1024 * 1024, // drop an SSE client that falls this far behind
   maxLiveSessions: Number(process.env.POCKET_MAX_SESSIONS) || 4,

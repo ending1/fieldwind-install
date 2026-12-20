@@ -92,8 +92,9 @@ $('#btn-browser').hidden = !(NATIVE && NATIVE.openBrowser);
 $('#btn-browser').onclick = () => { closeOverlays(); NATIVE.openBrowser('', ''); };
 $('#btn-bigcores').onclick = () => {
   const on = !NATIVE.bigCores(); NATIVE.setBigCores(on); renderBigCores();
-  toast(on ? tr('다음에 브리지를 켤 때부터 큰 코어를 씁니다. Termux 화면이 1~2초 보였다가 돌아옵니다. 지금 바꾸려면 브리지를 다시 시작하세요.')
-    : tr('다음에 브리지를 켤 때부터 작은 코어로 조용히 켭니다.'));
+  // plain words for 정 주임 (0.74.2: "큰 코어", "브리지"), and what to do if Termux stays on screen
+  toast(on ? tr('다음에 켤 때부터 작업이 빨라집니다. 켤 때 Termux 화면이 1~2초 보였다가 돌아옵니다. 돌아오지 않으면 최근 앱 목록에서 FieldWind를 누르세요.')
+    : tr('다음에 켤 때부터 Termux 화면 없이 조용히 켭니다(작업은 조금 느려집니다).'), 6000);
 };
 $('#btn-keepon').onclick = () => {
   keepOn.enabled = !keepOn.enabled;

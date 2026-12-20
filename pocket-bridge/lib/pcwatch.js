@@ -226,9 +226,12 @@ tmux list-panes -t ${shq(name)} -F '@@P<:>#{pane_id}'`, 60000);
 // the claude command in a plain ssh command and in the login shell (nvm, asdf, ~/.local/bin are
 // set up there; a takeover starts it that way), its version, tmux (and a server running), and
 // the CLI's transcripts folder. The page turns these into lines with what to do.
+// The login shell runs the PC's rc files (.bashrc, .zshrc, config.fish), as a takeover does; the
+// part it runs has no "$(…)", which fish before 3.4 does not read (이 대리 0.74.2).
+const LOGIN_PROBE = "printf '@@CL<:>'; command -v claude; printf '\\n@@CV<:>'; claude --version 2>/dev/null | head -n 1; printf '\\n'";
 async function check({ host, dir } = {}) {
   const D = claudeDirSh(dir);
-  const inner = 'printf "@@CL<:>%s\\n" "$(command -v claude)"; printf "@@CV<:>%s\\n" "$(claude --version 2>/dev/null | head -n 1)"';
+  const inner = LOGIN_PROBE;
   const t0 = Date.now();
   let r;
   try {
@@ -350,4 +353,4 @@ async function screen({ host, pane, lines = 40 } = {}) {
   return { text, ...readMenu(i >= 0 ? r.out.slice(i + 5) : r.out) };
 }
 
-module.exports = { sessions, watch, poll, unwatch, panes, type, key, screen, takeOver, check, KEYS, _watches: WATCHES, _readMenu: readMenu };
+module.exports = { sessions, watch, poll, unwatch, panes, type, key, screen, takeOver, check, KEYS, _LOGIN_PROBE: LOGIN_PROBE, _watches: WATCHES, _readMenu: readMenu };

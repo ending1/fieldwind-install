@@ -175,15 +175,20 @@ async function putInPlace(from, orig, backup, io = fsp) {
 }
 
 // Hidden temp files of this file left by a bridge that died while saving (박 부장 2026-12-19):
-// another process's, or this one's older than a minute, are removed.
+// only a dead process's are removed. A live one may still be writing on slow storage (another
+// bridge, e.g. the preview), so it is left alone whatever its age (박 부장 0.74.2); this bridge's own
+// are left for an hour (its saves do not take that long).
 async function dropLeftTemps(dir, base) {
   for (const n of await fsp.readdir(dir).catch(() => [])) {
     const m = TMP_RE.exec(n);
     if (!m || m[1] !== base) continue;
     const pid = Number(m[2]);
-    let alive = pid === process.pid;
-    if (!alive) try { process.kill(pid, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; }
-    if (alive && Date.now() - Number(m[3]) < 60000) continue;
+    if (pid === process.pid) { if (Date.now() - Number(m[3]) < 3600000) continue; }
+    else {
+      let alive = false;
+      try { process.kill(pid, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; }
+      if (alive) continue;
+    }
     await fsp.rm(path.join(dir, n), { force: true }).catch(() => {});
   }
 }

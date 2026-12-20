@@ -719,9 +719,13 @@ function reviveBridge() {
 
 async function openStream(id) {
   if (id !== state.sessionId) return;
+  // Only the latest call opens a stream: the watchdog may call again while an earlier call waits
+  // for its ticket, and two streams would both stay open (박 부장 0.74.2).
+  const gen = state.streamGen = (state.streamGen || 0) + 1;
   let ticket;
   try { ticket = (await api('POST', `/api/sessions/${id}/ticket`)).ticket; }
   catch (e) {
+    if (gen !== state.streamGen) return;
     if (e.status === 404) { // the bridge restarted and no longer has this session
       setStatus('exited');
       log().append(h('div', { class: 'sys' }, tr('세션이 닫혔습니다 (오래 쉬었거나 브리지가 다시 시작됨)') + ' ',
@@ -738,7 +742,8 @@ async function openStream(id) {
     state.reconnectTimer = setTimeout(() => openStream(id), 3000);
     return;
   }
-  if (id !== state.sessionId) return;
+  if (id !== state.sessionId || gen !== state.streamGen) return;
+  if (state.es) { try { state.es.close(); } catch { /* closed */ } state.es = null; }
   const es = new EventSource(`/api/sessions/${id}/events?${q({ since: state.lastSeq, ticket })}`);
   es.onopen = () => {
     const back = state.reconnectNoted || state.restoreNoted || state.streamDropped; // after a break: maybe a new bridge
@@ -748,6 +753,11 @@ async function openStream(id) {
   };
   state.streamAlive = Date.now();
   es.addEventListener('ping', () => { state.streamAlive = Date.now(); });
+  // the bridge keeps the last few thousand events; away longer, the ones before were dropped (이 대리 0.74.2)
+  es.addEventListener('gap', (ev) => {
+    let n = 0; try { n = JSON.parse(ev.data).missed; } catch { /* no count */ }
+    sys(tr('오래 떨어져 있던 사이의 진행 내용 일부({n}개)는 화면에 다시 받지 못했습니다. 무엇을 했는지는 Claude에게 물어보세요.', { n }));
+  });
   es.onmessage = (ev) => {
     state.streamAlive = Date.now();
     try {

@@ -119,7 +119,7 @@ function askSheet({ title, lines, ok, cancel, danger, alt, altDanger }) {
     if (askResolve) { const r = askResolve; askResolve = null; r(false); }
     const done = (v) => { askResolve = null; closeSheet(); resolve(v); };
     fx.view = () => [h('div', { class: 'sheet-title ask-title' }, title),
-      ...lines.filter(Boolean).map((l) => h('div', { class: 'sheet-note ask-line' + (l.warn ? ' warn' : '') }, typeof l === 'string' ? l : l.text)),
+      ...lines.filter(Boolean).map((l) => h('div', { class: 'sheet-note ask-line' + (l.warn ? ' warn' : '') + (l.small ? ' small' : '') }, typeof l === 'string' ? l : l.text)),
       h('div', { class: 'sheet-btns ask-btns' }, h('button', { class: 'btn', onclick: () => done(false) }, cancel || tr('취소')),
         alt ? h('button', { class: 'btn' + (altDanger ? ' danger' : ''), onclick: () => done('alt') }, alt) : null,
         h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), onclick: () => done(true) }, ok))];
