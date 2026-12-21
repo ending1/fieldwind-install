@@ -402,9 +402,48 @@ async function writeFiles(top, files) {
   }
 }
 
+// Folders on this device that hold the same repository: the folders Claude Code worked in (the
+// first "cwd" of each project's newest transcript), whose git remote is that one. For the
+// "wrong folder" message, so it can say where to receive instead.
+async function sameRepoFolders(remote) {
+  if (!remote) return [];
+  const want = normRemote(remote);
+  const seen = new Set(); const out = [];
+  let dirs = [];
+  try { dirs = await fsp.readdir(projectsDir()); } catch { return []; }
+  for (const d of dirs.slice(0, 300)) {
+    let newest = null;
+    try {
+      for (const f of await fsp.readdir(path.join(projectsDir(), d))) {
+        if (!f.endsWith('.jsonl')) continue;
+        const st = await fsp.stat(path.join(projectsDir(), d, f));
+        if (!newest || st.mtimeMs > newest.t) newest = { f, t: st.mtimeMs };
+      }
+    } catch { continue; }
+    if (!newest) continue;
+    let head = '';
+    try { const fh = await fsp.open(path.join(projectsDir(), d, newest.f), 'r'); try { const b = Buffer.alloc(65536); const { bytesRead } = await fh.read(b, 0, b.length, 0); head = b.slice(0, bytesRead).toString('utf8'); } finally { await fh.close(); } } catch { continue; }
+    const m = /"cwd":("(?:\\.|[^"\\])*")/.exec(head);
+    if (!m) continue;
+    let cwd; try { cwd = JSON.parse(m[1]); } catch { continue; }
+    if (seen.has(cwd)) continue;
+    seen.add(cwd);
+    if (!fs.existsSync(cwd)) continue;
+    const v = await detectVcs(cwd);
+    if (v.type === 'git' && v.remote && normRemote(v.remote) === want && !out.includes(v.top)) out.push(v.top);
+  }
+  return out;
+}
+async function wrongFolder(msg, remote) {
+  const dirs = await sameRepoFolders(remote);
+  if (!dirs.length) fail(msg);
+  fail(msg + '\n' + tr('이 기기에서 같은 저장소인 폴더: {dirs}', { dirs: dirs.slice(0, 3).join(', ') }) + '\n'
+    + (interactiveGit ? tr('그 폴더에서 다시 실행하거나 --dir "{dir}" 를 붙이세요.', { dir: dirs[0] }) : tr('그 폴더를 연 뒤 다시 받으세요.')));
+}
+
 async function receiveGit(v, inc, sent, notes) {
-  if (v.type !== 'git') fail(tr('받는 폴더가 git 저장소가 아닙니다. 보낸 쪽은 git 저장소였습니다 ({remote}).', { remote: inc.remote || tr('원격 없음') }));
-  if (inc.remote && v.remote && normRemote(inc.remote) !== normRemote(v.remote)) fail(tr('다른 저장소입니다.\n보낸 쪽: {from}\n받는 쪽: {to}', { from: inc.remote, to: v.remote }));
+  if (v.type !== 'git') await wrongFolder(tr('받는 폴더가 git 저장소가 아닙니다. 보낸 쪽은 git 저장소였습니다 ({remote}).', { remote: inc.remote || tr('원격 없음') }), inc.remote);
+  if (inc.remote && v.remote && normRemote(inc.remote) !== normRemote(v.remote)) await wrongFolder(tr('다른 저장소입니다.\n보낸 쪽: {from}\n받는 쪽: {to}', { from: inc.remote, to: v.remote }), inc.remote);
   if (!inc.remote || !v.remote) notes.push(tr('원격 저장소 주소가 없어 같은 저장소인지 확인하지 못했습니다.'));
   const mineFp = await localFp(v);
   if (mineFp && mineFp === inc.fp) { notes.push(tr('소스는 이미 보낸 쪽과 같아서 그대로 두었습니다.')); return; }
@@ -448,7 +487,11 @@ async function receiveGit(v, inc, sent, notes) {
       if (r.code !== 0) fail(tr('커밋 {commit}로 옮기지 못했습니다', { commit: inc.head.slice(0, 8) }) + ': ' + r.err);
     }
     const head = await gitOut(v.top, ['rev-parse', 'HEAD']);
-    if (head !== inc.head) {
+    if (head !== inc.head && (await git(v.top, ['merge-base', '--is-ancestor', inc.head, head])).code === 0) {
+      // This copy is ahead (it has every commit the sender had, and more): the commits stay.
+      const n = Number(await gitOut(v.top, ['rev-list', '--count', inc.head + '..' + head])) || 0;
+      notes.push(tr('이 기기가 보낸 쪽보다 커밋 {n}개 앞서 있어 커밋은 그대로 두었습니다.', { n }));
+    } else if (head !== inc.head) {
       if ((await git(v.top, ['merge-base', '--is-ancestor', head, inc.head])).code !== 0) {
         fail(tr('이 기기에 보낸 쪽에 없는 커밋이 있습니다 ({commit}). 두 기기의 커밋이 갈라져서 받지 않았습니다.', { commit: head.slice(0, 8) }));
       }

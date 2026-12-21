@@ -1,6 +1,10 @@
 // pocket-bridge: English texts (Korean source text -> English). See i18n.js.
 'use strict';
 module.exports = /*BEGIN*/{
+ "이 기기에서 같은 저장소인 폴더: {dirs}": "Folders of the same repository on this device: {dirs}",
+ "그 폴더에서 다시 실행하거나 --dir \"{dir}\" 를 붙이세요.": "Run it again in that folder, or add --dir \"{dir}\".",
+ "그 폴더를 연 뒤 다시 받으세요.": "Open that folder, then receive again.",
+ "이 기기가 보낸 쪽보다 커밋 {n}개 앞서 있어 커밋은 그대로 두었습니다.": "This device is {n} commits ahead of the sender, so its commits were left as they are.",
  "저장소의 기본 가지가 FieldWind 꾸러미({branch})로 되어 있어 받은 뒤 지울 수 없습니다. GitHub의 저장소 Settings > General > Default branch를 main으로 바꾼 뒤 다시 저장하세요.": "The repository's default branch is a FieldWind package ({branch}), so it cannot be deleted after receiving. In the repository's GitHub Settings > General > Default branch, choose main, then save again.",
  "저장소가 비공개인지 확인하지 못했습니다. 잠시 뒤 다시 저장해 보세요.": "Could not check that the repository is private. Try saving again in a moment.",
  "코드는 보낸 쪽 화면의 12글자입니다 (예: K7QM-4XPA-R2D8).": "The code is the 12 characters on the sender's screen (e.g. K7QM-4XPA-R2D8).",
