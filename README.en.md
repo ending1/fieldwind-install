@@ -92,15 +92,15 @@ From bridge 0.40.0 the installer sets up **standard mode**, which runs directly 
 
 ## Handing sessions to and from a PC
 
-Continue on the phone a conversation you had in Claude Code on the PC, or continue on the PC one you had on the phone. The changed sources travel with the conversation. (Same Wi-Fi since bridge 0.28.0, GitHub since 0.29.0)
+Continue on the phone a conversation you had in Claude Code on the PC, or continue on the PC one you had on the phone. The changed sources travel with the conversation. (Same Wi-Fi since bridge 0.28.0, git repository since 0.75.0)
 
 ### Which way to use?
 
-| | Same Wi-Fi | GitHub |
+| | Same Wi-Fi | git repository |
 |---|---|---|
 | When | The PC and the phone are on the same Wi-Fi | They are apart, or the company Wi-Fi blocks connections between devices |
 | Good for | Fast, nothing to set up | Works anywhere; the receiving side can pick it up later |
-| Setup | None | GitHub settings, once |
+| Setup | None | Enter the repository name once (each device's git sign-in is used) |
 
 ### One-time setup
 
@@ -109,11 +109,15 @@ Continue on the phone a conversation you had in Claude Code on the PC, or contin
    irm https://raw.githubusercontent.com/ending1/fieldwind-install/main/pocket-bridge/lib/handoff.js -OutFile $HOME/pocket-handoff.js
    ```
 2. **The same project on both**: check out the same git or SVN repository on both the PC and the phone. Only the changes are sent, so the original must be on both sides.
-3. **Only for the GitHub way**:
-   1. Create a private repository on GitHub (for example `pocket-sessions`). Public repositories cannot be used.
-   2. Create a token under GitHub > Settings > Developer settings > Fine-grained tokens. Repository access: only that repository; Permissions > Contents: Read and write.
-   3. Save the repository and token on one device: on the phone, **Receive from PC → GitHub tab**; on the PC, `node $HOME/pocket-handoff.js setup new pocket-sessions`.
-   4. With both devices on the same Wi-Fi, tap **Get settings from the PC (same Wi-Fi)** or **Send settings to the PC over Wi-Fi** on the phone's GitHub tab and run the command shown on the PC; the other side is set up in one go. (Since bridge 0.30.0. Before that, enter the setup code `ph1:…` and the token on the other side.)
+3. **Only for the git repository way** (since bridge 0.75.0, no token):
+   1. Create an empty private repository on GitHub (for example `fw-sessions`). Public repositories are not used.
+   2. Both devices must be able to `git push` to it. The PC's usual git sign-in is enough; on the phone run `pkg install -y gh && gh auth login && gh auth setup-git` once in Termux (GitHub sign-in is a code entered in the phone's browser; in Ubuntu mode, `apt install gh` inside Ubuntu).
+   3. Enter the same repository on both: on the phone in **Receive from PC → git repository**, on the PC with this command.
+      ```powershell
+      node $HOME/pocket-handoff.js setup <account>/fw-sessions
+      ```
+   - Saving checks write access and that the repository is private. Other git servers work too; enter a git address (`https://…`, `git@…`).
+   - The fine-grained token and setup code (`ph1:…`) used up to 0.74 are no longer used. Saving the new setting also deletes the token file left on the device.
 
 ### ① PC → phone
 
@@ -129,13 +133,13 @@ First **close that conversation in Claude Code on the PC.**
 4. **PC**: pick the number of the conversation to send. The last number, **all sessions**, sends every conversation in that folder.
 5. **Phone**: when "Received" appears, tap **Continue**.
 
-**GitHub**
-1. **PC**: run this in the project folder and pick the conversation number.
+**git repository**
+1. **PC**: run this in the project folder and pick the conversation number. A **code** (12 characters, e.g. `K7QM-4XPA-R2D8`) is printed at the end.
    ```powershell
    node $HOME/pocket-handoff.js push
    ```
 2. **Phone**: open the project folder to receive into.
-3. **Phone**: menu (☰) → **⇄ Receive from PC** → **GitHub** → **Get** on the item → **Continue**.
+3. **Phone**: menu (☰) → **⇄ Receive from PC** → **git repository** → **Receive** on the item → enter the code shown on the PC → **Receive** → **Continue**.
 
 ### ② Phone → PC
 
@@ -154,11 +158,11 @@ First **end that conversation on the phone** (conversation menu ⋯ > End sessio
      claude --resume <conversation ID>
      ```
 
-**GitHub**
-1. **Phone**: **⋯** on the conversation → **Send to PC** → **GitHub** → **Upload to GitHub**.
-2. **PC**: run this in the project folder. If several are waiting, pick a number and type `y`.
+**git repository**
+1. **Phone**: **⋯** on the conversation → **Send to PC** → **git repository** → **Upload to the repository**. The screen shows a code and a PC command that includes it.
+2. **PC**: run the command from the screen in the project folder (without the code it asks for it). If several are waiting, pick a number, check the first request and type `y`.
    ```powershell
-   node $HOME/pocket-handoff.js pull
+   node $HOME/pocket-handoff.js pull <first 8 of the conversation ID> --code <code>
    ```
 3. **PC**: in the desktop app pick it with `/resume` in a new session's box; in a terminal carry on with the printed `claude --resume <conversation ID>`.
 
@@ -169,14 +173,14 @@ First **end that conversation on the phone** (conversation menu ⋯ > End sessio
 - **Received conversations do not show in the desktop app's sidebar right away.** Pick them from the `/resume` list in a new session's box, and the app continues them from then on (the PC marks them as terminal sessions when it receives them, which is why they appear in that list; since bridge 0.30.2).
 - **Changes on the receiving side are not thrown away.** Separate changes there are kept in git stash (files identical to what was sent are just replaced), and if the two devices' commits have diverged it refuses. If you continued the conversation on the receiving side after sending, it is backed up before being overwritten.
 - **What travels**: the conversation (paths inside it are adjusted to the receiving device's folder); for git, commits not on the remote, uncommitted changes and new files; for SVN, changed and deleted files.
-- **Size limits**: 20 MB per file; 90 MB per transfer with GitHub.
-- **PC command options**: `--all` (every conversation in the folder), `--session <ID>` (one conversation), `--dir <folder>` (another project folder), `--yes` (go ahead without asking).
+- **Size limits**: 20 MB per file; 90 MB per transfer with the git repository way.
+- **PC command options**: `--all` (every conversation in the folder), `--session <ID>` (one conversation), `--dir <folder>` (another project folder), `--code <code>` (the code, for pull), `--yes` (go ahead without asking).
 - **Security**:
   - Same Wi-Fi encrypts with the code on screen, which works once within 10 minutes.
-  - GitHub encrypts with a key only the two devices know, uploads, and deletes it from the repository after receiving.
-  - The setup code (`ph1:…`) contains that key; do not send it to anyone.
-  - The token is only on the device that saved it (and the one it was handed to). GitHub CLI sign-in tokens and classic tokens can reach the whole account, so the fine-grained token above is recommended (the app and the PC command tell you when a token is broader).
-- **If it does not connect on company Wi-Fi**: that network blocks connections between devices. Use the GitHub way.
+  - The git repository way encrypts every upload with a new one-time code and deletes it from the repository after receiving. The code is shown only on the sender's screen and never uploaded. Uploading the same conversation again replaces the earlier one, which its old code no longer opens.
+  - The only plain text left in the repository: when, the sending device's name, the folder name, how many conversations, the size (the first request and the contents are encrypted).
+  - FieldWind keeps no token. Each device's git signs in (Git Credential Manager on the PC, gh on the phone, and so on).
+- **If it does not connect on company Wi-Fi**: that network blocks connections between devices. Use the git repository way.
 
 ## FAQ
 

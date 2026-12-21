@@ -11,6 +11,10 @@
 // one-time code. The code never travels: both sides derive an AES-256-GCM key from it (scrypt),
 // a challenge proves the key, and the package goes encrypted. The listener takes one transfer,
 // closes after 10 minutes or 5 wrong tries.
+//
+// Transport (anywhere): a private git repository both devices can push to with their own git
+// sign-in; the package is sealed the same way with a one-time code the sender shows (see "git
+// repository relay" below).
 'use strict';
 
 const fs = require('fs');
@@ -51,15 +55,18 @@ const fail = (msg) => { throw new HandoffError(msg); };
 
 // ---------------------------------------------------------------- processes
 
-function run(cmd, args, { cwd, input, maxBytes = 1024 * 1024 * 1024 } = {}) {
+// timeout: killed after that many ms (timedOut). errOut: its messages go to this terminal (the PC
+// command, while git may ask for a sign-in) instead of being kept.
+function run(cmd, args, { cwd, input, maxBytes = 1024 * 1024 * 1024, env, timeout, errOut } = {}) {
   return new Promise((resolve) => {
     let p;
-    try { p = spawn(cmd, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); } catch (e) { resolve({ code: -1, out: Buffer.alloc(0), err: e.message }); return; }
-    const out = []; const err = []; let n = 0;
+    try { p = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', errOut ? 'inherit' : 'pipe'], windowsHide: true }); } catch (e) { resolve({ code: -1, out: Buffer.alloc(0), err: e.message }); return; }
+    const out = []; const err = []; let n = 0; let timedOut = false;
+    const timer = timeout ? setTimeout(() => { timedOut = true; try { p.kill(); } catch { /* gone */ } }, timeout) : null;
     p.stdout.on('data', (d) => { n += d.length; if (n <= maxBytes) out.push(d); });
-    p.stderr.on('data', (d) => err.push(d));
-    p.on('error', (e) => resolve({ code: -1, out: Buffer.alloc(0), err: e.message }));
-    p.on('close', (code) => resolve({ code, out: Buffer.concat(out), err: Buffer.concat(err).toString('utf8').trim(), big: n > maxBytes }));
+    if (p.stderr) p.stderr.on('data', (d) => err.push(d));
+    p.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, out: Buffer.alloc(0), err: e.message }); });
+    p.on('close', (code) => { clearTimeout(timer); resolve({ code: timedOut ? -1 : code, out: Buffer.concat(out), err: Buffer.concat(err).toString('utf8').trim(), big: n > maxBytes, timedOut }); });
     p.stdin.on('error', () => { /* program did not read it */ });
     p.stdin.end(input == null ? undefined : input);
   });
@@ -573,11 +580,14 @@ async function writeSession(id, part, fromRoot, root, state, notes, asCli) {
 
 // ---------------------------------------------------------------- package bytes and crypto
 
-function newCode() {
-  const b = crypto.randomBytes(8);
+// 8 letters for the Wi-Fi link (5 tries, then it closes); 12 for the repository, where the sealed
+// package stays readable to whoever can read the repository (and GitHub keeps objects a while
+// after a branch is deleted): 31^12 is about 2^59 scrypt runs.
+function newCode(n = 8) {
+  const b = crypto.randomBytes(n);
   let c = '';
-  for (let i = 0; i < 8; i++) c += CODE_ABC[b[i] % CODE_ABC.length];
-  return c.slice(0, 4) + '-' + c.slice(4);
+  for (let i = 0; i < n; i++) c += CODE_ABC[b[i] % CODE_ABC.length];
+  return c.match(/.{1,4}/g).join('-');
 }
 const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 function deriveKey(code, salt) {
@@ -624,14 +634,13 @@ function routeAddress() {
 
 // mode 'send': this device gives `pkg` to whoever proves the code.
 // mode 'receive': this device takes a package and calls onPackage(pkg) -> result.
-// mode 'github': the GitHub setup, either way: gives `pkg` (this device's, or null) or takes one.
 // status(): { state: waiting | working | done | error | closed, ... }
 async function listen({ mode, pkg, onPackage, onSent, summary, port = PORT, host = '0.0.0.0' }) {
   const code = newCode();
   const salt = crypto.randomBytes(16).toString('hex');
   const key = deriveKey(code, salt);
-  const gives = mode === 'send' || (mode === 'github' && !!pkg);
-  const takes = mode === 'receive' || mode === 'github';
+  const gives = mode === 'send';
+  const takes = mode === 'receive';
   const body = gives ? seal(key, toBytes(pkg)) : null;
   const sealedSummary = seal(key, Buffer.from(JSON.stringify(summary || {}))).toString('base64');
   const st = { mode, state: 'waiting', code, port, error: null, result: null, tries: 0, expiresAt: Date.now() + LISTEN_MS, summary: summary || null };
@@ -663,13 +672,12 @@ async function listen({ mode, pkg, onPackage, onSent, summary, port = PORT, host
       if (req.url !== '/package') return json(res, 404, { error: 'not found' });
       if (st.state !== 'waiting') return json(res, 409, { error: tr('이미 처리 중이거나 끝났습니다.') });
       if (!proved(req)) return json(res, 403, { error: tr('코드가 맞지 않습니다.') });
-      if (req.method === 'GET' && mode === 'github' && !gives) return json(res, 404, { error: tr('이 기기에는 GitHub 설정이 없습니다.') });
       if (gives && req.method === 'GET') {
         st.state = 'working';
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': body.length });
         res.end(body, () => {
           st.state = 'done';
-          st.result = mode === 'github' ? { github: 'out', repo: pkg.repo, broadToken: broadToken(pkg.token) } : { sent: true, sessionId: pkg.sessionId };
+          st.result = { sent: true, sessionId: pkg.sessionId };
           try { if (onSent) onSent(); } catch { /* mark only */ }
           close('done');
         });
@@ -732,203 +740,283 @@ async function hello(addr) {
   return h;
 }
 
-// ---------------------------------------------------------------- GitHub private repository (relay)
+// ---------------------------------------------------------------- git repository relay
 //
-// For when the two devices are not on one network. Packages go to pocket-handoff/ in a private
-// repository the user owns, encrypted with a key both devices share (the setup code
-// ph1:owner/repo:KEY); the receiver deletes them after taking them. The token stays on the
-// device that entered it (state dir, mode 0600) and is never shown again.
+// For when the two devices are not on one network. Both devices name the same private git
+// repository (GitHub or any host) and reach it with their own git sign-in, the one `git push`
+// already uses there: no token or key is kept here. A package goes up as the branch
+// fw/<session id>, one commit with no parent whose message is a small plain summary (when, from
+// which device and folder, how big) so the other side lists waiting packages without
+// downloading them. The package and its first request are sealed with a key made from a
+// one-time code the sender shows; the receiver types it. The receiver deletes the branch after
+// taking it (only if it is still the commit it took).
 
-const GH_API = () => process.env.POCKET_HANDOFF_GH_API || 'https://api.github.com';
-const GH_DIR = 'pocket-handoff';
-const GH_MAX = 90 * 1024 * 1024; // the contents API takes files up to 100 MB
-const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/; // GitHub owner/name
+const RELAY_MAX = 90 * 1024 * 1024; // GitHub refuses a file over 100 MB
+const RELAY_REF = 'refs/heads/fw/';
+const RELAY_LOCAL = 'refs/remotes/relay/fw/';
+const relayFile = () => path.join(stateDir(), 'relay.json');
+const relayDir = () => path.join(stateDir(), 'relay.git');
+const legacyGhFile = () => path.join(stateDir(), 'github.json'); // 0.74 and before: repo + token + key
+// The PC command lets git ask for a sign-in (Git Credential Manager's window, a prompt) and shows
+// its messages; the bridge never waits for one.
+let interactiveGit = false;
 
-const ghFile = () => path.join(stateDir(), 'github.json');
-function ghConfig() {
-  try { const c = JSON.parse(fs.readFileSync(ghFile(), 'utf8')); if (c && REPO_RE.test(c.repo) && c.token && c.key) return c; } catch { /* none */ }
-  return null;
+function relayEnv() {
+  const e = { ...process.env };
+  if (!interactiveGit) {
+    e.GIT_TERMINAL_PROMPT = '0';
+    e.GCM_INTERACTIVE = 'never';
+    if (!e.GIT_SSH_COMMAND) e.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes -o ConnectTimeout=20';
+  }
+  return e;
 }
-function ghSave(c) {
-  fs.mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
-  const tmp = ghFile() + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(c), { mode: 0o600 });
-  fs.renameSync(tmp, ghFile());
-}
-function ghForget() { try { fs.unlinkSync(ghFile()); } catch { /* none */ } }
-const setupCode = (c) => 'ph1:' + c.repo + ':' + Buffer.from(c.key, 'base64').toString('base64url');
-function parseSetupCode(s) {
-  const m = /^ph1:([^:\s]+):([A-Za-z0-9_-]{43})$/.exec(String(s || '').trim());
-  if (!m || !REPO_RE.test(m[1])) return null;
-  const key = Buffer.from(m[2], 'base64url');
-  return key.length === 32 ? { repo: m[1], key: key.toString('base64') } : null;
-}
-// The whole setup, token included, for the other device over the code-sealed Wi-Fi link.
-const ghShare = (c) => ({ kind: 'github', repo: c.repo, token: c.token, key: c.key });
-const ghFp = (c) => sha(Buffer.from(c.key, 'base64')).slice(0, 12);
-// Before the code is proved: only which repository, and whether the keys match.
-const ghSummary = (c) => ({ kind: 'github', github: c ? { repo: c.repo, fp: ghFp(c) } : null });
-// A setup from the other device: checked against GitHub (private, token works), then saved.
-async function ghAdopt(x) {
-  if (!x || x.kind !== 'github' || !REPO_RE.test(x.repo || '') || typeof x.token !== 'string' || !x.token
-    || typeof x.key !== 'string' || Buffer.from(x.key, 'base64').length !== 32) fail(tr('GitHub 설정 형식이 아닙니다.'));
-  const c = { repo: x.repo, token: x.token, key: x.key };
-  await ghCheck(c);
-  ghSave(c);
-  return c;
-}
-// Fine-grained tokens (github_pat_…) can be limited to the one repository. Anything else (the
-// GitHub CLI login gho_…, classic ghp_…) reaches every repository of the account.
-const broadToken = (t) => !/^github_pat_/.test(String(t || ''));
-const BROAD_WARN = '이 토큰은 저장소 하나가 아니라 GitHub 계정 전체에 접근할 수 있습니다 (GitHub CLI 로그인 토큰이나 classic 토큰).'
-  + '\n  기기를 잃어버렸을 때를 생각하면, 이 저장소만 쓰는 Fine-grained 토큰(Contents 읽기·쓰기)을 만들어 쓰는 편이 안전합니다.';
-// What the UI may see: never the token.
-const ghPublic = (c) => (c ? { configured: true, repo: c.repo, setupCode: setupCode(c), broadToken: broadToken(c.token) } : { configured: false });
-
-function ghRequest(c, method, p, { body, raw } = {}) {
-  const url = new URL(GH_API() + p);
-  const mod = url.protocol === 'http:' ? http : require('https');
-  const data = body ? Buffer.from(JSON.stringify(body)) : null;
-  return new Promise((resolve, reject) => {
-    const req = mod.request(url, {
-      method, timeout: 5 * 60 * 1000,
-      headers: {
-        'user-agent': 'pocket-handoff', 'x-github-api-version': '2022-11-28', authorization: 'Bearer ' + c.token,
-        accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json',
-        ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}),
-      },
-    }, (res) => {
-      const chunks = []; let n = 0;
-      res.on('data', (d) => { n += d.length; if (n > MAX_PACKAGE) req.destroy(new Error(tr('응답이 너무 큽니다'))); else chunks.push(d); });
-      res.on('end', () => {
-        const b = Buffer.concat(chunks);
-        let j = null;
-        if (!raw || res.statusCode >= 300) { try { j = JSON.parse(b.toString('utf8')); } catch { /* not JSON */ } }
-        resolve({ status: res.statusCode, body: b, json: j });
-      });
-    });
-    req.on('timeout', () => req.destroy(new Error(tr('응답이 없습니다 (시간 초과)'))));
-    req.on('error', reject);
-    req.end(data || undefined);
+// git in the relay's own bare repository; net: talks to the repository (longer wait, sign-in).
+function relayGit(args, { net = false, input, maxBytes } = {}) {
+  return run('git', ['-c', 'safe.directory=*', ...args], {
+    cwd: relayDir(), input, maxBytes, env: relayEnv(), timeout: net ? 15 * 60 * 1000 : 60 * 1000, errOut: net && interactiveGit,
   });
 }
-async function gh(c, method, p, opts) {
-  try { return await ghRequest(c, method, p, opts); } catch (e) { fail(tr('GitHub에 연결하지 못했습니다') + ': ' + e.message); }
+const gitWhy = (r) => String(r.err || '').split('\n').map((s) => s.trim()).filter(Boolean).slice(-2).join(' / ') || (r.timedOut ? tr('응답이 없습니다 (시간 초과)') : 'git ' + r.code);
+const SIGNIN_HINT = '· 이 기기에서 그 저장소로 git push가 되는지 확인하세요. GitHub는 gh auth login 뒤 gh auth setup-git 으로 로그인할 수 있습니다.';
+
+// What the user typed, as a git address: owner/name and github.com/owner/name mean GitHub over
+// https; https://, ssh://, git@host:path are taken as they are (file:// for tests).
+function relayUrl(input) {
+  let s = String(input || '').trim().replace(/\/+$/, '');
+  if (!s) fail(tr('저장소를 적어 주세요 (예: 계정/fw-sessions).'));
+  if (/^github\.com\//i.test(s)) s = 'https://' + s;
+  if (/^[^\s/:@]+@[^\s/:@]+\.[a-z]{2,}\//i.test(s)) fail(tr('저장소 앞부분은 이메일이 아니라 GitHub 계정 이름입니다 (계정/저장소).'));
+  if (REPO_RE.test(s)) return 'https://github.com/' + s + '.git';
+  const m = /^(https?):\/\/([^/\s]+)(\/[^\s]*)$/i.exec(s);
+  if (m) {
+    if (m[2].includes('@')) fail(tr('주소에 계정·비밀번호·토큰을 넣지 마세요. 로그인은 이 기기의 git이 합니다.'));
+    return /^github\.com$/i.test(m[2]) && !/\.git$/.test(s) ? s + '.git' : s;
+  }
+  if (/^ssh:\/\/[^\s]+$/i.test(s) || /^[\w.-]+@[\w.-]+:[^\s]+$/.test(s) || /^file:\/\/[^\s]+$/i.test(s)) return s;
+  fail(tr('저장소는 계정/저장소 (GitHub) 또는 git 주소(https://…, git@…)로 적어 주세요.'));
 }
-function ghFail(r, what) {
-  const m = r.json && r.json.message ? ': ' + r.json.message : '';
-  if (r.status === 401) fail(tr('GitHub 토큰이 맞지 않거나 만료됐습니다. 토큰을 다시 넣어 주세요.'));
-  const msg = tr('{what} 실패 (GitHub {status}{detail})', { what, status: r.status, detail: m });
-  if (r.status === 403 || r.status === 404) fail(msg + '\n' + tr('· 저장소 이름이 맞는지, 토큰에 이 저장소의 Contents 읽기·쓰기 권한이 있는지 확인하세요.'));
-  fail(msg);
+// owner/name for a GitHub address, else the address.
+const relayName = (url) => { const m = /github\.com[/:]([^/\s]+\/[^/\s]+?)(\.git)?$/i.exec(url || ''); return m ? m[1] : url; };
+
+// Whether anyone can read it: asked without any sign-in (an empty config file instead of the
+// user's, no credential helper, an empty home for .netrc). true: public; false: the server asked
+// for a sign-in; null: not known (an address that cannot be asked so, or another failure).
+const AUTH_ASKED_RE = /could not read Username|terminal prompts disabled|Authentication failed|Repository not found|requested URL returned error: (401|403|404)|HTTP Basic: Access denied|Invalid username or password/i;
+// The address to ask without signing in: https as it is, GitHub's ssh form as https; else none.
+function anonUrl(url) {
+  const m = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/)(.+?)(?:\.git)?$/i.exec(url);
+  return m ? 'https://github.com/' + m[1] + '.git' : /^https?:\/\//i.test(url) ? url : null;
+}
+async function relayIsPublic(url) {
+  const anon = anonUrl(url);
+  if (!anon) return null;
+  const home = path.join(os.tmpdir(), 'fw-anon-home');
+  const empty = path.join(home, 'empty.gitconfig');
+  try { fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(empty, ''); } catch { /* git says why below */ }
+  const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: empty,
+    GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '' };
+  const r = await run('git', ['-c', 'credential.helper=', 'ls-remote', anon, 'HEAD'], { cwd: home, env, timeout: 30 * 1000 });
+  if (r.code === 0) return true;
+  return AUTH_ASKED_RE.test(r.err) ? false : null;
 }
 
-async function ghCheck(c) {
-  const r = await gh(c, 'GET', '/repos/' + c.repo);
-  if (r.status !== 200 || !r.json) ghFail(r, tr('저장소 확인'));
-  if (!r.json.private) fail(tr('공개 저장소입니다. 대화 기록과 소스가 올라가므로 비공개(private) 저장소만 쓸 수 있습니다.'));
-  return r.json;
+function relayConfig() {
+  try { const c = JSON.parse(fs.readFileSync(relayFile(), 'utf8')); if (c && typeof c.url === 'string' && c.url) return c; } catch { /* none */ }
+  return null;
+}
+// The repository the old GitHub setup used, to offer it again (its token is not used).
+// Read once after the update: the token and key are dropped from the file right away, only the
+// repository name stays (to fill the form).
+function legacyRepo() {
+  let c;
+  try { c = JSON.parse(fs.readFileSync(legacyGhFile(), 'utf8')); } catch { return null; }
+  const repo = c && REPO_RE.test(c.repo || '') ? c.repo : null;
+  if (c && (c.token || c.key)) {
+    try { if (repo) fs.writeFileSync(legacyGhFile(), JSON.stringify({ repo }), { mode: 0o600 }); else fs.unlinkSync(legacyGhFile()); } catch { /* read-only: left */ }
+  }
+  return repo;
+}
+// What the screen may see.
+const relayPublic = (c) => (c ? { configured: true, url: c.url, repo: relayName(c.url) } : { configured: false, legacyRepo: legacyRepo() });
+
+// The bare repository the relay works in: objects are made and fetched here; the repository is
+// its promisor remote, so a listing fetches commits only and a package's bytes come when read.
+let relayReady = null; // the address the relay repository was last set up for, in this process
+async function relayRepo(c) {
+  const d = relayDir();
+  if (relayReady === d + '\n' + c.url && fs.existsSync(path.join(d, 'HEAD'))) return d;
+  if (!fs.existsSync(path.join(d, 'HEAD'))) {
+    fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+    const r = await run('git', ['-c', 'safe.directory=*', 'init', '-q', '--bare', d]);
+    if (r.code !== 0) fail(tr('git을 쓸 수 없습니다') + ': ' + gitWhy(r));
+  }
+  for (const [k, v] of [['remote.relay.url', c.url], ['remote.relay.promisor', 'true'], ['remote.relay.partialclonefilter', 'blob:none'],
+    ['extensions.partialClone', 'relay'], ['gc.auto', '0'], ['fetch.prune', 'true']]) {
+    const r = await relayGit(['config', k, v]);
+    if (r.code !== 0) fail(tr('git을 쓸 수 없습니다') + ': ' + gitWhy(r));
+  }
+  relayReady = d + '\n' + c.url;
+  return d;
+}
+// One relay operation at a time: they share the relay repository (its config, and a prune that
+// would remove another's objects before they are pushed).
+let relayQueue = Promise.resolve();
+function relayLocked(fn) {
+  return (...a) => {
+    const p = relayQueue.then(() => fn(...a));
+    relayQueue = p.catch(() => {});
+    return p;
+  };
+}
+// Objects no longer needed here (a package sent or taken) go at once: it holds sealed bytes only,
+// but they need not stay on the device.
+const relayTidy = () => relayGit(['prune', '--expire=now']).catch(() => {});
+
+async function relayObject(buf) {
+  const r = await relayGit(['hash-object', '-w', '--stdin'], { input: buf });
+  if (r.code !== 0) fail(tr('git을 쓸 수 없습니다') + ': ' + gitWhy(r));
+  return r.out.toString('utf8').trim();
+}
+// A commit with no parent holding the given files; the summary is its message.
+async function relayCommit(files, message) {
+  let list = '';
+  for (const [name, buf] of Object.entries(files)) list += '100644 blob ' + (await relayObject(buf)) + '\t' + name + '\n';
+  const t = await relayGit(['mktree'], { input: list });
+  if (t.code !== 0) fail(tr('git을 쓸 수 없습니다') + ': ' + gitWhy(t));
+  const who = ['-c', 'user.name=FieldWind', '-c', 'user.email=fieldwind@localhost'];
+  const cm = await relayGit([...who, 'commit-tree', t.out.toString('utf8').trim(), '-m', message]);
+  if (cm.code !== 0) fail(tr('git을 쓸 수 없습니다') + ': ' + gitWhy(cm));
+  return cm.out.toString('utf8').trim();
 }
 
-async function ghSetup({ repo, token, code }) {
-  const old = ghConfig();
-  let key = null;
-  if (code) {
-    const pc = parseSetupCode(code);
-    if (!pc) fail(tr('설정 코드 형식이 아닙니다 (ph1:owner/repo:… 형식).'));
-    if (repo && String(repo).trim() && String(repo).trim() !== pc.repo) fail(tr('설정 코드의 저장소({repo})와 입력한 저장소가 다릅니다.', { repo: pc.repo }));
-    repo = pc.repo; key = pc.key;
+const RELAY_README = '# FieldWind handoff\n\nFieldWind passes Claude Code sessions between a phone and a PC through this private repository:\n'
+  + 'each waiting package is a branch fw/<session id>, encrypted with a one-time code, deleted once received.\nKeep main as the default branch.\n';
+
+// Checks this device can write to it (and that it is not public), then saves it. An empty
+// repository first gets a main branch, so that main and not a package becomes its default
+// branch (GitHub refuses to delete the default branch). The old GitHub setup is removed.
+async function relaySetupNow({ repo }) {
+  const url = relayUrl(repo);
+  const c = { url, at: Date.now() };
+  await relayRepo(c);
+  const ls = await relayGit(['ls-remote', '--symref', 'relay'], { net: true });
+  if (ls.code !== 0) fail(tr('이 기기의 git으로 저장소({repo})에 접속하지 못했습니다', { repo: relayName(url) }) + ': ' + gitWhy(ls) + '\n' + tr(SIGNIN_HINT));
+  const text = ls.out.toString('utf8');
+  const branches = text.split('\n').map((l) => l.split('\t')[1] || '').filter((r) => r.startsWith('refs/heads/'));
+  const noWrite = (r) => fail(tr('저장소({repo})를 읽을 수는 있지만 쓸 수 없습니다', { repo: relayName(url) }) + ': ' + gitWhy(r) + '\n' + tr(SIGNIN_HINT));
+  if (!branches.some((r) => !r.startsWith(RELAY_REF))) {
+    // No branch of its own yet: main, which also proves write access.
+    const first = await relayCommit({ 'README.md': Buffer.from(RELAY_README) }, 'FieldWind handoff relay');
+    const p = await relayGit(['push', '--quiet', 'relay', first + ':refs/heads/main'], { net: true });
+    await relayTidy();
+    if (p.code !== 0) noWrite(p);
+  } else {
+    // Write access: a push that is only tried (GitHub refuses it at once without the right).
+    const probe = await relayCommit({ 'check.txt': Buffer.from('fieldwind\n') }, 'fieldwind check');
+    const dry = await relayGit(['push', '--dry-run', '--quiet', 'relay', probe + ':' + RELAY_REF + '_check'], { net: true });
+    await relayTidy();
+    if (dry.code !== 0) noWrite(dry);
   }
-  repo = String(repo || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '').replace(/\/+$/, '');
-  if (repo.includes('@')) fail(tr('저장소 앞부분은 이메일이 아니라 GitHub 계정 이름입니다 (github.com/<계정 이름>/<저장소>). 저장소 이름만 적으면 토큰의 계정으로 채웁니다.'));
-  token = String(token || '').trim() || (old && (old.repo === repo || !repo.includes('/')) ? old.token : '');
-  if (!token) fail(tr('GitHub 토큰을 넣어 주세요.'));
-  if (/^[A-Za-z0-9._-]{1,100}$/.test(repo)) {
-    // Only the repository name: the owner is whoever the token belongs to.
-    const u = await gh({ token }, 'GET', '/user');
-    if (u.status !== 200 || !u.json || !u.json.login) ghFail(u, tr('토큰의 계정 확인'));
-    repo = u.json.login + '/' + repo;
-  }
-  if (!REPO_RE.test(repo)) fail(tr('저장소는 <계정 이름>/<저장소> 또는 저장소 이름만 적어 주세요 (예: pocket-sessions).'));
-  if (!key) key = old && old.repo === repo ? old.key : crypto.randomBytes(32).toString('base64');
-  const c = { repo, token, key };
-  await ghCheck(c);
-  ghSave(c);
+  const head = /^ref: (refs\/heads\/\S+)\tHEAD$/m.exec(text);
+  if (head && head[1].startsWith(RELAY_REF)) fail(tr('저장소의 기본 가지가 FieldWind 꾸러미({branch})로 되어 있어 받은 뒤 지울 수 없습니다. GitHub의 저장소 Settings > General > Default branch를 main으로 바꾼 뒤 다시 저장하세요.', { branch: head[1].slice('refs/heads/'.length) }));
+  const pub = await relayIsPublic(url);
+  if (pub === true) fail(tr('공개 저장소입니다. 내용은 암호화되지만 누구나 내려받을 수 있으니 비공개(private) 저장소만 씁니다.'));
+  if (pub === null && anonUrl(url)) fail(tr('저장소가 비공개인지 확인하지 못했습니다. 잠시 뒤 다시 저장해 보세요.'));
+  fs.mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  const tmp = relayFile() + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(c), { mode: 0o600 });
+  fs.renameSync(tmp, relayFile());
+  try { fs.unlinkSync(legacyGhFile()); } catch { /* none */ }
   return c;
 }
-
-const ghPath = (c, name) => '/repos/' + c.repo + '/contents/' + GH_DIR + '/' + name;
-// The folder listing gives each file's blob sha. Files are read by that sha (git/blobs), never by
-// path: after a file is deleted and put again under the same name (a session handed back and forth),
-// GitHub's contents-by-path read can return the old bytes for a while.
-async function ghEntries(c) {
-  const r = await gh(c, 'GET', '/repos/' + c.repo + '/contents/' + GH_DIR);
-  if (r.status === 404) return [];
-  if (r.status !== 200 || !Array.isArray(r.json)) ghFail(r, tr('목록 읽기'));
-  return r.json;
-}
-async function ghSha(c, name) {
-  const e = (await ghEntries(c)).find((x) => x.name === name);
-  return e ? e.sha : null;
-}
-async function ghBlob(c, sha, what) {
-  const r = await gh(c, 'GET', '/repos/' + c.repo + '/git/blobs/' + sha, { raw: true });
-  if (r.status !== 200) ghFail(r, what);
-  return r.body;
-}
-async function ghPut(c, name, buf, message) {
-  const sha = await ghSha(c, name);
-  const r = await gh(c, 'PUT', ghPath(c, name), { body: { message, content: buf.toString('base64'), ...(sha ? { sha } : {}) } });
-  if (r.status !== 200 && r.status !== 201) ghFail(r, tr('올리기'));
-}
-async function ghDelete(c, name, message) {
-  const sha = await ghSha(c, name);
-  if (!sha) return;
-  const r = await gh(c, 'DELETE', ghPath(c, name), { body: { message, sha } });
-  if (r.status !== 200 && r.status !== 404) ghFail(r, tr('지우기'));
-}
-const ghKey = (c) => Buffer.from(c.key, 'base64');
-
-// Uploads a package; the meta file lets the other side list it without downloading it.
-async function ghPush(c, pkg) {
-  const data = seal(ghKey(c), toBytes(pkg));
-  if (data.length > GH_MAX) fail(tr('꾸러미가 {size}로 너무 큽니다 (GitHub 방식은 90 MB까지). 같은 Wi-Fi 방식을 쓰세요.', { size: mb(data.length) }));
-  const meta = { sessionId: pkg.sessionId, prompt: pkg.prompt, count: pkgCount(pkg), from: { host: pkg.from.host, platform: pkg.from.platform, folder: path.basename(String(pkg.from.root).replace(/\\/g, '/')) }, at: Date.now(), size: data.length, vcs: { type: pkg.vcs.type, remote: pkg.vcs.remote || null } };
-  const msg = 'pocket-handoff ' + pkg.sessionId.slice(0, 8);
-  await ghPut(c, pkg.sessionId + '.pkg', data, msg);
-  await ghPut(c, pkg.sessionId + '.meta', seal(ghKey(c), Buffer.from(JSON.stringify(meta))), msg);
-  return { size: data.length };
+function relayForget() {
+  try { fs.unlinkSync(relayFile()); } catch { /* none */ }
+  try { fs.unlinkSync(legacyGhFile()); } catch { /* none */ }
+  relayReady = null;
+  try { fs.rmSync(relayDir(), { recursive: true, force: true }); } catch { /* left */ }
 }
 
-// Packages waiting in the repository, newest first.
-async function ghList(c) {
+// Uploads a package; returns the one-time code to show (the receiver types it).
+async function relayPushNow(c, pkg) {
+  const code = newCode(12);
+  const salt = crypto.randomBytes(16).toString('hex');
+  const key = deriveKey(code, salt);
+  const data = seal(key, toBytes(pkg));
+  if (data.length > RELAY_MAX) fail(tr('꾸러미가 {size}로 너무 큽니다 (저장소 방식은 90 MB까지). 같은 Wi-Fi 방식을 쓰세요.', { size: mb(data.length) }));
+  const secret = seal(key, Buffer.from(JSON.stringify({ sessionId: pkg.sessionId, prompt: pkg.prompt })));
+  const meta = { app: 'fieldwind-handoff', v: 1, salt, at: Date.now(), size: data.length, count: pkgCount(pkg), vcs: pkg.vcs.type,
+    from: { host: pkg.from.host, platform: pkg.from.platform, folder: path.basename(String(pkg.from.root).replace(/\\/g, '/')) } };
+  await relayRepo(c);
+  const commit = await relayCommit({ 'package.bin': data, 'summary.bin': secret }, JSON.stringify(meta));
+  // A package of the same session not yet taken is replaced (its code no longer opens anything).
+  const p = await relayGit(['push', '--quiet', 'relay', '+' + commit + ':' + RELAY_REF + pkg.sessionId], { net: true });
+  await relayTidy();
+  if (p.code !== 0) fail(tr('저장소에 올리지 못했습니다') + ': ' + gitWhy(p) + '\n' + tr(SIGNIN_HINT));
+  return { code, size: data.length, repo: relayName(c.url) };
+}
+
+// Packages waiting in the repository, newest first (commits only are fetched).
+async function relayListNow(c) {
+  await relayRepo(c);
+  const unread = (r) => fail(tr('저장소({repo})를 읽지 못했습니다', { repo: relayName(c.url) }) + ': ' + gitWhy(r) + '\n' + tr(SIGNIN_HINT));
+  // A fetch whose pattern matches nothing fails without a word: ask first.
+  const ls = await relayGit(['ls-remote', 'relay', RELAY_REF + '*'], { net: true });
+  if (ls.code !== 0) unread(ls);
+  if (!ls.out.toString('utf8').trim()) {
+    const old = await relayGit(['for-each-ref', '--format=%(refname)', RELAY_LOCAL]);
+    for (const ref of old.out.toString('utf8').split('\n').filter(Boolean)) await relayGit(['update-ref', '-d', ref]);
+    return [];
+  }
+  const f = await relayGit(['fetch', '--quiet', '--depth=1', '--filter=blob:none', '--prune', 'relay', '+' + RELAY_REF + '*:' + RELAY_LOCAL + '*'], { net: true });
+  if (f.code !== 0) unread(f);
+  const r = await relayGit(['for-each-ref', '--format=%(refname)%00%(objectname)%00%(contents)%01', RELAY_LOCAL]);
   const out = [];
-  for (const e of await ghEntries(c)) {
-    const m = /^([0-9a-f-]{36})\.meta$/.exec(e.name || '');
-    if (!m || !UUID_RE.test(m[1]) || !e.sha) continue;
-    let body;
-    try { body = await ghBlob(c, e.sha, tr('목록 읽기')); } catch { continue; }
-    try { out.push({ ...JSON.parse(open(ghKey(c), body).toString('utf8')), sessionId: m[1] }); } catch { out.push({ sessionId: m[1], unreadable: true }); }
+  for (const rec of r.out.toString('utf8').split('\x01')) {
+    const [ref, commit, msg] = rec.replace(/^\n/, '').split('\0');
+    const id = String(ref || '').slice(RELAY_LOCAL.length);
+    if (!UUID_RE.test(id)) continue;
+    let m = null; try { m = JSON.parse(String(msg || '').trim()); } catch { /* not ours */ }
+    if (!m || m.app !== 'fieldwind-handoff' || !/^[0-9a-f]{32}$/.test(m.salt || '')) { out.push({ sessionId: id, unreadable: true }); continue; }
+    out.push({ sessionId: id, commit, at: m.at, size: m.size, count: m.count, vcs: m.vcs, from: m.from || {}, salt: m.salt });
   }
   out.sort((a, b) => (b.at || 0) - (a.at || 0));
   return out;
 }
 
-async function ghFetch(c, id) {
-  if (!UUID_RE.test(id)) fail(tr('잘못된 세션 ID입니다.'));
-  const sha = await ghSha(c, id + '.pkg');
-  if (!sha) fail(tr('저장소에 이 세션이 없습니다 (이미 받았을 수 있습니다).'));
-  const body = await ghBlob(c, sha, tr('내려받기'));
-  let buf;
-  try { buf = open(ghKey(c), body); } catch { fail(tr('이 기기의 설정 코드로 열 수 없는 꾸러미입니다. 두 기기의 설정 코드가 같은지 확인하세요.')); }
-  return fromBytes(buf);
+// Opens one package with the code: the small sealed summary first (a wrong code costs no download).
+async function relayTakeNow(c, id, code) {
+  if (!UUID_RE.test(String(id || ''))) fail(tr('잘못된 세션 ID입니다.'));
+  if (normCode(code).length !== 12) fail(tr('코드는 보낸 쪽 화면의 12글자입니다 (예: K7QM-4XPA-R2D8).'));
+  const it = (await relayListNow(c)).find((x) => x.sessionId === id);
+  if (!it) fail(tr('저장소에 이 세션이 없습니다 (이미 받았을 수 있습니다).'));
+  if (it.unreadable) fail(tr('FieldWind 세션 꾸러미가 아닙니다.'));
+  const key = deriveKey(code, it.salt);
+  const s = await relayGit(['cat-file', 'blob', it.commit + ':summary.bin'], { net: true });
+  if (s.code !== 0) fail(tr('저장소에서 내려받지 못했습니다') + ': ' + gitWhy(s));
+  let summary;
+  try { summary = JSON.parse(open(key, s.out).toString('utf8')); } catch { fail(tr('코드가 맞지 않습니다. 보낸 쪽 화면의 코드를 다시 확인하세요.')); }
+  const b = await relayGit(['cat-file', 'blob', it.commit + ':package.bin'], { net: true, maxBytes: MAX_PACKAGE });
+  if (b.code !== 0 || b.big) fail(tr('저장소에서 내려받지 못했습니다') + ': ' + gitWhy(b));
+  const pkg = fromBytes(open(key, b.out));
+  if (pkg.sessionId !== id || summary.sessionId !== id) fail(tr('FieldWind 세션 꾸러미가 아닙니다.'));
+  return { pkg, commit: it.commit };
 }
 
-async function ghRemove(c, id) {
-  const msg = 'pocket-handoff ' + id.slice(0, 8) + ' 받음';
-  await ghDelete(c, id + '.pkg', msg);
-  await ghDelete(c, id + '.meta', msg);
+// After taking it: the branch goes, unless a newer package of the session replaced it meanwhile.
+async function relayRemoveNow(c, id, commit) {
+  await relayRepo(c);
+  const p = await relayGit(['push', '--quiet', '--force-with-lease=' + RELAY_REF + id + ':' + commit, 'relay', ':' + RELAY_REF + id], { net: true });
+  await relayGit(['update-ref', '-d', RELAY_LOCAL + id]);
+  await relayTidy();
+  return p.code === 0;
 }
+const relaySetup = relayLocked(relaySetupNow);
+const relayPush = relayLocked(relayPushNow);
+const relayList = relayLocked(relayListNow);
+const relayTake = relayLocked(relayTakeNow);
+const relayRemove = relayLocked(relayRemoveNow);
+
 
 // ---------------------------------------------------------------- command line (PC)
 
@@ -938,15 +1026,13 @@ const USAGE = `FieldWind 세션 주고받기 (PC 쪽)
   node pocket-handoff.js <휴대폰 주소> <코드>
       휴대폰의 "PC에서 받기" 화면이면: 이 폴더의 세션을 골라 휴대폰으로 보냅니다.
       휴대폰의 "PC로 보내기" 화면이면: 휴대폰의 세션을 이 폴더로 받습니다.
-      휴대폰의 "PC와 설정 맞추기" 화면이면: GitHub 설정을 설정이 없는 쪽으로 복사합니다.
 
-GitHub 비공개 저장소 (어디서든)
-  node pocket-handoff.js setup <설정 코드>       휴대폰에 나온 설정 코드로 연결 (토큰을 물어봅니다)
-  node pocket-handoff.js setup new <저장소>       새 설정 코드 만들기 (휴대폰에 붙여 넣기)
-                                                 저장소: pocket-sessions 처럼 이름만, 또는 계정/이름
+비공개 git 저장소 (어디서든, 이 PC의 git 로그인을 씀)
+  node pocket-handoff.js setup <계정/저장소>     저장소 정하기 (휴대폰과 같은 저장소, 한 번만)
+                                                 GitHub이면 계정/저장소, 다른 곳이면 git 주소
   node pocket-handoff.js setup                   지금 설정 보기
-  node pocket-handoff.js push                    이 폴더의 세션을 골라 올리기
-  node pocket-handoff.js pull [ID]               올라온 세션을 이 폴더로 받기
+  node pocket-handoff.js push                    이 폴더의 세션을 골라 올리기 (코드가 나옴)
+  node pocket-handoff.js pull [ID]               올라온 세션을 이 폴더로 받기 (보낸 쪽 코드를 넣음)
 
   node pocket-handoff.js list                    이 폴더의 세션 목록
 
@@ -954,7 +1040,7 @@ GitHub 비공개 저장소 (어디서든)
   --dir <폴더>       현재 폴더 대신 이 폴더 (프로젝트 폴더)
   --session <ID>     보낼 세션 (없으면 이 폴더의 세션 목록에서 번호로 고름)
   --all              이 폴더의 세션 전체
-  --token <토큰>     GitHub 토큰 (없으면 GH_TOKEN, GITHUB_TOKEN, gh auth token 순서로 찾고 없으면 물어봄)
+  --code <코드>      pull 할 때 보낸 쪽 화면의 코드 (없으면 물어봄)
   --yes              묻지 않고 진행
 `;
 
@@ -964,7 +1050,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--dir') o.dir = argv[++i];
     else if (a === '--session') o.session = argv[++i];
-    else if (a === '--token') o.token = argv[++i];
+    else if (a === '--code') o.code = argv[++i];
     else if (a === '--yes' || a === '-y') o.yes = true;
     else if (a === '--all') o.all = true;
     else if (a === '-h' || a === '--help') o.help = true;
@@ -1034,39 +1120,6 @@ async function cliPack(o, root, where) {
   return pkg;
 }
 
-// The phone's "PC와 설정 맞추기": copy the GitHub setup to whichever side lacks it.
-async function cliGithub(base, h, key, o) {
-  const theirs = (h.summaryOpen || {}).github || null;
-  const mine = ghConfig();
-  if (mine && theirs && theirs.repo === mine.repo && theirs.fp === ghFp(mine)) { console.log(tr('이미 같은 GitHub 설정입니다:') + ' ' + mine.repo); return; }
-  if (!mine && !theirs) fail(tr('두 기기 모두 GitHub 설정이 없습니다. 휴대폰에서 저장소와 토큰을 저장하거나, PC에서 먼저 만드세요:') + '\n  node pocket-handoff.js setup new <' + tr('저장소 이름') + '>');
-  let dir = mine ? 'out' : 'in';
-  if (mine && broadToken(mine.token)) console.log('! ' + tr('PC의 {warn}', { warn: tr(BROAD_WARN) }) + '\n  ' + tr('보내기 전에 바꾸려면:') + ' node pocket-handoff.js setup new ' + mine.repo.split('/')[1] + ' --token <' + tr('새 토큰') + '>');
-  if (mine && theirs) {
-    console.log(tr('두 기기의 GitHub 설정이 다릅니다.') + '\n  PC:     ' + mine.repo + '\n  ' + tr('휴대폰:') + ' ' + theirs.repo + (theirs.repo === mine.repo ? ' ' + tr('(암호 키가 다름)') : ''));
-    const a = o.yes ? '1' : await ask(tr('1) PC 설정을 휴대폰으로  2) 휴대폰 설정을 PC로  (그 밖: 취소) [1]:') + ' ');
-    if (a === '' || a === '1') dir = 'out'; else if (a === '2') dir = 'in'; else { console.log(tr('취소했습니다.')); return; }
-  } else if (!o.yes) {
-    const q = (dir === 'out' ? tr('이 PC의 GitHub 설정({repo}, 토큰 포함)을 휴대폰에 보낼까요? [y/N]', { repo: mine.repo }) : tr('휴대폰의 GitHub 설정({repo}, 토큰 포함)을 이 PC에 저장할까요? [y/N]', { repo: theirs.repo })) + ' ';
-    if (!/^y(es)?$/i.test(await ask(q))) { console.log(tr('취소했습니다.')); return; }
-  }
-  if (dir === 'out' && broadToken(mine.token) && o.yes) console.log('  ' + tr('(--yes: 그대로 보냅니다)'));
-  const h2 = await hello(base.slice(7));
-  const auth = { 'x-challenge': h2.challenge, 'x-proof': proofOf(key, h2.challenge) };
-  if (dir === 'out') {
-    const r = await request('POST', base + '/package', { headers: auth, body: seal(key, toBytes(ghShare(mine))), timeout: 60 * 1000 });
-    let out; try { out = JSON.parse(r.body.toString('utf8')); } catch { out = {}; }
-    if (r.status !== 200) fail(tr('휴대폰이 설정을 저장하지 못했습니다') + ': ' + (out.error || r.status));
-    console.log('\n' + tr('휴대폰에 GitHub 설정을 보냈습니다 ({repo}). 이제 어디서든 GitHub 방식으로 주고받을 수 있습니다.', { repo: mine.repo }));
-  } else {
-    const r = await request('GET', base + '/package', { headers: auth, timeout: 60 * 1000 });
-    if (r.status !== 200) { let e = {}; try { e = JSON.parse(r.body.toString('utf8')); } catch { /* binary */ } fail(tr('받지 못했습니다') + ': ' + (e.error || r.status)); }
-    const c = await ghAdopt(fromBytes(open(key, r.body)));
-    console.log('\n' + tr('휴대폰의 GitHub 설정을 저장했습니다 ({repo}, 비공개 저장소 확인). 이제 push / pull 을 쓸 수 있습니다.', { repo: c.repo }));
-    if (broadToken(c.token)) console.log('! ' + tr(BROAD_WARN));
-  }
-}
-
 function printReceived(res) {
   console.log('\n' + tr('받았습니다.'));
   for (const n of res.notes) console.log('  · ' + n);
@@ -1102,55 +1155,55 @@ async function cliReceive(base, h, key, o, root) {
   printReceived(await unpack(fromBytes(open(key, r.body)), root, { asCli: true }));
 }
 
-async function findToken(o) {
-  if (o.token) return o.token;
-  if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) return process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
-  const r = await run('gh', ['auth', 'token']);
-  if (r.code === 0 && r.out.toString().trim()) { console.log(tr('(GitHub CLI의 로그인 토큰을 씁니다)')); return r.out.toString().trim(); }
-  return ask(tr('GitHub 토큰 (이 저장소의 Contents 읽기·쓰기 권한):') + ' ');
-}
-
 async function cliSetup(o) {
   const a = o._[1];
   if (!a) {
-    const c = ghConfig();
-    if (!c) { console.log(tr('GitHub 설정이 없습니다.\n  휴대폰에서 만든 설정 코드가 있으면: node pocket-handoff.js setup <설정 코드>\n  PC에서 먼저 만들려면:             node pocket-handoff.js setup new <owner/repo>')); return; }
-    console.log(tr('저장소:') + ' ' + c.repo + '\n' + tr('설정 코드 (휴대폰에 붙여 넣기):') + '\n  ' + setupCode(c));
+    const c = relayConfig();
+    if (c) { console.log(tr('저장소:') + ' ' + relayName(c.url) + (relayName(c.url) !== c.url ? '  (' + c.url + ')' : '')); return; }
+    const old = legacyRepo();
+    console.log(tr('저장소 설정이 없습니다. 휴대폰과 같은 비공개 저장소를 적어 주세요:') + '\n  node pocket-handoff.js setup <' + tr('계정/저장소') + '>' + (old ? '\n  ' + tr('(전에 쓰던 저장소: {repo})', { repo: old }) : ''));
     return;
   }
-  if (a === 'forget') { ghForget(); console.log(tr('GitHub 설정을 지웠습니다.')); return; }
-  const isNew = a === 'new';
-  const repo = isNew ? o._[2] : null;
-  if (isNew && !repo) fail(tr('저장소를 적어 주세요: setup new <저장소 이름>'));
-  if (!isNew && !parseSetupCode(a)) fail(tr('설정 코드 형식이 아닙니다. 휴대폰의 GitHub 설정에 나온 ph1:… 코드를 그대로 붙여 넣으세요.'));
-  const token = await findToken(o);
-  const c = await ghSetup({ repo, token, code: isNew ? null : a });
-  console.log('\n' + tr('연결했습니다: {repo} (비공개 저장소 확인)', { repo: c.repo }));
-  if (broadToken(c.token)) console.log('! ' + tr(BROAD_WARN) + '\n  ' + tr('바꾸려면 같은 명령에 --token <새 토큰> 을 붙여 다시 실행하세요.'));
-  if (isNew) console.log(tr('휴대폰의 GitHub 설정에 이 설정 코드를 붙여 넣으세요:') + '\n  ' + setupCode(c));
+  if (a === 'forget') { relayForget(); console.log(tr('저장소 설정을 지웠습니다. 저장소 내용은 그대로 둡니다.')); return; }
+  console.log(tr('저장소를 확인하는 중… (이 PC의 git 로그인을 씁니다)'));
+  const c = await relaySetup({ repo: a });
+  console.log('\n' + tr('연결했습니다: {repo} (쓰기 권한, 비공개 확인)', { repo: relayName(c.url) }));
+  console.log(tr('휴대폰에도 같은 저장소를 적어 두면, 이제 어디서든 push / pull 로 주고받습니다.'));
 }
 
-function needGh() {
-  const c = ghConfig();
-  if (!c) fail(tr('GitHub 설정이 없습니다. 먼저 node pocket-handoff.js setup <설정 코드> 를 실행하세요.'));
+function needRelay() {
+  const c = relayConfig();
+  if (!c) {
+    const old = legacyRepo();
+    fail(tr('저장소 설정이 없습니다. 먼저 실행하세요:') + '\n  node pocket-handoff.js setup ' + (old || '<' + tr('계정/저장소') + '>'));
+  }
   return c;
 }
 
+// The code, big enough to read off a phone across the desk.
+function printCode(code) {
+  console.log('\n  ' + tr('코드') + ':  ' + code + '\n');
+}
+
 async function cliPush(o, root) {
-  const c = needGh();
-  const pkg = await cliPack(o, root, tr('GitHub({repo})로', { repo: c.repo }));
+  const c = needRelay();
+  const pkg = await cliPack(o, root, tr('저장소({repo})로', { repo: relayName(c.url) }));
   if (!pkg) return;
   console.log(tr('올리는 중…'));
-  const r = await ghPush(c, pkg);
+  const r = await relayPush(c, pkg);
   markSent(pkg, 'phone');
-  console.log('\n' + (pkgCount(pkg) > 1 ? tr('올렸습니다 (세션 {n}개, {size}). 휴대폰에서 "PC에서 받기" > GitHub로 받으세요.', { n: pkgCount(pkg), size: mb(r.size) }) : tr('올렸습니다 ({size}). 휴대폰에서 "PC에서 받기" > GitHub로 받으세요.', { size: mb(r.size) })));
+  console.log('\n' + (pkgCount(pkg) > 1 ? tr('올렸습니다 (세션 {n}개, {size}).', { n: pkgCount(pkg), size: mb(r.size) }) : tr('올렸습니다 ({size}).', { size: mb(r.size) })));
+  printCode(r.code);
+  console.log(tr('휴대폰에서 "PC에서 받기" > git 저장소 > 받기를 누르고 이 코드를 넣으세요. 코드는 다시 보여 주지 않습니다 (잊으면 다시 올리면 됩니다).'));
   console.log(tr('그 전에 PC에서 이 세션을 이어가면 기록이 갈라집니다.'));
 }
 
 async function cliPull(o, root) {
-  const c = needGh();
-  const list = (await ghList(c)).filter((x) => !x.unreadable);
-  if (!list.length) { console.log(tr('받을 세션이 없습니다 ({repo}).', { repo: c.repo })); return; }
+  const c = needRelay();
+  console.log(tr('저장소를 읽는 중…'));
+  const list = (await relayList(c)).filter((x) => !x.unreadable);
+  if (!list.length) { console.log(tr('받을 세션이 없습니다 ({repo}).', { repo: relayName(c.url) })); return; }
+  const line = (x) => ago(x.at).padEnd(7) + ' ' + (x.from.host || '?') + ' · ' + (x.from.folder || '') + ' · ' + (x.count > 1 ? tr('세션 {n}개', { n: x.count }) + ' · ' : '') + mb(x.size || 0);
   let it;
   const want = o._[1];
   if (want) {
@@ -1158,16 +1211,20 @@ async function cliPull(o, root) {
     if (!it) fail(tr('그 ID로 올라온 세션이 없습니다') + ': ' + want);
   } else if (list.length === 1 || o.yes) it = list[0];
   else {
-    list.forEach((x, i) => console.log((i + 1) + ') ' + ago(x.at).padEnd(7) + ' ' + (x.from && x.from.host || '?') + ' · ' + (x.from && x.from.folder || '') + ' · ' + (x.count > 1 ? tr('세션 {n}개', { n: x.count }) + ' · ' : '') + (x.prompt || '')));
+    list.forEach((x, i) => console.log((i + 1) + ') ' + line(x)));
     const n = Number(await ask(tr('받을 번호:') + ' '));
     it = list[n - 1];
     if (!it) { console.log(tr('취소했습니다.')); return; }
   }
-  console.log(tr('받을 세션:') + ' ' + it.sessionId + '\n  ' + tr('첫 요청:') + ' ' + (it.prompt || '') + '\n  ' + tr('보낸 곳:') + ' ' + ((it.from && it.from.host) || '?') + ', ' + ago(it.at) + '\n  ' + tr('받을 폴더:') + ' ' + root);
-  if (!o.yes && !/^y(es)?$/i.test(await ask(tr('이 폴더로 받을까요? [y/N]') + ' '))) { console.log(tr('취소했습니다.')); return; }
-  const pkg = await ghFetch(c, it.sessionId);
+  console.log(tr('받을 세션:') + ' ' + it.sessionId + '\n  ' + line(it) + '\n  ' + tr('받을 폴더:') + ' ' + root);
+  const code = o.code || await ask(tr('보낸 쪽 화면의 코드 (12글자):') + ' ');
+  if (!code) { console.log(tr('취소했습니다.')); return; }
+  console.log(tr('내려받는 중…'));
+  const { pkg, commit } = await relayTake(c, it.sessionId, code);
+  console.log(tr('첫 요청:') + ' ' + (pkg.prompt || tr('(없음)')));
+  if (!o.yes && !/^y(es)?$/i.test(await ask(tr('이 폴더로 받을까요? [y/N]') + ' '))) { console.log(tr('취소했습니다. 저장소에는 그대로 남아 있습니다.')); return; }
   const res = await unpack(pkg, root, { asCli: true });
-  await ghRemove(c, it.sessionId);
+  if (!(await relayRemove(c, it.sessionId, commit))) res.notes.push(tr('저장소의 꾸러미를 지우지 못했습니다 (그 사이 같은 세션이 다시 올라왔거나 연결 문제). 받은 것은 그대로 쓰면 됩니다.'));
   printReceived(res);
 }
 
@@ -1196,7 +1253,7 @@ async function main(argv) {
   try { h.summaryOpen = JSON.parse(open(key, Buffer.from(String(h.summary || ''), 'base64')).toString('utf8')); } catch { fail(tr('코드가 맞지 않습니다. 휴대폰 화면의 코드를 다시 확인하세요.')); }
   if (h.mode === 'receive') await cliSend(base, h, key, o, root);
   else if (h.mode === 'send') await cliReceive(base, h, key, o, root);
-  else if (h.mode === 'github') await cliGithub(base, h, key, o);
+  else if (h.mode === 'github') fail(tr('휴대폰의 FieldWind가 옛 버전입니다 (GitHub 설정 넘기기는 없어졌습니다). 휴대폰에서 업데이트한 뒤 저장소 방식을 쓰세요.'));
   else fail(tr('알 수 없는 모드: {mode} (휴대폰의 FieldWind가 더 새 버전입니다. pocket-handoff.js를 다시 받으세요.)', { mode: h.mode }))
 ;
 }
@@ -1204,10 +1261,11 @@ async function main(argv) {
 module.exports = {
   PORT, HandoffError, pack, unpack, listen, markSent, sentMark, clearSentMark, readState, listSessions,
   makeRewriter, normRemote, detectVcs, newCode, deriveKey, proofOf, seal, open, toBytes, fromBytes, hello, request, baseUrl, main, encodeDir,
-  ghConfig, ghPublic, ghSetup, ghForget, ghShare, ghSummary, ghAdopt, ghPush, ghList, ghFetch, ghRemove, parseSetupCode, setupCode,
+  relayUrl, relayName, relayIsPublic, relayConfig, relayPublic, relaySetup, relayForget, relayPush, relayList, relayTake, relayRemove,
 };
 
 if (require.main === module) {
+  interactiveGit = true;
   main(process.argv.slice(2)).catch((e) => {
     console.error('\n' + (e instanceof HandoffError ? e.message : (e.stack || e.message)));
     process.exitCode = 1;

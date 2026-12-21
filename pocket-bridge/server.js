@@ -58,7 +58,7 @@ const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
 
-const VERSION = '0.74.4';
+const VERSION = '0.75.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -1153,25 +1153,29 @@ async function handle(req, res) {
     return sendJson(res, 200, await History.readTranscript(parts[2]));
   }
 
-  // --- session handoff through a private GitHub repository (lib/handoff.js)
-  if (parts[1] === 'handoff' && parts[2] === 'github') {
+  // --- session handoff through a private git repository (lib/handoff.js): this device's own git
+  // sign-in reaches it; each package is sealed with a one-time code the sender shows.
+  if (parts[1] === 'handoff' && parts[2] === 'repo') {
     try {
-      if (parts.length === 3 && method === 'GET') return sendJson(res, 200, Handoff.ghPublic(Handoff.ghConfig()));
-      if (parts.length === 3 && method === 'POST') { const b = await readJson(req); return sendJson(res, 200, Handoff.ghPublic(await Handoff.ghSetup({ repo: b.repo, token: b.token, code: b.code }))); }
-      if (parts.length === 3 && method === 'DELETE') { Handoff.ghForget(); return sendJson(res, 200, { configured: false }); }
-      const c = Handoff.ghConfig();
-      if (!c) throw new HttpError(400, I18n.tr('GitHub 설정이 없습니다.'));
-      if (parts[3] === 'list' && method === 'GET') return sendJson(res, 200, { items: await Handoff.ghList(c) });
+      if (parts.length === 3 && method === 'GET') return sendJson(res, 200, Handoff.relayPublic(Handoff.relayConfig()));
+      if (parts.length === 3 && method === 'POST') { const b = await readJson(req); return sendJson(res, 200, Handoff.relayPublic(await Handoff.relaySetup({ repo: b.repo }))); }
+      if (parts.length === 3 && method === 'DELETE') { Handoff.relayForget(); return sendJson(res, 200, Handoff.relayPublic(null)); }
+      const c = Handoff.relayConfig();
+      if (!c) throw new HttpError(400, I18n.tr('저장소 설정이 없습니다.'));
+      if (parts[3] === 'list' && method === 'GET') {
+        const items = (await Handoff.relayList(c)).map(({ salt, commit, ...x }) => x);
+        return sendJson(res, 200, { items });
+      }
       if (parts[3] === 'push' && method === 'POST') {
         const b = await readJson(req);
         if (!Changes.UUID_RE.test(b.id || '')) throw new HttpError(400, 'bad id');
         const live = sessions.get(b.id);
         if (live && live.status !== 'exited') throw new HttpError(409, I18n.tr('실행 중인 세션입니다. 먼저 세션을 종료하세요.'), { live: true });
         const pkg = await Handoff.pack(b.id, { hostLabel: 'FieldWind' });
-        const r = await Handoff.ghPush(c, pkg);
+        const r = await Handoff.relayPush(c, pkg);
         Handoff.markSent(pkg, 'pc');
-        log('handoff pushed to GitHub', b.id);
-        return sendJson(res, 200, { ok: true, sessionId: b.id, size: r.size, repo: c.repo, vcs: pkg.vcs.type });
+        log('handoff pushed to the repository', b.id);
+        return sendJson(res, 200, { ok: true, sessionId: b.id, size: r.size, repo: r.repo, code: r.code, vcs: pkg.vcs.type });
       }
       if (parts[3] === 'pull' && method === 'POST') {
         const b = await readJson(req);
@@ -1179,9 +1183,10 @@ async function handle(req, res) {
         const cwd = await safePath(b.cwd || CONFIG.defaultCwd);
         const live = sessions.get(b.id);
         if (live && live.status !== 'exited') throw new HttpError(409, I18n.tr('이 휴대폰에서 같은 세션이 실행 중입니다. 먼저 세션을 종료하세요.'));
-        const r = await Handoff.unpack(await Handoff.ghFetch(c, b.id), cwd);
-        await Handoff.ghRemove(c, b.id);
-        log('handoff pulled from GitHub', b.id, 'into', r.root);
+        const { pkg, commit } = await Handoff.relayTake(c, b.id, b.code);
+        const r = await Handoff.unpack(pkg, cwd);
+        if (!(await Handoff.relayRemove(c, b.id, commit))) r.notes.push(I18n.tr('저장소의 꾸러미를 지우지 못했습니다 (그 사이 같은 세션이 다시 올라왔거나 연결 문제). 받은 것은 그대로 쓰면 됩니다.'));
+        log('handoff pulled from the repository', b.id, 'into', r.root);
         return sendJson(res, 200, r);
       }
       throw new HttpError(404, 'not found');
@@ -1223,16 +1228,7 @@ async function handle(req, res) {
             onSent: () => { Handoff.markSent(pkg, 'pc'); log('handoff sent', b.id); },
           });
           handoff = { l, mode: 'send', id: b.id, vcs: { type: pkg.vcs.type, files: (pkg.vcs.files || []).length, ahead: pkg.vcs.ahead || 0, skipped: pkg.vcs.skipped || [] } };
-        } else if (b.mode === 'github') {
-          // GitHub setup over the same link, whichever side has it (the PC script decides).
-          const c = Handoff.ghConfig();
-          const l = await Handoff.listen({
-            mode: 'github', pkg: c ? Handoff.ghShare(c) : null, summary: Handoff.ghSummary(c),
-            onPackage: async (got) => { const c2 = await Handoff.ghAdopt(got); log('handoff GitHub setup received', c2.repo); return { github: 'in', repo: c2.repo, broadToken: Handoff.ghPublic(c2).broadToken }; },
-            onSent: () => log('handoff GitHub setup sent', c.repo),
-          });
-          handoff = { l, mode: 'github' };
-        } else throw new HttpError(400, 'mode must be receive, send or github');
+        } else throw new HttpError(400, 'mode must be receive or send');
       } catch (e) {
         if (e instanceof Handoff.HandoffError) throw new HttpError(400, e.message);
         if (e && e.code === 'EADDRINUSE') throw new HttpError(409, I18n.tr('포트 {port}를 다른 프로그램이 쓰고 있습니다.', { port: Handoff.PORT }));
