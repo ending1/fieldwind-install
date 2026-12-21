@@ -1,10 +1,10 @@
 {
   "format": 2,
-  "bridge": "0.75.3",
+  "bridge": "0.75.4",
   "dir": "pocket-bridge",
   "app": { "versionCode": 42, "versionName": "0.16.3", "file": "FieldWind.apk", "sha256": "2e3b7192d75a24a7a55942eabd635bf7ca3d03112195ead7bbdaaa408a35b82e" },
   "files": {
-    "server.js": "bb2a96de3a610fc96a6c5d8ba8cd9522039ad42b7a117ccf31f63770fa092a7e",
+    "server.js": "ae43cb97687b87222f47eaf56c19b222d3b384640da23b73908000af5843f358",
     "ctl.js": "4a113939eb7eaf2efc270a33b609335f7bf8a098e3f5d2e2fcf0d73663e5dc0d",
     "pocket-bridge.sh": "8d0171f0789863677c163cc1c499905d16612a546529762eb60db115a276f6d5",
     "lib/account.js": "12a074f38ab05bac37bc35da1602494d9034cd4f0af953a43c17db93cc942884",
@@ -20,7 +20,7 @@
     "lib/fileops.js": "e429e770e0519b51b578ab940ab6443f4cba564917cb19bbf8285b62aff390ff",
     "lib/files.js": "38fbb601d74a6f0466836b4569bddcbcd1d0d052ff9bc0a7fec55a6f19cba88a",
     "lib/guard.js": "06670a136d06c903c2079b2a7e2ff2ca8f51ebede42de43496cbf14d76a719b1",
-    "lib/handoff.js": "1adc8e33e42902fbbcba51322c87f8cc78b16fecbe5a577d6f23f357bd976c7d",
+    "lib/handoff.js": "3d0f0d9edec8c6dad183975eb3d42c420602c85c83db03688c95e631a5af406f",
     "lib/history.js": "733bd7a1c5dc8283004bf4011eda5f67cf674dd050c5b689565ecfc2f33215b2",
     "lib/hwptext.js": "b735be70823dafd666735307d0c6c3f97be131c8882020df4d15a84c0eda59a0",
     "lib/i18n-en.js": "5c4c1330b6c71560dbe1df499a4728b97b05c27022e7e3ce59728635b1df72f8",

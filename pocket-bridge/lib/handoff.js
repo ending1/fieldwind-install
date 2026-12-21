@@ -1170,7 +1170,25 @@ function printReceived(res) {
   for (const n of res.notes) console.log('  · ' + n);
   console.log('\n' + tr('이어서 작업하려면:'));
   console.log('  · ' + tr('Claude 데스크톱 앱: 이 폴더({dir})로 새 세션을 열고 입력창에 /resume 을 입력해 고릅니다.', { dir: res.root }));
-  console.log('  · ' + tr('터미널: cd "{dir}" 한 뒤 claude --resume {id}', { dir: res.root, id: res.sessionId }));
+  // The terminal line only where the Claude Code command is on PATH (a PC with the desktop app
+  // alone has none, and `claude` there fails).
+  if (hasClaudeCli()) console.log('  · ' + tr('터미널: cd "{dir}" 한 뒤 claude --resume {id}', { dir: res.root, id: res.sessionId }));
+}
+
+// Whether `claude` runs from a terminal here: an executable of that name on PATH (Windows: with
+// one of PATHEXT's endings). POCKET_HANDOFF_CLAUDE=0/1 decides instead (tests).
+function hasClaudeCli() {
+  const force = process.env.POCKET_HANDOFF_CLAUDE;
+  if (force === '0' || force === '1') return force === '1';
+  const win = process.platform === 'win32';
+  const exts = win ? String(process.env.PATHEXT || '.EXE;.CMD;.BAT;.PS1').split(';').filter(Boolean).concat(['.ps1']) : [''];
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      try { if (fs.statSync(path.join(dir.replace(/^"|"$/g, ''), 'claude' + ext)).isFile()) return true; } catch { /* not here */ }
+    }
+  }
+  return false;
 }
 
 async function cliSend(base, h, key, o, root) {
@@ -1305,7 +1323,7 @@ async function main(argv) {
 
 module.exports = {
   PORT, HandoffError, pack, unpack, listen, markSent, sentMark, clearSentMark, readState, listSessions,
-  makeRewriter, normRemote, detectVcs, newCode, deriveKey, proofOf, seal, open, toBytes, fromBytes, hello, request, baseUrl, main, encodeDir,
+  makeRewriter, normRemote, detectVcs, hasClaudeCli, newCode, deriveKey, proofOf, seal, open, toBytes, fromBytes, hello, request, baseUrl, main, encodeDir,
   relayUrl, relayName, relayIsPublic, relayConfig, relayPublic, relaySetup, relayForget, relayPush, relayList, relayTake, relayRemove,
 };
 
