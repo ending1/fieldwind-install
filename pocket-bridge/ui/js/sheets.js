@@ -139,10 +139,17 @@ function placeSheet() {
     sh.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - 348, r.left))) + 'px';
     return;
   }
-  if (!isWide() || !sheetAnchor || !sheetAnchor.offsetParent) { sh.style.left = sh.style.bottom = ''; return; }
+  if (!isWide() || !sheetAnchor || !sheetAnchor.offsetParent) { sh.style.left = sh.style.bottom = sh.style.maxHeight = ''; return; }
   const r = sheetAnchor.getBoundingClientRect();
-  sh.style.bottom = Math.round(window.innerHeight - r.top + 8) + 'px';
-  sh.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - 348, r.right - 340))) + 'px';
+  // A long sheet (the status check has a dozen rows) was cut at 70% of the window with the rest
+  // behind a scroll nobody saw (사용자 2026-12-21): it takes the room above its row, and when even
+  // that is too little, the whole window height.
+  sh.style.maxHeight = '';
+  const want = sh.scrollHeight, room = r.top - 16;
+  if (want > room) { sh.style.maxHeight = (window.innerHeight - 16) + 'px'; sh.style.bottom = '8px'; }
+  else { sh.style.maxHeight = want + 'px'; sh.style.bottom = Math.round(window.innerHeight - r.top + 8) + 'px'; }
+  const w = sh.offsetWidth || 340;
+  sh.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w))) + 'px';
 }
 // A sheet's parts without the empty ones (a null or false spread into replaceChildren would show as text).
 const sheetParts = (parts) => parts.filter((x) => x != null && x !== false);
@@ -176,6 +183,8 @@ function renderSheet() {
   else if (sheetKind === 'dbtables') el.replaceChildren(...dbTablesSheet().filter((x) => x != null && x !== false));
   else if (sheetKind === 'dbcell') el.replaceChildren(...dbCellSheet().filter((x) => x != null && x !== false));
   else if (sheetKind === 'dbcsv') el.replaceChildren(...dbCsvSheet().filter((x) => x != null && x !== false));
+  el.classList.toggle('two-col', sheetKind === 'doctor');
+  if (!el.classList.contains('hidden')) placeSheet(); // the content changed (the status check fills in later): fit again
 }
 
 let showMoreModels = false;
@@ -907,9 +916,11 @@ function doctorSheet() {
         : warn ? tr('주의할 점이 {n}개 있습니다.', { n: warn }) : tr('모두 정상입니다.')));
   }
   const order = { fail: 0, warn: 1, ok: 2, info: 3 };
+  const list = h('div', { class: 'doc-list' }); // two columns on a wide screen (CSS), so the dozen rows fit
+  out.push(list);
   for (const c of [...all].sort((a, b) => order[a.status] - order[b.status])) {
     const can = c.fix && doctorFixAvailable(c.fix);
-    out.push(h('div', { class: 'svc-row doc-row' },
+    list.append(h('div', { class: 'svc-row doc-row' },
       h('span', { class: 'svc-dot ' + (DOC_DOT[c.status] || 'off') }),
       h('div', { class: 'grow' }, h('div', { class: 'main' }, c.label), h('div', { class: 'sub' + (c.status === 'fail' ? ' err' : '') }, c.detail)),
       can ? h('button', { class: 'btn small' + (c.status === 'fail' ? ' primary' : ''), onclick: () => doctorFix(c.fix) }, FIX_LABEL[c.fix]) : null));

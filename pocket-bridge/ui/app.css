@@ -398,6 +398,9 @@ body.wide .perm .actions .kbd { font-size: 11px; opacity: .7; margin-left: 4px; 
 body.wide #sheet { right: auto; width: 340px; max-height: 70vh;
   border-radius: 14px; border: 1px solid var(--line); padding-bottom: 10px; }
 body.wide #sheet::before { display: none; }
+/* the status check: a dozen rows, in two columns beside the drawer (they were cut at 70% of the window) */
+body.wide #sheet.two-col { width: min(660px, calc(100vw - 16px)); }
+body.wide #sheet.two-col .doc-list { display: grid; grid-template-columns: 1fr 1fr; column-gap: 6px; }
 body.wide #sheet-scrim { background: transparent; }
 body.dragging { cursor: col-resize; user-select: none; }
 
