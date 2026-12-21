@@ -229,7 +229,7 @@ function repoSetup() {
     h('details', { class: 'ho-more' }, h('summary', null, tr('처음 한 번 준비')),
       hoP(tr('1. GitHub에서 빈 비공개(Private) 저장소를 하나 만듭니다 (예: fw-sessions). 공개 저장소는 쓰지 않습니다.'), 'muted'),
       hoP(tr('2. 이 휴대폰에서 그 저장소로 git push가 되어야 합니다. 안 되면 Termux에서 한 번:'), 'muted'),
-      cmdRow('pkg install -y gh && gh auth login && gh auth setup-git'),
+      cmdRow('pkg install -y gh && (gh auth status || gh auth login) && gh auth setup-git'),
       hoP(tr('3. PC에도 같은 저장소를 정합니다 (PC의 평소 git 로그인을 씀):'), 'muted'),
       cmdRow(HANDOFF_CMD + ' setup <' + tr('계정/저장소') + '>'),
       hoP(tr('GitHub 말고 다른 git 서버도 됩니다. 그때는 git 주소(https://… 또는 git@…)를 적으세요.'), 'muted')),

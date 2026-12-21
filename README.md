@@ -104,7 +104,7 @@ PC의 Claude Code에서 하던 대화를 휴대폰에서 이어 하거나, 휴�
 2. **같은 프로젝트를 양쪽에**: PC와 휴대폰 모두 같은 git 또는 SVN 저장소를 받아 둡니다. 바뀐 부분만 보내므로 원본이 양쪽에 있어야 합니다.
 3. **git 저장소 방식을 쓸 사람만** (브리지 0.75.0부터, 토큰 없음):
    1. GitHub에 빈 비공개(Private) 저장소를 하나 만듭니다(예: `fw-sessions`). 공개 저장소는 쓰지 않습니다.
-   2. 두 기기 모두 그 저장소로 `git push`가 되어야 합니다. PC는 평소 쓰는 git 로그인이면 되고, 휴대폰은 Termux에서 한 번 `pkg install -y gh && gh auth login && gh auth setup-git`을 실행합니다(GitHub 로그인은 휴대폰 브라우저에서 코드 입력, Ubuntu 모드면 Ubuntu 안에서 `apt install gh`).
+   2. 두 기기 모두 그 저장소로 `git push`가 되어야 합니다. PC는 평소 쓰는 git 로그인이면 되고, 휴대폰은 Termux에서 한 번 `pkg install -y gh && (gh auth status || gh auth login) && gh auth setup-git`을 실행합니다(이미 로그인돼 있으면 로그인은 건너뜀. 처음이면 휴대폰 브라우저에서 코드 입력, Ubuntu 모드면 Ubuntu 안에서 `apt install gh`).
    3. 두 기기에 같은 저장소를 적습니다. 휴대폰은 **PC에서 받기 → git 저장소** 칸, PC는 아래 명령입니다.
       ```powershell
       node $HOME/pocket-handoff.js setup <계정>/fw-sessions

@@ -111,7 +111,7 @@ Continue on the phone a conversation you had in Claude Code on the PC, or contin
 2. **The same project on both**: check out the same git or SVN repository on both the PC and the phone. Only the changes are sent, so the original must be on both sides.
 3. **Only for the git repository way** (since bridge 0.75.0, no token):
    1. Create an empty private repository on GitHub (for example `fw-sessions`). Public repositories are not used.
-   2. Both devices must be able to `git push` to it. The PC's usual git sign-in is enough; on the phone run `pkg install -y gh && gh auth login && gh auth setup-git` once in Termux (GitHub sign-in is a code entered in the phone's browser; in Ubuntu mode, `apt install gh` inside Ubuntu).
+   2. Both devices must be able to `git push` to it. The PC's usual git sign-in is enough; on the phone run `pkg install -y gh && (gh auth status || gh auth login) && gh auth setup-git` once in Termux (sign-in is skipped when already signed in; the first time it is a code entered in the phone's browser; in Ubuntu mode, `apt install gh` inside Ubuntu).
    3. Enter the same repository on both: on the phone in **Receive from PC → git repository**, on the PC with this command.
       ```powershell
       node $HOME/pocket-handoff.js setup <account>/fw-sessions
