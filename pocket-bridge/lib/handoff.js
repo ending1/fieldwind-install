@@ -55,16 +55,15 @@ const fail = (msg) => { throw new HandoffError(msg); };
 
 // ---------------------------------------------------------------- processes
 
-// timeout: killed after that many ms (timedOut). errOut: its messages go to this terminal (the PC
-// command, while git may ask for a sign-in) instead of being kept.
-function run(cmd, args, { cwd, input, maxBytes = 1024 * 1024 * 1024, env, timeout, errOut } = {}) {
+// timeout: killed after that many ms (timedOut).
+function run(cmd, args, { cwd, input, maxBytes = 1024 * 1024 * 1024, env, timeout } = {}) {
   return new Promise((resolve) => {
     let p;
-    try { p = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', errOut ? 'inherit' : 'pipe'], windowsHide: true }); } catch (e) { resolve({ code: -1, out: Buffer.alloc(0), err: e.message }); return; }
+    try { p = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); } catch (e) { resolve({ code: -1, out: Buffer.alloc(0), err: e.message }); return; }
     const out = []; const err = []; let n = 0; let timedOut = false;
     const timer = timeout ? setTimeout(() => { timedOut = true; try { p.kill(); } catch { /* gone */ } }, timeout) : null;
     p.stdout.on('data', (d) => { n += d.length; if (n <= maxBytes) out.push(d); });
-    if (p.stderr) p.stderr.on('data', (d) => err.push(d));
+    p.stderr.on('data', (d) => err.push(d));
     p.on('error', (e) => { clearTimeout(timer); resolve({ code: -1, out: Buffer.alloc(0), err: e.message }); });
     p.on('close', (code) => { clearTimeout(timer); resolve({ code: timedOut ? -1 : code, out: Buffer.concat(out), err: Buffer.concat(err).toString('utf8').trim(), big: n > maxBytes, timedOut }); });
     p.stdin.on('error', () => { /* program did not read it */ });
@@ -758,8 +757,10 @@ const RELAY_LOCAL = 'refs/remotes/relay/fw/';
 const relayFile = () => path.join(stateDir(), 'relay.json');
 const relayDir = () => path.join(stateDir(), 'relay.git');
 const legacyGhFile = () => path.join(stateDir(), 'github.json'); // 0.74 and before: repo + token + key
-// The PC command lets git ask for a sign-in (Git Credential Manager's window, a prompt) and shows
-// its messages; the bridge never waits for one.
+// The PC command lets git ask for a sign-in (Git Credential Manager's window, or git's own prompt,
+// which talks to the terminal directly, not through stderr); the bridge never waits for one. Git's
+// messages are kept either way: the server's chatter ("remote: Create a pull request…") is not
+// for the user, and a failure shows its last lines.
 let interactiveGit = false;
 
 function relayEnv() {
@@ -774,10 +775,11 @@ function relayEnv() {
 // git in the relay's own bare repository; net: talks to the repository (longer wait, sign-in).
 function relayGit(args, { net = false, input, maxBytes } = {}) {
   return run('git', ['-c', 'safe.directory=*', ...args], {
-    cwd: relayDir(), input, maxBytes, env: relayEnv(), timeout: net ? 15 * 60 * 1000 : 60 * 1000, errOut: net && interactiveGit,
+    cwd: relayDir(), input, maxBytes, env: relayEnv(), timeout: net ? 15 * 60 * 1000 : 60 * 1000,
   });
 }
-const gitWhy = (r) => String(r.err || '').split('\n').map((s) => s.trim()).filter(Boolean).slice(-2).join(' / ') || (r.timedOut ? tr('응답이 없습니다 (시간 초과)') : 'git ' + r.code);
+const gitWhy = (r) => String(r.err || '').split('\n').map((s) => s.trim())
+  .filter((s) => s && !/^remote:\s*($|Create a pull request|https?:\/\/\S+\/pull\/new\/)/i.test(s)).slice(-2).join(' / ') || (r.timedOut ? tr('응답이 없습니다 (시간 초과)') : 'git ' + r.code);
 const SIGNIN_HINT = '· 이 기기에서 그 저장소로 git push가 되는지 확인하세요. GitHub는 gh auth login 뒤 gh auth setup-git 으로 로그인할 수 있습니다.';
 
 // What the user typed, as a git address: owner/name and github.com/owner/name mean GitHub over
