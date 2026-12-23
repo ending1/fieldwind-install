@@ -14,9 +14,12 @@ const { tr } = require('./i18n');
 
 // ---------------------------------------------------------------- changes (file checkpoints)
 // Claude Code keeps a copy of every file before its Edit/Write tools change it
-// (~/.claude/file-history/<session>/<sha256(path)[0:16]>@v<n>; v1 = before the first
-// change in the session; no v1 = the file did not exist). The CLI's rewind_files
-// control request puts files back as they were before a given user message, and with
+// (~/.claude/file-history/<session>/<name>@v<n>; v1 = before the first change in the session).
+// Up to CLI 2.1.334 <name> is sha256(path)[0:16] and a file without v1 did not exist. Newer ones
+// (seen in 2.1.352 and 2.1.356) give every copy a name of its own: which file it belongs to is
+// only in the transcript (file-history-snapshot, and file-history-delta when a file is first
+// touched; backupFileName null = did not exist). The transcript is read first for both.
+// The CLI's rewind_files control request puts files back as they were before a given user message, and with
 // dry_run lists what would change. Checked on CLI 2.1.334 (2026-12-05), also after --resume.
 // Changes made by shell commands (Bash) are not tracked by the CLI, so not here either.
 
@@ -42,22 +45,38 @@ function promptIds(s) {
 }
 
 function historyDir(s) { return path.join(CLAUDE_DIR, 'file-history', (s.info && s.info.claudeSessionId) || s.id); }
-function backupFile(s, file, v = 1) {
-  return path.join(historyDir(s), crypto.createHash('sha256').update(file).digest('hex').slice(0, 16) + '@v' + v);
-}
+const pathHash = (file) => crypto.createHash('sha256').update(file).digest('hex').slice(0, 16);
+function backupFile(s, file, v = 1) { return path.join(historyDir(s), pathHash(file) + '@v' + v); }
 
 const isFile = (p) => fsp.stat(p).then((x) => x.isFile()).catch(() => false);
 
-// Was `file` made in this session (so putting it back means taking it away)? A missing
-// backup alone is not proof: the CLI also cleans old backups up. So: true only when the
-// CLI clearly keeps backups for this session and the file is not older than the session;
-// null = cannot tell (then the app offers no per-file revert for it).
-async function createdHere(s, file, sinceTs) {
-  if (await isFile(backupFile(s, file))) return false;
+// `file` as it was before this session first changed it: { file: the copy }, { none: true } when
+// it did not exist, or null when that cannot be told (then the app offers no revert for it).
+// "Did not exist" is never guessed from a missing copy where the CLI names its copies freely:
+// a changed file would be taken away instead of put back. For the older naming, which does not
+// record a file made in the latest turn, a missing v1 still says so, unless the file is older
+// than the session or the CLI keeps no backups for it (it also cleans old ones up).
+async function startCopy(s, file, sinceTs) {
+  const old = backupFile(s, file);
+  const h = await backupIndex(s).catch(() => null);
+  if (!h) return await isFile(old) ? { file: old } : null;
+  const get = (m) => m.get(file) || m.get('#' + pathHash(file));
+  const first = get(h.first); const redone = get(h.redone);
+  if (first && first.none) return first;
+  if (first && !first.late) return !redone && await isFile(first.file) ? first : null;
+  // Not in the transcript, or first seen there as a later copy: the older naming did not record a
+  // file first touched in a turn, its v1 is the start copy (unless it was written anew since).
+  if (await isFile(old)) return redone ? null : { file: old };
+  if (h.free || redone || (first && !(await isFile(first.file)))) return null;
   if (!(await fsp.stat(historyDir(s)).then((x) => x.isDirectory()).catch(() => false))) return null;
   const st = await fsp.lstat(file).catch(() => null);
   if (st && st.birthtimeMs > 0 && sinceTs && st.birthtimeMs < sinceTs - 2000) return null;
-  return true;
+  return { none: true };
+}
+// Made in this session: true / false, null = cannot tell.
+async function createdHere(s, file, sinceTs) {
+  const c = await startCopy(s, file, sinceTs);
+  return c ? Boolean(c.none) : null;
 }
 
 // Files taken away by a revert go here, never straight to nothing (kept 30 days).
@@ -147,40 +166,99 @@ function transcriptOf(s) {
   for (const d of dirs) { const p = path.join(d, sid + '.jsonl'); if (fs.existsSync(p)) return p; }
   return null;
 }
-// One read of the transcript per request reviewed: every file's copy for that message, kept
-// until the transcript changes (a review going through 20 files reads it once).
-async function snapshotMap(s, msgId) {
+// What the transcript says about the copies: first = each file's earliest entry ({ late } when that
+// is already a v2 or later: not the start), redone = files whose v1 was written again later,
+// turns = message id -> each file's copy for that message, free = the CLI names its copies freely
+// (see the top of this file). Files are keyed by path and, for the older naming, by '#' + the path's
+// hash. Kept with the session; when the transcript grows only the new part is read (a long
+// conversation is tens of MB, and the list asks once per file).
+function newIndex(s, t, ino) {
+  return { t, ino, offset: 0, key: null, base: s.startCwd || s.cwd || '', dir: historyDir(s), first: new Map(), redone: new Map(), turns: new Map(), free: false, real: new Map() };
+}
+function realDir(h, d) {
+  if (!h.real.has(d)) { let r = d; try { r = fs.realpathSync(d); } catch { /* gone: compared as written */ } h.real.set(d, r); }
+  return h.real.get(d);
+}
+function indexEntry(h, msgId, k, b) {
+  if (!b || typeof k !== 'string' || !k) return;
+  // a conversation that came from Windows may still have its separators here
+  const rel = path.sep === '/' && k.includes('\\') && !k.includes('/') ? k.replace(/\\/g, '/') : k;
+  // The folder the CLI wrote down decides. A relative name alone may belong to another folder
+  // (a worktree): it counts only when it leads to that same folder.
+  const abs = path.resolve(h.base, rel);
+  const paths = [];
+  if (typeof b.realParentDir === 'string' && path.isAbsolute(b.realParentDir)) {
+    paths.push(path.join(b.realParentDir, path.basename(rel)));
+    if (abs !== paths[0] && realDir(h, path.dirname(abs)) === realDir(h, b.realParentDir)) paths.push(abs);
+  } else paths.push(abs);
+  let v;
+  if (b.backupFileName === null) v = { none: true };
+  else if (typeof b.backupFileName === 'string' && b.backupFileName) v = { file: path.join(h.dir, path.basename(b.backupFileName)), time: b.backupTime };
+  else return; // a form not known: says nothing
+  if (v.file) {
+    const name = path.basename(v.file).split('@')[0];
+    if (!paths.some((p) => pathHash(p) === name)) h.free = true;
+    paths.push('#' + name);
+  }
+  const turn = h.turns.get(msgId) || h.turns.set(msgId, new Map()).get(msgId);
+  for (const p of paths) {
+    const f = h.first.get(p);
+    if (!f) h.first.set(p, b.version > 1 ? { ...v, late: true } : v);
+    else if (v.file && !(b.version > 1) && (f.none || f.late || (f.file === v.file && f.time !== v.time))) h.redone.set(p, true);
+    // the first entry of a message wins: later updates of it add files first touched in that
+    // turn and do not change what was there before it
+    if (!turn.has(p)) turn.set(p, v);
+  }
+}
+function indexText(h, text) {
+  for (const ln of text.split('\n')) {
+    if (!ln.includes('"file-history-')) continue;
+    let e; try { e = JSON.parse(ln); } catch { continue; }
+    if (e.type === 'file-history-delta') { h.free = true; indexEntry(h, e.snapshotMessageId, e.trackingPath, e.backup); }
+    else if (e.type === 'file-history-snapshot') {
+      const snap = e.snapshot || {};
+      for (const [k, b] of Object.entries(snap.trackedFileBackups || {})) indexEntry(h, snap.messageId || e.messageId, k, b);
+    }
+  }
+}
+async function readIndex(s) {
   const t = transcriptOf(s);
   if (!t) return null;
   const st = await fsp.stat(t).catch(() => null);
-  if (!st || st.size > 64 * 1024 * 1024) return null;
-  const key = t + '|' + st.mtimeMs + '|' + st.size + '|' + msgId;
-  if (s.snapCache && s.snapCache.key === key) return s.snapCache;
-  const text = await fsp.readFile(t, 'utf8');
-  const base = s.startCwd || s.cwd || '';
-  const byPath = new Map(); const byHash = new Map();
-  for (const ln of text.split('\n')) {
-    if (!ln.includes('"file-history-snapshot"') || !ln.includes(msgId)) continue;
-    let e; try { e = JSON.parse(ln); } catch { continue; }
-    const snap = e.snapshot || {};
-    if ((snap.messageId || e.messageId) !== msgId) continue;
-    // the first entry for a file wins: later updates of the same message add files first
-    // touched in that turn and do not change what was there before it
-    for (const [k, b] of Object.entries(snap.trackedFileBackups || {})) {
-      const v = b && b.backupFileName ? { file: path.join(historyDir(s), path.basename(b.backupFileName)) } : { none: true };
-      const p = path.resolve(base, k);
-      if (!byPath.has(p)) byPath.set(p, v);
-      if (b && typeof b.backupFileName === 'string') { const h = b.backupFileName.split('@')[0]; if (!byHash.has(h)) byHash.set(h, v); }
+  if (!st) return null;
+  const key = t + '|' + st.mtimeMs + '|' + st.size;
+  let h = s.snapCache;
+  if (h && h.key === key) return h;
+  // not simply grown (another file, replaced, shortened): from the beginning
+  if (!h || h.t !== t || h.ino !== st.ino || st.size <= h.size || h.dir !== historyDir(s)) h = newIndex(s, t, st.ino);
+  s.snapCache = null; // a read that fails half way is not kept
+  let rest = [];
+  if (st.size > h.offset) {
+    const input = fs.createReadStream(t, { start: h.offset, end: st.size - 1, highWaterMark: 1 << 20 });
+    for await (const chunk of input) {
+      const nl = chunk.lastIndexOf(10);
+      if (nl < 0) { rest.push(chunk); continue; }
+      const block = Buffer.concat([...rest, chunk.subarray(0, nl + 1)]);
+      rest = nl + 1 < chunk.length ? [chunk.subarray(nl + 1)] : [];
+      h.offset += block.length; // whole lines only: an unfinished last line is read next time
+      if (block.includes('"file-history-')) indexText(h, block.toString('utf8'));
     }
   }
-  s.snapCache = { key, byPath, byHash };
-  return s.snapCache;
+  h.key = key; h.size = st.size;
+  s.snapCache = h;
+  return h;
+}
+// One read at a time per session.
+function backupIndex(s) {
+  const p = (s.snapBusy || Promise.resolve()).catch(() => {}).then(() => readIndex(s));
+  s.snapBusy = p;
+  return p;
 }
 async function snapshotCopy(s, file, msgId) {
   if (!msgId) return null;
-  const m = await snapshotMap(s, msgId);
-  if (!m) return null;
-  return m.byPath.get(file) || m.byHash.get(crypto.createHash('sha256').update(file).digest('hex').slice(0, 16)) || null;
+  const h = await backupIndex(s);
+  const turn = h && h.turns.get(msgId);
+  return (turn && (turn.get(file) || turn.get('#' + pathHash(file)))) || null;
 }
 // Without a transcript entry: the first backup made after that request (the CLI backs a file
 // up right before its first edit in a turn). Null when there is none.
@@ -203,10 +281,12 @@ async function changeFile(s, file, { last } = {}) {
   try { await safePath(file, { mustExist: false }); } catch { return { path: file, before: null, after: null, outside: true }; }
   const turn = last ? await beforeTurn(s, file, s.lastSinceTs, s.lastSinceId) : null;
   // none: the file did not exist before that request (made in it)
-  const before = turn && turn.none ? { text: null } : await readSmall((turn && turn.file) || backupFile(s, file));
+  const start = await startCopy(s, file, s.changesSince && s.changesSince.ts);
+  const from = turn || start;
+  const before = from && from.file ? await readSmall(from.file) : { text: null };
   const after = await readSmall(file);
-  const created = await createdHere(s, file, s.changesSince && s.changesSince.ts);
-  return { path: file, before: before.text, after: after.text, created: turn && turn.none ? true : created === true, unknown: turn && turn.none ? false : created === null, base: !last ? 'start' : turn || !(await isFile(backupFile(s, file))) ? 'last' : 'start',
+  const created = start ? Boolean(start.none) : null;
+  return { path: file, before: before.text, after: after.text, created: turn && turn.none ? true : created === true, unknown: turn && turn.none ? false : created === null, base: !last ? 'start' : turn || !(start && start.file) ? 'last' : 'start',
     tooBig: Boolean(before.tooBig || after.tooBig), binary: Boolean(before.binary || after.binary) };
 }
 
@@ -220,14 +300,12 @@ async function revertFile(s, file) {
   const real = await safePath(file, { mustExist: false });
   s.rewinding = true;
   try {
-    let buf = null;
-    try { buf = await fsp.readFile(backupFile(s, file)); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const start = await startCopy(s, file, s.changesSince && s.changesSince.ts);
+    if (!start) throw new HttpError(409, 'no copy from before this session; cannot tell what it was', { unknown: true });
+    const buf = start.none ? null : await fsp.readFile(start.file);
     let trashed = null;
     if (buf) await Files.atomicWrite(real, buf);
-    else {
-      if ((await createdHere(s, file, s.changesSince && s.changesSince.ts)) !== true) throw new HttpError(409, 'no copy from before this session; cannot tell what it was', { unknown: true });
-      trashed = await toTrash(real);
-    }
+    else trashed = await toTrash(real);
     s.lastChanges.delete(file);
     s.noteRewind(file + ' → ' + tr('세션 시작 전 상태') + (buf ? '' : ' (' + tr('이 세션에서 만든 파일이라 치움') + ')'));
     s.push({ kind: 'file_reverted', path: file, removed: !buf, trash: trashed });

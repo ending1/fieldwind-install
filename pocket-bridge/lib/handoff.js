@@ -192,7 +192,7 @@ function makeRewriter(src, dst) {
   const str = (s) => (s.toLowerCase().includes(needle) ? s.replace(re, (m, tail) => dst + tail.replace(/[\\/]/g, sep)) : s);
   const relKey = (k) => (dstWin ? k.replace(/\//g, '\\') : k.replace(/\\/g, '/'));
   function walkValue(v, parentKey) {
-    if (typeof v === 'string') return str(v);
+    if (typeof v === 'string') return parentKey === 'trackingPath' ? relKey(str(v)) : str(v); // file-history-delta: a file name
     if (Array.isArray(v)) return v.map((x) => walkValue(x));
     if (v && typeof v === 'object') {
       const o = {};
