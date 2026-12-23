@@ -57,8 +57,9 @@ const Native = require('./lib/native');
 const { permRisk } = require('./lib/risk');
 const I18n = require('./lib/i18n');
 const Inspect = require('./lib/inspect');
+const CliUpdate = require('./lib/cliupdate');
 
-const VERSION = '0.75.5';
+const VERSION = '0.76.0';
 // The updater runs a downloaded server with --self-check: load everything, start nothing.
 const SELF_CHECK = process.argv[2] === '--self-check';
 
@@ -798,7 +799,9 @@ function saveCommands(list) {
 // ---------------------------------------------------------------- claude version (best effort)
 
 let CLAUDE_VERSION = null;
-if (!SELF_CHECK) execFile(CONFIG.claudeBin, ['--version'], { timeout: 60000 }, (err, out) => { if (!err) CLAUDE_VERSION = out.trim(); });
+// Read again after an update of Claude Code (lib/cliupdate.js).
+const readClaudeVersion = () => new Promise((resolve) => execFile(CONFIG.claudeBin, ['--version'], { timeout: 60000 }, (err, out) => { if (!err) CLAUDE_VERSION = out.trim(); resolve(CLAUDE_VERSION); }));
+if (!SELF_CHECK) readClaudeVersion();
 
 // ---------------------------------------------------------------- web UI (static, no secrets)
 
@@ -940,6 +943,12 @@ async function handle(req, res) {
   if (method === 'GET' && url.pathname === '/api/attention') return sendJson(res, 200, attention());
   if (method === 'GET' && url.pathname === '/api/doctor') return sendJson(res, 200, await Doctor.doctor());
   if (method === 'POST' && url.pathname === '/api/update/bridge') return sendJson(res, 200, await Update.updateBridge(Boolean((await readJson(req)).force)));
+  // Claude Code itself, in the background: start (POST), how far (GET), stop (DELETE)
+  if (url.pathname === '/api/update/claude') {
+    if (method === 'POST') return sendJson(res, 200, await Update.updateClaude());
+    if (method === 'GET') return sendJson(res, 200, CliUpdate.status());
+    if (method === 'DELETE') return sendJson(res, 200, CliUpdate.cancel());
+  }
 
   // --- 앱 검사 허용: the app's DevTools pass-through, for fw-inspect
   if (url.pathname === '/api/inspect') return sendJson(res, 200, await Inspect.handle(method, () => readJson(req)));
@@ -1487,6 +1496,7 @@ initRoots().then(() => {
   });
 });
 
+module.exports.readClaudeVersion = readClaudeVersion;
 Object.defineProperty(module.exports, 'CLAUDE_VERSION', { get: () => CLAUDE_VERSION, enumerable: true }); // set later
 module.exports.VERSION = VERSION;
 module.exports.sessions = sessions;

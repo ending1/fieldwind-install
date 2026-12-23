@@ -29,7 +29,7 @@ FieldWind는 휴대폰 안에서 **Claude Code**(Anthropic의 공식 프로그�
 | claude.ai에서 연결한 서비스(Jira, Gmail, Google Drive 등) | 그 서비스 (Anthropic을 거쳐) | 사용자가 **claude.ai 계정에 그 서비스를 연결해 둔 경우에만**, Claude가 그 도구를 쓸 때. 연결하지 않았으면 없습니다. 연결과 해제는 claude.ai 설정에서 합니다 |
 | 연결 점검 | api.anthropic.com (내용 없이 HEAD 요청) | 앱의 "상태 점검"을 열 때 |
 | 업데이트 확인·내려받기 | GitHub (ending1/fieldwind-install) | 하루 두 번 이하 확인. 설치는 사용자가 누를 때만. 아래 "업데이트 파일 확인" 참고 |
-| 설치할 때의 프로그램 | Termux 패키지 서버, downloads.claude.ai(SHA-256 확인), 문서용 Python 부품은 PyPI | 설치·도구 추가 때만 |
+| 설치할 때의 프로그램 | Termux 패키지 서버, downloads.claude.ai(SHA-256 확인), 문서용 Python 부품은 PyPI | 설치·도구 추가 때, 그리고 업데이트 메뉴에서 Claude Code 업데이트를 누를 때만 |
 | 디버거·DB 드라이버 | GitHub, PyPI, Open VSX | 개발 기능에서 사용자가 받기를 누를 때만 |
 | 사용자가 등록한 서버 | 그 서버 (SSH/SFTP) | 배포·로그 보기를 할 때만 |
 | PC와 대화 옮기기 (git 저장소 방식) | 사용자가 정한 **비공개** git 저장소 (이 기기의 git 로그인) | 사용자가 올리기·받기를 누를 때만. 내용은 올릴 때마다 새 일회용 코드(12글자)로 암호화(AES-256-GCM)하고, 받으면 저장소에서 지웁니다. 저장소에 평문으로 남는 것은 시각·기기 이름·폴더 이름·대화 수·크기뿐이고, FieldWind는 토큰을 저장하지 않습니다 |

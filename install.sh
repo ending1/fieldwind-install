@@ -358,7 +358,7 @@ install_native() {
   if [ "$(cat "$HOME/.local/share/pocket-claude/current" 2>/dev/null)" = "$CLAUDE_VERSION" ] && claude --version 2>/dev/null | grep -q "^$CLAUDE_VERSION "; then
     ok "$(L "Claude Code $CLAUDE_VERSION 이미 설치됨" "Claude Code $CLAUDE_VERSION already installed")"
   else
-    RUN_WATCH="$HOME/.local/share/pocket-claude/versions/.$CLAUDE_VERSION.download" RUN_TOTAL=334 \
+    RUN_WATCH="$HOME/.local/share/pocket-claude/versions/.$CLAUDE_VERSION.download" RUN_TOTAL=$CLAUDE_MB \
       run "$(L "Claude Code $CLAUDE_VERSION 내려받기·확인 (약 350MB)" "Download and check Claude Code $CLAUDE_VERSION (about 350MB)")" claude_native "$CLAUDE_VERSION"
   fi
 
@@ -384,7 +384,10 @@ install_native() {
 main() {
 set -e
 BASE=${POCKET_BASE:-https://raw.githubusercontent.com/ending1/fieldwind-install/main}
+# publish.sh puts this version into bridge.json: the app's update menu offers it. Change it only
+# after the tests with the real CLI (docs/verify-by-hand.md, 2026-12-23), on a phone too.
 CLAUDE_VERSION=${CLAUDE_VERSION:-2.1.356}
+CLAUDE_MB=334
 TERMUX=/data/data/com.termux/files
 export PREFIX=${PREFIX:-$TERMUX/usr}
 export HOME=${HOME:-$TERMUX/home}

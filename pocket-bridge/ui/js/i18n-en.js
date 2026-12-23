@@ -2,6 +2,18 @@
 // Loaded after i18n.js and before everything else; also translates index.html's fixed text.
 'use strict';
 Object.assign(I18N_EN, /*BEGIN*/{
+ "내려받는 중": "Downloading",
+ "공식 파일인지 확인하는 중…": "Checking that it is the official file…",
+ "설치하는 중…": "Installing…",
+ "새 버전이 시작되는지 확인하는 중…": "Checking that the new version starts…",
+ "Claude Code {v} 버전을 받습니다{mb}. 모바일 데이터라면 Wi-Fi에서 하는 것이 좋습니다. 계속할까요?": "This downloads Claude Code {v}{mb}. On mobile data, better do it on Wi-Fi. Go on?",
+ " (약 {n}MB)": " (about {n} MB)",
+ "약 {n}MB": "about {n} MB",
+ "Claude Code {v} 버전으로 바꿨습니다. 새로 여는 대화부터 쓰고, 열려 있는 대화는 닫았다 다시 열면 바뀝니다.": "Now on Claude Code {v}. New conversations use it; an open one does after you close and reopen it.",
+ "취소했습니다. 받은 데까지는 남아 있어, 다시 누르면 이어서 받습니다.": "Cancelled. What was downloaded is kept; tap again to go on.",
+ "브리지가 다시 시작되어 멈췄습니다. 다시 누르면 받던 곳부터 이어집니다.": "Stopped because the bridge restarted. Tap again to go on from there.",
+ "브리지를 먼저 업데이트하세요": "update the bridge first",
+ "개발 도구는 건드리지 않습니다. 브리지, Claude Code, 앱 순서로 업데이트하세요. Claude Code는 FieldWind에서 시험을 마친 버전만 나옵니다.": "Developer tools are left alone. Update in this order: bridge, Claude Code, app. Only Claude Code versions tested with FieldWind are shown.",
  "보낸 쪽 화면의 코드 (예: K7QM-4XPA-R2D8)": "The code on the sender's screen (e.g. K7QM-4XPA-R2D8)",
  "git 저장소": "git repository",
  "저장소({repo})에 올렸습니다.": "Uploaded to the repository ({repo}).",

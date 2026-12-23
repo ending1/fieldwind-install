@@ -6,6 +6,8 @@ P=/data/data/com.termux/files/usr
 D=${POCKET_CLAUDE_HOME:-$HOME/.local/share/pocket-claude}
 RT=$P/libexec/claude-code-android
 V=$(cat "$D/current" 2>/dev/null)
+# A new version is tried once before it becomes the current one (lib/cliupdate.js).
+TRY=${POCKET_CLAUDE_VERSION:-}; [ -z "$TRY" ] || V=$TRY
 if [ -z "$V" ] || [ ! -x "$D/versions/$V" ]; then
   echo "claude: Claude Code is not installed for native mode; run the FieldWind install command again." >&2; exit 127
 fi
@@ -30,7 +32,7 @@ ctx() { stat -L -c '%s %Y' "$P/glibc/lib/ld-linux-aarch64.so.1" "$P/glibc/lib/li
 works() { CC_NATIVE_PAYLOAD="$D/versions/$1" CC_NATIVE_STATE="$D/versions" timeout 60 "$RT/launcher" --version 2>/dev/null </dev/null | grep -q "^$1 "; }
 note() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$1" >"$D/check.tmp.$$" && mv -f "$D/check.tmp.$$" "$D/check"; }
 c=$(ctx "$V")
-if [ "$(cat "$D/ok" 2>/dev/null)" != "$V $c" ]; then
+if [ -z "$TRY" ] && [ "$(cat "$D/ok" 2>/dev/null)" != "$V $c" ]; then
   if works "$V"; then
     echo "$V $c" >"$D/ok.tmp.$$" && mv -f "$D/ok.tmp.$$" "$D/ok"
     note "ok $V"

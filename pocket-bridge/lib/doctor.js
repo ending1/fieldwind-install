@@ -96,7 +96,8 @@ async function doctor() {
     else add('clock', '휴대폰 시계', 'ok', tr('서버 시간과 맞습니다'));
   }
 
-  if (Server.CLAUDE_VERSION) add('cli', 'Claude Code', 'ok', Server.CLAUDE_VERSION);
+  const cliNew = upd.value && upd.value.claude && upd.value.claude.newer ? upd.value.claude : null;
+  if (Server.CLAUDE_VERSION) add('cli', 'Claude Code', cliNew ? 'warn' : 'ok', Server.CLAUDE_VERSION + (cliNew ? ' · ' + tr('새 버전 {v} 있음', { v: cliNew.latest }) : ''), cliNew ? 'update' : null);
   else add('cli', 'Claude Code', 'fail', tr('claude 명령을 실행하지 못했습니다. 설치 명령을 다시 실행하세요.'));
   if (NATIVE) {
     const n = Native.runtimeStatus();

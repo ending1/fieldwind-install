@@ -1,6 +1,19 @@
 // pocket-bridge: English texts (Korean source text -> English). See i18n.js.
 'use strict';
 module.exports = /*BEGIN*/{
+ "Claude 내려받기 서버에 연결하지 못했습니다. 인터넷 연결을 확인하세요.": "Could not reach the Claude download server. Check the internet connection.",
+ "Claude {v}의 내려받기 정보를 읽지 못했습니다": "Could not read the download information for Claude {v}",
+ "저장 공간이 부족합니다.": "Not enough storage space.",
+ "{need} MB가 필요한데 {free} MB 남았습니다.": "{need} MB needed, {free} MB free.",
+ "Claude를 내려받지 못했습니다": "Could not download Claude",
+ "연결이 계속 끊깁니다. 다시 누르면 받던 곳부터 이어집니다.": "The connection keeps dropping. Tap again to go on from there.",
+ "Claude {v} 버전이 이 휴대폰에서 시작하지 않아 바꾸지 않았습니다. 쓰던 버전 그대로입니다.": "Claude {v} does not start on this phone, so nothing was changed. The version in use stays.",
+ "Claude 실행에 필요한 파일이 없습니다. Termux에서 설치 명령을 다시 실행하세요.": "Files Claude needs to run are missing. Run the install command again in Termux.",
+ "내려받은 파일이 공식 파일과 달라 지웠습니다. 다시 시도하세요.": "The downloaded file did not match the official one and was deleted. Try again.",
+ "Claude 실행 파일을 준비하지 못했습니다": "Could not prepare the Claude program",
+ "브리지를 먼저 업데이트하세요. 새 Claude Code는 새 브리지와 함께 시험한 것입니다.": "Update the bridge first. The new Claude Code was tested with the new bridge.",
+ "Claude Code를 업데이트하는 중입니다. 끝난 뒤에 하세요 (브리지를 다시 시작하면 끊깁니다).": "Claude Code is being updated. Do this when it has finished (a bridge restart would stop it).",
+ "새 버전 {v} 있음": "version {v} is available",
  "이 기기에서 같은 저장소인 폴더: {dirs}": "Folders of the same repository on this device: {dirs}",
  "그 폴더에서 다시 실행하거나 --dir \"{dir}\" 를 붙이세요.": "Run it again in that folder, or add --dir \"{dir}\".",
  "그 폴더를 연 뒤 다시 받으세요.": "Open that folder, then receive again.",

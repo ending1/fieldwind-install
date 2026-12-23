@@ -562,9 +562,11 @@ async function loginCancel() {
 }
 
 // ------------------------------------------------------------------ update
-// Bridge (server + screens) and app only: no apt, no tools. The bridge downloads its
+// Bridge (server + screens), Claude Code and app: no apt, no tools. The bridge downloads its
 // new files from the install repo (version.json, hashed); the app restarts it through
-// Termux. The app downloads its own APK and the system installer asks the user.
+// Termux. The app downloads its own APK and the system installer asks the user. Claude Code
+// comes in the background (bridge lib/cliupdate.js): running conversations go on, and closing
+// this sheet does not stop it.
 
 const upd = { info: null, checking: false, busy: '', note: '' };
 function appVer() { try { return JSON.parse((NATIVE && NATIVE.appVersion && NATIVE.appVersion()) || 'null'); } catch { return null; } }
@@ -572,6 +574,7 @@ function updState() {
   const i = upd.info; const a = appVer();
   return {
     bridge: Boolean(i && i.bridge.newer),
+    claude: Boolean(i && i.claude && i.claude.newer),
     app: Boolean(i && i.app && a && i.app.versionCode > a.versionCode),
     appUnknown: Boolean(NATIVE && !a), // an app older than 0.5.0 cannot tell its version
   };
@@ -579,13 +582,14 @@ function updState() {
 function renderUpdateMini() {
   const u = updState();
   const el = $('#update-mini');
-  el.textContent = u.bridge || u.app ? tr('새 버전') : upd.info ? tr('최신') : '';
-  $('#btn-update').classList.toggle('new', u.bridge || u.app);
+  const j = cliJob();
+  el.textContent = j ? 'Claude ' + (cliPct(j) ? cliPct(j) + '%' : '…') : u.bridge || u.app || u.claude ? tr('새 버전') : upd.info ? tr('최신') : '';
+  $('#btn-update').classList.toggle('new', u.bridge || u.app || u.claude);
 }
 async function checkUpdate(quiet) {
   if (upd.checking) return;
   upd.checking = true; if (sheetKind === 'update') renderSheet();
-  try { upd.info = await api('GET', '/api/update'); store('pocketUpdateAt', String(Date.now())); upd.note = ''; }
+  try { upd.info = await api('GET', '/api/update'); store('pocketUpdateAt', String(Date.now())); upd.note = ''; if (cliJob()) watchCli(); }
   catch (e) { if (!quiet) upd.note = tr('확인하지 못했습니다') + ': ' + e.message; }
   finally { upd.checking = false; renderUpdateMini(); if (sheetKind === 'update') renderSheet(); }
 }
@@ -606,6 +610,57 @@ async function updateBridgeNow() {
     }
   } catch (e) { upd.note = tr('업데이트 실패') + ': ' + e.message; }
   finally { if (upd.busy === 'bridge') upd.busy = ''; renderSheet(); }
+}
+// ---- Claude Code
+const CLI_STEP = { download: tr('내려받는 중'), verify: tr('공식 파일인지 확인하는 중…'), install: tr('설치하는 중…'), check: tr('새 버전이 시작되는지 확인하는 중…') };
+// The running job, or null.
+function cliJob() { const j = upd.info && upd.info.claude && upd.info.claude.job; return j && CLI_STEP[j.state] ? j : null; }
+const cliPct = (j) => (j.state === 'download' && j.total ? Math.floor((j.done || 0) / j.total * 100) : 0);
+const toMB = (n) => Math.round((n || 0) / 1048576);
+function cliStepText(j) {
+  return j.state === 'download' ? `${CLI_STEP.download} ${toMB(j.done)} / ${toMB(j.total)} MB (${cliPct(j)}%)` : CLI_STEP[j.state];
+}
+async function updateClaudeNow() {
+  const c = upd.info.claude;
+  if (!confirm(tr('Claude Code {v} 버전을 받습니다{mb}. 모바일 데이터라면 Wi-Fi에서 하는 것이 좋습니다. 계속할까요?', { v: c.latest, mb: c.mb ? tr(' (약 {n}MB)', { n: c.mb }) : '' }))) return;
+  upd.note = '';
+  try {
+    const r = await api('POST', '/api/update/claude', {});
+    if (r.updated === false) { await checkUpdate(false); return; } // done meanwhile (another page, the installer)
+    cliSet(r); watchCli();
+  } catch (e) { upd.note = tr('업데이트 실패') + ': ' + e.message; }
+  renderUpdateMini(); if (sheetKind === 'update') renderSheet();
+}
+async function cancelClaudeUpdate() {
+  try { cliSet(await api('DELETE', '/api/update/claude')); } catch (e) { upd.note = e.message; }
+  watchCli();
+}
+function cliSet(j) { if (upd.info && upd.info.claude) upd.info.claude.job = j; }
+// Asks how far it is until it ends, sheet open or not.
+let cliTimer = null;
+function watchCli() {
+  if (cliTimer) return;
+  let lost = 0;
+  const tick = async () => {
+    cliTimer = null;
+    let j = null;
+    try { j = await api('GET', '/api/update/claude'); lost = 0; } catch { if (++lost < 60) { cliTimer = setTimeout(tick, 2000); return; } }
+    cliSet(j || { state: 'idle' });
+    if (j && CLI_STEP[j.state]) cliTimer = setTimeout(tick, 1000);
+    else await cliEnded(j);
+    renderUpdateMini(); if (sheetKind === 'update') renderSheet();
+  };
+  cliTimer = setTimeout(tick, 1000);
+}
+async function cliEnded(j) {
+  if (j && j.state === 'done') {
+    upd.info.claude = { ...upd.info.claude, current: j.to, newer: false };
+    upd.note = tr('Claude Code {v} 버전으로 바꿨습니다. 새로 여는 대화부터 쓰고, 열려 있는 대화는 닫았다 다시 열면 바뀝니다.', { v: j.to });
+    loadModels(); // a new version may bring new models
+  } else if (j && j.state === 'failed') upd.note = tr('업데이트 실패') + ': ' + j.error;
+  else if (j && j.state === 'cancelled') upd.note = tr('취소했습니다. 받은 데까지는 남아 있어, 다시 누르면 이어서 받습니다.');
+  else upd.note = tr('브리지가 다시 시작되어 멈췄습니다. 다시 누르면 받던 곳부터 이어집니다.'); // idle: the job was in the old bridge
+  if (sheetKind !== 'update') toast(upd.note);
 }
 function updateAppNow() {
   const i = upd.info;
@@ -637,12 +692,27 @@ function updateSheet() {
       h('div', { class: 'sub' }, newer ? `${cur} → ${latest}` : `${cur} · ` + tr('최신'), extra ? ' · ' + extra : '')),
     newer ? h('button', { class: 'btn small primary', disabled: Boolean(upd.busy), onclick }, busy ? tr('진행 중…') : tr('업데이트')) : null);
   out.push(row(tr('브리지 (서버·화면)'), i.bridge.current, i.bridge.latest, u.bridge, updateBridgeNow, upd.busy === 'bridge', u.bridge ? tr('다시 시작함') : ''));
+  const c = i.claude; const j = cliJob();
+  if (c) {
+    const r = row('Claude Code', c.current || '?', c.latest, c.newer, updateClaudeNow, Boolean(j),
+      j ? '' : c.newer ? (u.bridge ? tr('브리지를 먼저 업데이트하세요') : c.mb ? tr('약 {n}MB', { n: c.mb }) : '') : '');
+    const b = r.querySelector('button');
+    if (b && (j || u.bridge)) b.disabled = true;
+    out.push(r);
+    const bar = h('i', { class: j && j.state !== 'download' ? 'busy' : '' });
+    if (j && j.state === 'download') bar.style.width = cliPct(j) + '%'; // (a style attribute is refused by the page's CSP)
+    if (j) out.push(h('div', { class: 'sheet-note upd-cli' }, h('div', { class: 'grow' }, cliStepText(j),
+      h('div', { class: 'upd-bar' }, bar)),
+    j.canCancel ? h('button', { class: 'btn small', onclick: cancelClaudeUpdate }, tr('취소')) : null));
+  }
   if (NATIVE && i.app) {
     if (u.appUnknown) out.push(row(tr('앱'), tr('버전 확인 불가'), i.app.versionName, true, updateAppNow, upd.busy === 'app', tr('브라우저로 받기')));
     else out.push(row(tr('앱'), a.versionName, i.app.versionName, u.app, updateAppNow, upd.busy === 'app'));
   }
-  if (upd.note) out.push(h('div', { class: 'sheet-note' }, upd.note));
-  out.push(h('div', { class: 'sheet-note muted' }, tr('apt나 개발 도구 설치 없이 브리지와 앱만 바꿉니다. 브리지를 먼저, 앱은 그다음에 업데이트하세요.')));
+  // a failure while this page was closed
+  const failed = c && !upd.note && c.newer && c.job && c.job.state === 'failed' ? tr('업데이트 실패') + ': ' + c.job.error : '';
+  if (upd.note || failed) out.push(h('div', { class: 'sheet-note' }, upd.note || failed));
+  out.push(h('div', { class: 'sheet-note muted' }, c ? tr('개발 도구는 건드리지 않습니다. 브리지, Claude Code, 앱 순서로 업데이트하세요. Claude Code는 FieldWind에서 시험을 마친 버전만 나옵니다.') : tr('apt나 개발 도구 설치 없이 브리지와 앱만 바꿉니다. 브리지를 먼저, 앱은 그다음에 업데이트하세요.')));
   return out;
 }
 

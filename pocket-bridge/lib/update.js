@@ -11,6 +11,8 @@ const {
   CONFIG, HttpError, log
 } = require('./core');
 const Server = require('../server');
+const { tr } = require('./i18n');
+const CliUpdate = require('./cliupdate');
 
 // ---------------------------------------------------------------- self update
 // The install repo carries a manifest: the bridge version, every bridge file with its
@@ -100,12 +102,29 @@ function selfCheck(stage) {
 async function updateCheck() {
   const m = await fetchManifest();
   const app = m.app && typeof m.app === 'object' ? m.app : null;
+  const cli = CliUpdate.offered(m); const cliNow = cli && CliUpdate.currentVersion();
   return {
     base: updateBase(),
     bridge: { current: Server.VERSION, latest: m.bridge, newer: versionNewer(m.bridge, Server.VERSION) },
     app: app ? { versionCode: Number(app.versionCode) || 0, versionName: String(app.versionName || ''),
       url: `${updateBase()}/${String(app.file || 'FieldWind.apk').replace(/^\/+/, '')}`, sha256: String(app.sha256 || '') } : null,
+    // Claude Code itself: the version this repo was tested with (lib/cliupdate.js)
+    claude: cli ? { current: cliNow, latest: cli.version, newer: !cliNow || versionNewer(cli.version, cliNow), mb: cli.mb, job: CliUpdate.status() } : null,
   };
+}
+
+// The new CLI is tested with the newest bridge (an older one may not know its files): bridge first.
+async function updateClaude() {
+  if (CliUpdate.running()) return CliUpdate.status();
+  if (updating) throw new HttpError(409, 'an update is already running');
+  const m = await fetchManifest();
+  const cli = CliUpdate.offered(m);
+  if (!cli) throw new HttpError(404, 'no Claude Code version offered here');
+  if (versionNewer(m.bridge, Server.VERSION)) throw new HttpError(409, tr('브리지를 먼저 업데이트하세요. 새 Claude Code는 새 브리지와 함께 시험한 것입니다.'));
+  const now = CliUpdate.currentVersion();
+  if (now && !versionNewer(cli.version, now)) return { ...CliUpdate.status(), state: 'done', from: now, to: now, updated: false };
+  if (updating) throw new HttpError(409, 'an update is already running'); // began while the manifest came
+  return CliUpdate.start(cli);
 }
 
 function updateTarget(name) {
@@ -115,6 +134,7 @@ function updateTarget(name) {
 
 async function updateBridge(force) {
   if (updating) throw new HttpError(409, 'an update is already running');
+  if (CliUpdate.running()) throw new HttpError(409, tr('Claude Code를 업데이트하는 중입니다. 끝난 뒤에 하세요 (브리지를 다시 시작하면 끊깁니다).'));
   updating = true;
   const stage = path.join(CONFIG.stateDir, 'update-stage');
   try {
@@ -180,5 +200,6 @@ async function updateBridge(force) {
 }
 
 module.exports.updateBridge = updateBridge;
+module.exports.updateClaude = updateClaude;
 module.exports.updateCheck = updateCheck;
 module.exports.updateBase = updateBase;
