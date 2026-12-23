@@ -23,4 +23,5 @@ Why `--allowedTools Grep,Glob` (lib/claude.sh): Claude Code 2.1.334 otherwise dr
 Glob tools and puts `find`/`grep` functions in the shell that re-run its own binary
 (`process.execPath`) as bfs/ugrep. Those start with Termux's bionic LD_PRELOAD and fail
 ("invalid ELF header"). Asking for Grep/Glob at launch turns the embedded tools off, and with
-`USE_BUILTIN_RIPGREP=0` they use Termux's `rg`. Checked on a phone 2026-12-14.
+`USE_BUILTIN_RIPGREP=0` they use Termux's `rg`. Checked on a phone 2026-12-14 and, with 2.1.356,
+2026-12-23.

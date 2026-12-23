@@ -299,7 +299,7 @@ claude_native() {
     sum=$(curl -fsSL --retry 3 "$url/manifest.json" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s);process.stdout.write(m.platforms["linux-arm64"].checksum)})')
     echo "$sum" | grep -Eq '^[0-9a-f]{64}$' || { echo "no linux-arm64 checksum in the release manifest"; return 1; }
     tmp="$d/versions/.$v.download"
-    # A download that finished in an earlier run is not fetched again (about 400MB).
+    # A download that finished in an earlier run is not fetched again (about 350MB).
     if ! echo "$sum  $tmp" | sha256sum -c - >/dev/null 2>&1; then
       curl -fL --retry 3 --speed-limit 1024 --speed-time 60 -o "$tmp" "$url/linux-arm64/claude"
       echo "$sum  $tmp" | sha256sum -c -
@@ -358,8 +358,8 @@ install_native() {
   if [ "$(cat "$HOME/.local/share/pocket-claude/current" 2>/dev/null)" = "$CLAUDE_VERSION" ] && claude --version 2>/dev/null | grep -q "^$CLAUDE_VERSION "; then
     ok "$(L "Claude Code $CLAUDE_VERSION 이미 설치됨" "Claude Code $CLAUDE_VERSION already installed")"
   else
-    RUN_WATCH="$HOME/.local/share/pocket-claude/versions/.$CLAUDE_VERSION.download" RUN_TOTAL=382 \
-      run "$(L "Claude Code $CLAUDE_VERSION 내려받기·확인 (약 400MB)" "Download and check Claude Code $CLAUDE_VERSION (about 400MB)")" claude_native "$CLAUDE_VERSION"
+    RUN_WATCH="$HOME/.local/share/pocket-claude/versions/.$CLAUDE_VERSION.download" RUN_TOTAL=334 \
+      run "$(L "Claude Code $CLAUDE_VERSION 내려받기·확인 (약 350MB)" "Download and check Claude Code $CLAUDE_VERSION (about 350MB)")" claude_native "$CLAUDE_VERSION"
   fi
 
   case ",$TOOLS," in *,java8,*)
@@ -384,7 +384,7 @@ install_native() {
 main() {
 set -e
 BASE=${POCKET_BASE:-https://raw.githubusercontent.com/ending1/fieldwind-install/main}
-CLAUDE_VERSION=${CLAUDE_VERSION:-2.1.334}
+CLAUDE_VERSION=${CLAUDE_VERSION:-2.1.356}
 TERMUX=/data/data/com.termux/files
 export PREFIX=${PREFIX:-$TERMUX/usr}
 export HOME=${HOME:-$TERMUX/home}
